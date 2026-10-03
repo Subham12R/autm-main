@@ -13,6 +13,7 @@ import re
 from typing import Any
 
 from ..actor import intent as intents
+from .. import guard, prompts
 from ..actor.actor import Actor, ActorFailure
 from ..actor.log import DecisionLog
 from ..actor.text_need import TextNeed
@@ -35,6 +36,10 @@ SKILL_P = 0.70          # Laya yes/no needed to run a taught skill whose trigger
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 
 FRIENDLY = {
+    "denied": "Okay, I left it as it was",
+    "stopped": "Stopped",
+    "needs_confirmation": "That step needs your OK",
+    "app_changed": "Another app came to the front, so I stopped typing",
     "permission_denied": "Allow Accessibility for Autm in System Settings first",
     "app_not_found": "I couldn't find that app",
     "node_not_found": "The window changed before I could click",
@@ -87,7 +92,13 @@ class AgentLoop:
                     await self._progress("Getting my words ready…")
                 self.gemma.prewarm()                                # load in parallel with the rest
             handler = getattr(self, f"_do_{skill}")
-            summary = await handler(args, prefetch)
+            if skill == "teach":
+                summary = await handler(args, prefetch)
+            else:
+                try:
+                    summary = await asyncio.wait_for(handler(args, prefetch), policy.TASK_TIMEOUT)
+                except TimeoutError:
+                    raise AgentFailure("That took too long, so I stopped")
             ok = True
         except asyncio.CancelledError:
             summary = "Stopped"
@@ -154,7 +165,7 @@ class AgentLoop:
                 label = intent.description if len(scoped) == 1 else f"{a.name}: {intent.description}"
                 options[label] = (a, intent)
         d = await self.laya.choose({"request": self.task, "app": ", ".join(a.name for a in scoped)},
-                                   "Which of these does the request ask for?", list(options) + ["something else"])
+                                   prompts.LAYA_WHICH_INTENT, list(options) + ["something else"])
         log.info("adapter choice %r (%.2f)", d.choice, d.confidence)
         if d.choice in options and d.confidence >= 0.5:
             return (*options[d.choice], None)
@@ -165,7 +176,7 @@ class AgentLoop:
         if not skills or not self.laya.ready.is_set() or not hasattr(self.laya, "yes_no"):
             return None
         probs = await self.laya.yes_no({"request": self.task}, [
-            f"This request asks to run the skill “{wf.name}”: {wf.description}" for wf in skills])
+            prompts.laya_runs_skill(wf.name, wf.description) for wf in skills])
         best = max(range(len(skills)), key=lambda i: probs[i])
         log.info("taught skill check: %s (%.2f)", skills[best].name, probs[best])
         return skills[best] if probs[best] >= SKILL_P else None
@@ -193,8 +204,7 @@ class AgentLoop:
         """Dictation guard: long voice input that isn't an instruction (e.g. you talking about Autm)."""
         if len(self.task.split()) <= 12 or not self.laya.ready.is_set():
             return True
-        p = await self.laya.check({"request": self.task},
-                                  "This is an instruction for the assistant to do something on the computer.")
+        p = await self.laya.check({"request": self.task}, prompts.LAYA_IS_INSTRUCTION)
         log.info("dictation guard: P(instruction)=%.2f for %d words", p, len(self.task.split()))
         return p >= 0.5
 
@@ -203,7 +213,7 @@ class AgentLoop:
     async def _do_open_app(self, args: dict, _prefetch) -> str:
         bid, name = args.get("bundle_id"), args.get("name")
         if not bid:
-            d = await self.laya.choose({"task": self.task}, "Which app does the task want to open?", self.apps.names())
+            d = await self.laya.choose({"task": self.task}, prompts.LAYA_WHICH_APP, self.apps.names())
             if d.confidence < policy.MAYBE:
                 raise AgentFailure("I'm not sure which app you mean")
             name, bid = d.choice, self.apps.apps[d.choice]
@@ -216,7 +226,7 @@ class AgentLoop:
         combo = args["combo"]
         await self._progress(f"Pressing {combo}")
         with self.t.stage("key"):
-            await self.control.key(combo)
+            await self.control.key(combo, confirm=rules.is_risky_combo(combo))
         return f"Pressed {combo}"
 
     async def _do_type_text(self, args: dict, _prefetch) -> str:
@@ -225,7 +235,7 @@ class AgentLoop:
             raise AgentFailure("Tell me what to type")
         await self._progress("Typing")
         with self.t.stage("type"):
-            await self.control.type_text(text)
+            await self.control.type_text(text, app=await self._front_app(_prefetch))
         return f"Typed “{text[:40]}”"
 
     async def _do_compose_text(self, _args: dict, prefetch) -> str:
@@ -243,7 +253,7 @@ class AgentLoop:
             raise AgentFailure("I couldn't come up with anything")
         await self._progress("Typing it in")
         with self.t.stage("type"):
-            await self.control.type_text(text)
+            await self.control.type_text(text, app=tree.app if tree else None)
         return f"Wrote {len(text.split())} words"
 
     async def _do_terminal(self, _args: dict, _prefetch) -> str:
@@ -269,11 +279,12 @@ class AgentLoop:
                 folder = m.group(1) or m.group(2)
                 raise AgentFailure(f"macOS is asking to let Autm read {folder}. Click Allow, then ask again")
             raise AgentFailure("The command took too long, so I stopped it")
-        log.info("command exit=%s output=%r", result.code, result.output[:300])
-        if not result.output.strip():
+        output = guard.redact(result.output)                 # Gemma and the log never see secrets
+        log.info("command exit=%s output=%r", result.code, output[:300])
+        if not output.strip():
             return "Done" if result.code == 0 else f"It failed (exit {result.code})"
         with self.t.stage("gemma_answer"):
-            return await self.gemma.answer(self.task, result.output)
+            return guard.redact(await self.gemma.answer(self.task, output))
 
     async def _do_form_fill(self, _args: dict, prefetch) -> str:
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
@@ -329,6 +340,10 @@ class AgentLoop:
             if required:
                 raise
             return None
+
+    async def _front_app(self, prefetch: asyncio.Task) -> str | None:
+        tree = await self._settle(prefetch)
+        return tree.app if tree else None
 
     async def _settle(self, prefetch: asyncio.Task) -> Tree | None:
         try:

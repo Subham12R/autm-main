@@ -24,6 +24,7 @@ from typing import Any
 from ..actor.actor import Actor, _kind_for
 from ..actor.decide import statement
 from ..actor.intent import parse
+from .. import guard, prompts
 from ..actor.matcher import Element, rank
 from ..perception import snapshot
 from ..protocol import AXNode, RecordedStep, Recording
@@ -58,7 +59,10 @@ def draft_steps(rec: Recording) -> list[tuple[WStep, RecordedStep]]:
             if out and out[-1][0].kind == "click" and out[-1][0].element.get("label") == el.get("label") \
                     and out[-1][0].element.get("kind") in ("field", "search"):
                 out.pop()                       # the type step focuses the field itself
-            value = Value("fixed", text=r.value) if r.value is not None else Value("param", param="secret")
+            if r.value is None or guard.looks_secret(r.value):
+                value = Value("param", param="secret")        # passwords, tokens, codes: asked for at run time
+            else:
+                value = Value("fixed", text=r.value)
             out.append((WStep("type", r.app, element=el, value=value), r))
         elif r.kind == "key":
             out.append((WStep("key", r.app, combo=r.value), r))
@@ -112,9 +116,10 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
     listing = describe_recording(steps)
     typed = [(i, ws.value.text) for i, (ws, _) in enumerate(steps) if ws.kind == "type" and ws.value and ws.value.text]
     try:
+        typed_lines = "\n".join(f"{i + 1}: {t}" for i, t in typed) or "none"
         d = await gemma.generate_json("author", (f"The user called it: {hint}\n\n" if hint else "") +
-                                      f"Recorded steps:\n{listing}\n\nTyped values (step: text):\n" +
-                                      ("\n".join(f"{i + 1}: {t}" for i, t in typed) or "none"), max_tokens=500)
+                                      prompts.recording(f"Recorded steps:\n{listing}\n\n"
+                                                        f"Typed values (step: text):\n{typed_lines}"), max_tokens=500)
     except Exception as e:                               # bad JSON twice, or Gemma unavailable
         log.warning("author fell back to a draft: %s", e)
         d = _fallback(steps, hint)
@@ -215,7 +220,7 @@ def step_examples(wf: Workflow, ws: WStep, rec: RecordedStep, phrases: list[str]
         after = ", ".join(e.label for e in snapshot.elements(rec.after)[:25] if e.label)
         prior = ", ".join(e.label for e in before[:25] if e.label)
         group = f"wf:{slug(wf.name)}:done:{ws.say.lower()}"
-        q = noul(f"The step “{ws.say}” is done.")
+        q = noul(prompts.laya_step_done(ws.say))
         out.append(Example({"task": phrases[0], "screen now": after}, q, 1, source="workflow", group=group))
         out.append(Example({"task": phrases[0], "screen now": prior}, q, 0, source="workflow", group=group))
     return out
@@ -230,7 +235,7 @@ async def examples(wf: Workflow, rec: Recording, gemma: Any, others: list[Workfl
         phrases = await paraphrases(gemma, ws.say)
         out += step_examples(wf, ws, r, phrases, rng)
     # routing: "is this request asking for this skill?"
-    q = noul(f"This request asks to run the skill “{wf.name}”: {wf.description}")
+    q = noul(prompts.laya_runs_skill(wf.name, wf.description))
     trig = []
     for t in wf.triggers[:3]:
         trig += await paraphrases(gemma, _fill(t, wf), n=4)

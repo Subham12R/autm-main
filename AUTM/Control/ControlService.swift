@@ -14,8 +14,8 @@ nonisolated enum ControlService {
             }
         case .act(let act):
             if act.requiresConfirm == true {
-                // approve/deny UI is a later step (spec 11); never run these unconfirmed
-                return .actResult(ActResult(ok: false, error: "needs confirmation (not yet supported)"))
+                // BackendBridge asks first and strips the flag; reaching here means it wasn't asked
+                return .actResult(ActResult(ok: false, error: "needs_confirmation: this step needs your OK"))
             }
             let reply = await run(timeout: 5) {
                 try await Actions.perform(act)

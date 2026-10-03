@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import ModelWorker
+from .. import prompts
 
 log = logging.getLogger("autm.laya")
 
@@ -23,13 +24,7 @@ NONE_OF_THESE = "none of these"
 
 # Routing is one yes/no question per skill, highest probability wins. Measured on a small
 # labelled set this beats a single 7-way choice (15/19 vs 12/20) at the same ~20 ms.
-SKILL_QUESTIONS: dict[str, str] = {
-    "open_app": "This request is to open an app.",
-    "ui_action": "This request is to press something in the app on screen.",
-    "compose_text": "This request is to write text.",
-    "terminal": "This request is a question about files or the computer.",
-    "form_fill": "This request is to fill in a form.",
-}
+SKILL_QUESTIONS: dict[str, str] = prompts.LAYA_ROUTE
 ROUTE_FLOOR = 0.25      # nothing above this -> ask the user what they mean
 
 HEAD_PREFIXES = ("head.", "scorer.", "act_head.")   # what training may change; the encoder stays frozen

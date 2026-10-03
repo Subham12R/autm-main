@@ -1,5 +1,5 @@
 import AppKit
-import ApplicationServices
+@preconcurrency import ApplicationServices
 
 /// "Learn this": watches you demonstrate a flow and records each step as the exact element you
 /// used plus a flat snapshot before and after. Needs only Accessibility; Screen Recording adds an
@@ -88,7 +88,8 @@ nonisolated final class Recorder: @unchecked Sendable {
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
             guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-            self?.observe(app.processIdentifier)
+            let pid = app.processIdentifier
+            MainActor.assumeIsolated { self?.observe(pid) }        // delivered on .main
         }
         if let front = NSWorkspace.shared.frontmostApplication { observe(front.processIdentifier) }
     }

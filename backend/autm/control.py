@@ -36,31 +36,39 @@ class Control:
         return reply.path
 
     async def act(self, action: ActionKind, requires_confirm: bool = False, **args: Any) -> None:
-        reply = await self._request("act", Act(action=action, args=args, requires_confirm=requires_confirm or None), 6)
+        """One action. `requires_confirm` shows Approve/Deny in the notch first (Swift does the asking).
+        If Swift's own guardrail says a step needs your OK and we didn't ask, ask now instead of failing."""
+        args = {k: v for k, v in args.items() if v is not None and k != "confirmed"}   # only Swift may confirm
+        # an approval can wait for you (voice or click) for up to 2 minutes
+        timeout = 125 if requires_confirm else 6
+        reply = await self._request("act", Act(action=action, args=args, requires_confirm=requires_confirm or None), timeout)
         if isinstance(reply, ActResult) and not reply.ok:
             code, _, message = (reply.error or "failed").partition(": ")
-            raise ControlError(code if message else "failed", message or code)
+            code, message = (code, message) if message else ("failed", code)
+            if code == "needs_confirmation" and not requires_confirm:
+                return await self.act(action, requires_confirm=True, **args)
+            raise ControlError(code, message)
 
     async def click(self, node_id: str | None = None, *, x: float | None = None, y: float | None = None,
-                    button: str = "left", count: int = 1) -> None:
+                    button: str = "left", count: int = 1, confirm: bool = False) -> None:
         if node_id:
-            await self.act(ActionKind.CLICK, node_id=node_id, button=button, count=count)
+            await self.act(ActionKind.CLICK, confirm, node_id=node_id, button=button, count=count)
         else:
-            await self.act(ActionKind.CLICK, x=x, y=y, button=button, count=count)
+            await self.act(ActionKind.CLICK, confirm, x=x, y=y, button=button, count=count)
 
-    async def type_text(self, text: str) -> None:
-        await self.act(ActionKind.TYPE, text=text)
+    async def type_text(self, text: str, app: str | None = None, confirm: bool = False) -> None:
+        """`app`: the bundle id the task is working in; Swift refuses to type if another app is in front."""
+        await self.act(ActionKind.TYPE, confirm, text=text, app=app)
 
-    async def key(self, combo: str) -> None:
-        await self.act(ActionKind.KEY, combo=combo)
+    async def key(self, combo: str, app: str | None = None, confirm: bool = False) -> None:
+        await self.act(ActionKind.KEY, confirm, combo=combo, app=app)
 
     async def scroll(self, dy: float = 0, dx: float = 0, node_id: str | None = None) -> None:
         args = {"dx": dx, "dy": dy} | ({"node_id": node_id} if node_id else {})
         await self.act(ActionKind.SCROLL, **args)
 
-    async def menu(self, path: str | list[str], bundle_id: str | None = None) -> None:
-        args = {"path": path} | ({"bundle_id": bundle_id} if bundle_id else {})
-        await self.act(ActionKind.MENU, **args)
+    async def menu(self, path: str | list[str], bundle_id: str | None = None, confirm: bool = False) -> None:
+        await self.act(ActionKind.MENU, confirm, path=path, bundle_id=bundle_id)
 
     async def ax_action(self, node_id: str, name: str) -> None:
         await self.act(ActionKind.AX_ACTION, node_id=node_id, name=name)

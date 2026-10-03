@@ -11,6 +11,8 @@ nonisolated enum Actions {
 
     static func perform(_ act: Act) async throws {
         let args = act.args
+        if act.action != .launchApp { try requireTrust() }
+        try SafetyGate.check(act)                          // Swift's own guardrail, whatever Python sent
         defer { SnapshotCache.shared.invalidateAll() }     // whatever we did, re-read next time
         switch act.action {
         case .launchApp:

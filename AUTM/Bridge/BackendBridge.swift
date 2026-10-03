@@ -85,6 +85,8 @@ final class BackendBridge {
         }
         state.pendingConfirm = request
         onPrompt?()
+        // unanswered approvals expire as "no", like the backend assumes; a late tap can't act on a stale step
+        DispatchQueue.main.asyncAfter(deadline: .now() + 120) { request.resolve(false) }
     }
 
     /// Show a question; `completion` runs exactly once with the answer ("" = cancelled).
@@ -151,18 +153,24 @@ final class BackendBridge {
             client.send(.actResult(ActResult(ok: false, error: "stopped: you pressed ⌥Esc")), replyTo: env.id)
 
         case .act(let act) where act.requiresConfirm == true:
-            let detail = act.args.map { "\($0.key): \($0.value)" }.sorted().joined(separator: ", ")
-            ask("Allow this \(act.action.rawValue.replacingOccurrences(of: "_", with: " "))?", detail: detail,
-                risk: .destructive) { [weak self] approved in
+            let (prompt, detail) = SafetyGate.summary(act)
+            ask(prompt, detail: detail, risk: .destructive) { [weak self] approved in
                 guard let self else { return }
-                if approved {
-                    perform(.act(Act(action: act.action, args: act.args)), replyTo: env.id)
+                if approved {          // the only place an action is ever marked confirmed
+                    var args = act.args
+                    args["confirmed"] = .bool(true)
+                    perform(.act(Act(action: act.action, args: args)), replyTo: env.id)
                 } else {
                     client.send(.actResult(ActResult(ok: false, error: "denied: you said no")), replyTo: env.id)
                 }
             }
 
-        case .getTree, .getScreenshot, .act:
+        case .act(let act):
+            var args = act.args
+            args.removeValue(forKey: "confirmed")          // Python can't approve its own actions
+            perform(.act(Act(action: act.action, args: args)), replyTo: env.id)
+
+        case .getTree, .getScreenshot:
             perform(env.message, replyTo: env.id)
 
         case .recordStart:

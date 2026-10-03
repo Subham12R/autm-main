@@ -45,6 +45,8 @@ SYSTEM = AppAdapter(
                [r"\b(?:mac |system )?volume (?:to )?(?P<level>\d{1,3})\b", r"\b(?:turn|volume) (?:it |the volume )?(?P<dir>up|down)\b"]),
         Intent("mute", "mute or unmute the Mac", mute, [r"^(?P<un>un)?mute( (the )?(mac|sound|audio))?$"]),
         Intent("dark_mode", "switch dark mode", dark_mode, [r"\bdark mode(?: (?P<state>on|off))?\b"]),
-        Intent("shortcut", "run one of my Shortcuts", shortcut, [r"\brun (?:the |my )?(?P<name>.+?) shortcut\b"]),
+        # a Shortcut can do anything (send messages, delete files), so it always asks first
+        Intent("shortcut", "run one of my Shortcuts", shortcut, [r"\brun (?:the |my )?(?P<name>.+?) shortcut\b"],
+               risky=True),
     ],
 )

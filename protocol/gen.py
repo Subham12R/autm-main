@@ -54,6 +54,7 @@ def base_type(prop: dict) -> str:
 class Schema:
     def __init__(self, data: dict):
         self.version: int = data["x-version"]
+        self.guardrails: dict = data.get("x-guardrails", {})
         self.messages: list[dict] = data["x-messages"]
         self.defs: dict[str, dict] = {k: v for k, v in data["$defs"].items() if k != "Envelope"}
         self.enums = [n for n, d in self.defs.items() if "enum" in d]
@@ -110,6 +111,7 @@ class Schema:
             out += ["}", ""]
 
         out += self.swift_message()
+        out += self.swift_guardrails()
         if self.uses_json_value:
             out += SWIFT_JSON_VALUE
         return "\n".join(out).rstrip() + "\n"
@@ -184,6 +186,21 @@ class Schema:
         ]
         return out
 
+    def swift_guardrails(self) -> list[str]:
+        g = self.guardrails
+        if not g:
+            return []
+        words = ", ".join(json.dumps(w) for w in g.get("risk_words", []))
+        keys = ", ".join(json.dumps(k) for k in g.get("risky_keys", []))
+        return [
+            f"/// {g.get('description', 'Guardrail lists')}",
+            "nonisolated enum Guardrails {",
+            f"    static let riskWords: [String] = [{words}]",
+            f"    static let riskyKeys: Set<String> = [{keys}]",
+            "}",
+            "",
+        ]
+
     # --- Python ------------------------------------------------------------
 
     def py_type(self, prop: dict) -> str:
@@ -212,6 +229,10 @@ class Schema:
             "from pydantic import BaseModel, ConfigDict, Field",
             "",
             f"PROTOCOL_VERSION = {self.version}",
+            "",
+            f"# {self.guardrails.get('description', 'Guardrail lists')}",
+            f"RISK_WORDS: tuple[str, ...] = ({', '.join(repr(w) for w in self.guardrails.get('risk_words', []))},)",
+            f"RISKY_KEYS: frozenset[str] = frozenset({{{', '.join(repr(k) for k in self.guardrails.get('risky_keys', []))}}})",
             "",
             "",
             "class Model(BaseModel):",

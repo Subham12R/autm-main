@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from .. import prompts
 from .base import ModelWorker
 
 log = logging.getLogger("autm.gemma")
@@ -21,46 +22,7 @@ log = logging.getLogger("autm.gemma")
 MODEL_ID = "mlx-community/gemma-4-e2b-it-4bit"
 IDLE_UNLOAD_S = 300
 
-SYSTEM = {
-    "compose": (
-        "You write text that will be typed into the user's app. Output only the text itself: "
-        "no quotes, no preamble, no markdown. Match the requested tone and length; default to short."
-    ),
-    "command": (
-        "You turn a request into ONE macOS shell command (zsh, BSD tools). Prefer read-only commands. "
-        'Reply with JSON only: {"cmd": "<command>", "why": "<max 8 words>"}. '
-        'If it can\'t be done safely in one command, reply {"cmd": "", "why": "<reason>"}.'
-    ),
-    "answer": (
-        "Answer the user's question in one short sentence using only the command output given. "
-        "Plain text, no markdown."
-    ),
-    "fill": (
-        "You fill in form fields. Given the user's request and a list of fields as `id: label`, reply "
-        'with JSON only mapping field ids to values, e.g. {"n4": "Ada", "n7": "ada@example.com"}. '
-        "Only include fields the request gives a value for."
-    ),
-    "author": (
-        "You turn a recorded demonstration on a Mac into a reusable skill. Reply with JSON only: "
-        '{"name": "<2-5 words>", "description": "<one sentence>", '
-        '"triggers": ["<5 short ways the user would ask for it; use {param} for parts that change>"], '
-        '"params": {"<param>": "<what it is>"}, '
-        '"steps": [{"say": "<the step as a short instruction>", '
-        '"value_from": "fixed|param|write", "param": "<param name if value_from is param>", '
-        '"prompt": "<what to write, if value_from is write>"}]}. '
-        "One entry in steps per recorded step, in order. A typed value is `param` if it would change "
-        "next time (a name, an address, a date), `write` if it's prose to compose fresh each time, else `fixed`."
-    ),
-    "paraphrase": (
-        "Rewrite the instruction in different ways a person might say it to a Mac assistant: varied "
-        "wording, short and long, casual and formal, same meaning. "
-        'Reply with JSON only: {"phrases": ["...", "..."]}'
-    ),
-    "rerank": (
-        "You pick the on-screen element to use next for the user's task. Options are numbered. "
-        'Reply with JSON only: {"pick": <number or null>, "why": "<max 8 words>"}. Use null if none fits.'
-    ),
-}
+SYSTEM = prompts.GEMMA_SYSTEM            # role, safety rules and output format per skill
 
 
 @dataclass
@@ -203,25 +165,25 @@ class GemmaWriter:
     # MARK: skills
 
     async def compose(self, task: str, context: str | None = None) -> str:
-        user = task if not context else f"{task}\n\n(It will be typed into: {context})"
-        return strip_wrappers((await self.generate("compose", user, max_tokens=220)).text)
+        user = task if not context else f"{task}\n\nIt will be typed into:\n{prompts.screen(context)}"
+        return clean_reply((await self.generate("compose", user, max_tokens=220)).text)
 
     async def command(self, task: str) -> tuple[str, str]:
         d = await self.generate_json("command", task)
         return str(d.get("cmd") or "").strip(), str(d.get("why") or "").strip()
 
     async def answer(self, question: str, output: str) -> str:
-        user = f"Question: {question}\n\nCommand output:\n{output[:3000]}"
-        return strip_wrappers((await self.generate("answer", user, max_tokens=60)).text)
+        user = f"Question: {question}\n\nCommand output:\n{prompts.output(output[:3000])}"
+        return clean_reply((await self.generate("answer", user, max_tokens=60)).text)
 
     async def fill(self, task: str, fields: dict[str, str]) -> dict[str, str]:
         listing = "\n".join(f"{fid}: {label}" for fid, label in fields.items())
-        d = await self.generate_json("fill", f"Request: {task}\n\nFields:\n{listing}", max_tokens=200)
+        d = await self.generate_json("fill", f"Request: {task}\n\nFields:\n{prompts.form(listing)}", max_tokens=200)
         return {k: str(v) for k, v in d.items() if k in fields and v not in (None, "")}
 
     async def rerank(self, task: str, done_so_far: str, options: list[str]) -> int | None:
         listing = "\n".join(f"{i}. {o}" for i, o in enumerate(options))
-        d = await self.generate_json("rerank", f"Task: {task}\nDone so far: {done_so_far}\n\nOptions:\n{listing}")
+        d = await self.generate_json("rerank", f"Task: {task}\nDone so far: {done_so_far}\n\nOptions:\n{prompts.screen(listing)}")
         pick = d.get("pick")
         return pick if isinstance(pick, int) and 0 <= pick < len(options) else None
 
@@ -242,6 +204,15 @@ def parse_json(text: str) -> dict:
     if not isinstance(value, dict):
         raise ValueError("JSON is not an object")
     return value
+
+
+def clean_reply(text: str) -> str:
+    """Typed/shown text: wrappers stripped, and a refusal treated as nothing (never typed)."""
+    t = strip_wrappers(text)
+    if any(m in t.lower()[:80] for m in prompts.REFUSAL_MARKERS):
+        log.info("gemma declined; treating as empty")
+        return ""
+    return t
 
 
 def strip_wrappers(text: str) -> str:

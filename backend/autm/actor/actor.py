@@ -14,7 +14,9 @@ import re
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from ..agent.rules import is_risky_label
+from ..agent.rules import is_risky_combo, is_risky_label
+from ..control import ControlError
+from .. import prompts
 from ..models.base import Timings
 from ..perception import snapshot
 from ..protocol import Tree
@@ -94,8 +96,14 @@ class Actor:
         """One step: find the element (unless it's a bare key press), act, verify. Returns the new snapshot."""
         if step.verb == "key":
             await self.progress(f"Pressing {step.combo}", tree.app)
-            with self.t.stage(f"act{index}"):
-                await self.control.key(step.combo or "return")
+            combo = step.combo or "return"
+            try:
+                with self.t.stage(f"act{index}"):
+                    await self.control.key(combo, app=tree.app, confirm=is_risky_combo(combo))
+            except ControlError as err:
+                if err.code == "denied":
+                    raise ActorFailure("Okay, I didn't press it")
+                raise
             self.history.append(f"pressed {step.combo}")
             await asyncio.sleep(SETTLE_S)
             return await self.observe(tree.app)
@@ -105,10 +113,9 @@ class Actor:
         if e is None:
             raise ActorFailure(f"I couldn't find what to use to {step.describe()}"[:110])
 
-        if (is_risky_label(e.label) or is_risky_label(step.describe())) and step.verb not in ("type", "focus", "select"):
-            if not await self.confirm(f"{STEP_VERB.get(step.verb, 'Clicking')} {e.label}?"[:80], e.describe()):
-                self._outcome(located, "denied")
-                raise ActorFailure("Okay, I left it as it was")
+        # risky steps are approved in the notch by Swift itself (voice or click); Swift also refuses
+        # them unapproved on its own, so this can't be skipped by a bug here
+        risky = (is_risky_label(e.label) or is_risky_label(step.describe())) and step.verb not in ("type", "focus", "select")
 
         if step.verb in ("check", "uncheck") and e.checked is not None and e.checked == (step.verb == "check"):
             self._outcome(located, "ok", note="already")
@@ -117,8 +124,14 @@ class Actor:
 
         before = els
         await self.progress(f"{STEP_VERB.get(step.verb, 'Clicking')} {e.label or e.kind}"[:40], tree.app)
-        with self.t.stage(f"act{index}"):
-            typed = await self._act(task, step, e)
+        try:
+            with self.t.stage(f"act{index}"):
+                typed = await self._act(task, step, e, app=tree.app, confirm=risky)
+        except ControlError as err:
+            if err.code == "denied":
+                self._outcome(located, "denied")
+                raise ActorFailure("Okay, I left it as it was")
+            raise
         await asyncio.sleep(SETTLE_S)
         tree, els = await self.observe(tree.app)
         ok = await self.verify(task, step, e, before, els, typed)
@@ -190,8 +203,9 @@ class Actor:
 
     # MARK: act
 
-    async def _act(self, task: str, step: Step, e: Element) -> str | None:
-        """Do the step on `e`; returns the text typed, if any."""
+    async def _act(self, task: str, step: Step, e: Element, app: str | None = None,
+                   confirm: bool = False) -> str | None:
+        """Do the step on `e`; returns the text typed, if any. `app`: where typing must land."""
         if step.verb == "type":
             text = step.text
             if not text:
@@ -204,13 +218,13 @@ class Actor:
                 raise ActorFailure("I couldn't come up with anything to type")
             await self.control.click(e.id)
             if e.role in SINGLE_LINE and e.value:
-                await self.control.key("cmd+a")      # replace what's there
-            await self.control.type_text(text)
+                await self.control.key("cmd+a", app=app)      # replace what's there
+            await self.control.type_text(text, app=app)
             return text
         if step.verb == "scroll":
             await self.control.scroll(dy=400, node_id=e.id)
             return None
-        await self.control.click(e.id)               # Swift presses through AX when the element supports it
+        await self.control.click(e.id, confirm=confirm)   # Swift presses through AX when the element supports it
         return None
 
     # MARK: verify
@@ -227,7 +241,7 @@ class Actor:
         state = {"task": task, "step": step.describe(), "used": e.describe(),
                  "screen now": ", ".join(x.label for x in after[:25] if x.label)}
         with self.t.stage("verify"):
-            (p,) = await self.laya.yes_no(state, [f"The step “{step.describe()}” worked."])
+            (p,) = await self.laya.yes_no(state, [prompts.laya_step_worked(step.describe())])
         log.info("verify %r: no visible change, laya says %.2f", step.describe(), p)
         return p >= 0.5
 
@@ -265,8 +279,8 @@ class Actor:
             id_ = self.decisions.decision(task=task, step=f"fill {e.label} with {value}", app=tree.app, options=[e],
                                           choice=e, how="form", confidence=1.0)
             await self.control.click(fid)
-            await self.control.key("cmd+a")
-            await self.control.type_text(value)
+            await self.control.key("cmd+a", app=tree.app)
+            await self.control.type_text(value, app=tree.app)
             self.decisions.outcome(id_, "ok")
         n = len(values)
         return f"Filled {n} field{'s' if n != 1 else ''}"

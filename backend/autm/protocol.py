@@ -11,6 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 PROTOCOL_VERSION = 1
 
+# Labels and keys that always need the user's approval. Swift refuses them unconfirmed; Python asks first.
+RISK_WORDS: tuple[str, ...] = ('send', 'delete', 'remove', 'buy', 'pay', 'purchase', 'checkout', 'submit', 'post', 'publish', 'transfer', 'erase', 'empty trash', 'format', 'sign out', 'log out', 'unsubscribe', 'discard', 'overwrite', 'replace all', 'uninstall', 'move to trash', 'permanently',)
+RISKY_KEYS: frozenset[str] = frozenset({'cmd+return', 'cmd+shift+d', 'cmd+delete', 'cmd+shift+delete', 'cmd+opt+shift+delete', 'cmd+opt+delete', 'ctrl+cmd+q'})
+
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -76,6 +80,9 @@ class ErrorCode(StrEnum):
     TIMEOUT = "timeout"
     INVALID_ARGS = "invalid_args"
     UNSUPPORTED = "unsupported"
+    NEEDS_CONFIRMATION = "needs_confirmation"
+    DENIED = "denied"
+    APP_CHANGED = "app_changed"
 
 
 class AppRef(Model):

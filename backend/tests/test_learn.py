@@ -119,7 +119,7 @@ def test_trainer_learns_a_skill_without_forgetting(tmp_path):
         ids = [1, 10 + task]
         markers = []
         for o in opts:
-            markers.append(len(ids))
+            markers.append(len(ids) + 1)        # on the option token itself: its identity is what's scored
             ids += [2, 10 + o, 3]
         return {"ids": ids, "markers": markers, "qtype": 0}
 
@@ -134,7 +134,7 @@ def test_trainer_learns_a_skill_without_forgetting(tmp_path):
         examples.append(Example({"k": 5}, {"type": "choice", "criteria": [6, 7]}, -1, source="replay", group="replay"))
 
     a = Adapters(tmp_path)
-    r = train(model, examples, prepare, pad_id=0, adapters=a, epochs=30, lr=3e-3)
+    r = train(model, examples, prepare, pad_id=0, adapters=a, epochs=300, lr=3e-3)
     assert r["new"]["acc"] > r["base"]["acc"], r
     assert r["accepted"] and r["version"] == "v1" and (tmp_path / "v1.safetensors").exists()
     saved = mx.load(str(tmp_path / "v1.safetensors"))
