@@ -32,8 +32,8 @@ Messages are JSON envelopes `{id, type, payload, reply_to?}`:
 
 | Direction | Messages |
 |---|---|
-| app → backend | `hello`, `user_task`, `cancel_task`, `voice_state`, `permission_status`, `confirm_result`, `ask_result`, `recording` |
-| backend → app | `hello_ack`, `ui_state`, `task_started`, `task_progress`, `task_finished`, `task_queued`, `speak`, `confirm`, `ask`, `record_start`, `record_stop` |
+| app → backend | `hello`, `user_task`, `cancel_task`, `voice_state`, `permission_status`, `confirm_result`, `ask_result`, `recording`, `settings_action` |
+| backend → app | `hello_ack`, `ui_state`, `task_started`, `task_progress`, `task_finished`, `task_queued`, `speak`, `confirm`, `ask`, `record_start`, `record_stop`, `settings_info` |
 | backend → app (request/reply) | `get_tree` → `tree`, `act` → `act_result`, `get_screenshot` → `screenshot` |
 | both | `error` |
 
@@ -125,7 +125,8 @@ Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`).
 
 | Folder | What's there |
 |---|---|
-| `App/` | `AUTMApp`, `AppDelegate`: startup, debug flags, wiring |
+| `App/` | `AUTMApp`, `AppDelegate`: startup, debug flags, wiring; `StatusMenu`: the menu-bar item |
+| `Settings/` | Settings window (`SettingsView`, `SettingsModel`, `SettingsWindow`): Swift shows it, the backend owns the data (`settings_action` → `settings_info`) |
 | `Notch/` | Notch panel and shape, state machine, task feed, confirm / ask views, queue |
 | `Agents/` | The mascot: blob poses, states, animation |
 | `Voice/` | Audio capture, `SpeechAnalyzer` and legacy transcribers, wake word, hotkeys, spoken approvals (`VoiceController`) |
@@ -141,6 +142,7 @@ Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`).
 | `protocol.py` | Generated message models + guardrail lists |
 | `prompts.py` | **Every model prompt**: Laya question wordings, Gemma system prompts, untrusted-data wrappers |
 | `guard.py` | Redaction, secret detection, private folders, log filter |
+| `settings.py` | Settings window backend: skills, models, training versions, decision log; `settings.json` preferences |
 | `control.py` | `Control`: typed wrappers for `get_tree` / `act` |
 | `agent/` | `loop.py` (routing + handlers), `queue.py`, `rules.py`, `policy.py` (terminal policy + thresholds), `terminal.py`, `osa.py`, `apps/` adapters |
 | `actor/` | `intent`, `matcher`, `decide`, `forms`, `actor`, `text_need`, `log` (decision log), `bench`, `fixtures` |
