@@ -98,6 +98,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsWindow.show()
             }
         }
+        // -AUTMSettingsSnapshot <dir>: render every Settings page to PNGs (no screen capture), then quit
+        if let dir = UserDefaults.standard.string(forKey: "AUTMSettingsSnapshot") {
+            Task { [notch, settingsModel, voiceSettings] in
+                while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
+                settingsModel.refresh()
+                while settingsModel.info == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                SettingsSnapshot.render(model: settingsModel, voice: voiceSettings, to: URL(fileURLWithPath: dir))
+                NSApp.terminate(nil)
+            }
+        }
         // launch with -AUTMDevBoard YES to see every mascot state in a window
         if UserDefaults.standard.bool(forKey: "AUTMDevBoard") {
             let w = NSWindow(contentViewController: NSHostingController(rootView: BlobDevBoard()))

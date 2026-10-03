@@ -1,0 +1,29 @@
+#if DEBUG
+import SwiftUI
+
+/// Debug: renders each Settings page to a PNG with ImageRenderer, for design review without
+/// capturing the screen. The behind-window blur can't be rendered offscreen, so a dark backdrop
+/// stands in for it.
+enum SettingsSnapshot {
+    static func render(model: SettingsModel, voice: VoiceSettings, to dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let saved = UserDefaults.standard.string(forKey: "AUTMSettingsPage")
+        for page in SettingsView.Page.allCases {
+            UserDefaults.standard.set(page.rawValue, forKey: "AUTMSettingsPage")
+            let view = SettingsView(model: model, voice: voice)
+                .environment(\.settingsSnapshot, true)
+                .frame(width: 800, height: 560)
+                .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.09)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: dir.appendingPathComponent("settings-\(page.rawValue).png"))
+            }
+        }
+        UserDefaults.standard.set(saved, forKey: "AUTMSettingsPage")
+    }
+}
+#endif
