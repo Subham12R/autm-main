@@ -34,6 +34,7 @@ MIN_TRAIN = 6          # hard-labelled training examples needed to bother
 MIN_HELDOUT = 2
 REPLAY_AGREE = 0.95    # the new head must still agree with the old one on general questions
 LOSS_GAIN = 0.98       # equal held-out accuracy counts as better only with >= 2% lower loss
+CONFIDENT_MARGIN = 0.10  # replay questions count toward agreement only if the old model's top answer led by this
 
 
 @dataclass
@@ -168,6 +169,11 @@ class HeadTrainer:
                     correct += int(p[i].argmax() == target[i])
                     loss += -float(np.log(max(p[i][target[i]], 1e-9)))
                 elif not only:
+                    # only questions the old model was sure about count: when it was ~50/50, any
+                    # change flips its top answer without anything having been forgotten
+                    top2 = np.sort(soft[i][soft[i] > 0])[-2:]
+                    if len(top2) == 2 and top2[1] - top2[0] < CONFIDENT_MARGIN:
+                        continue
                     replay += 1
                     agree += int(p[i].argmax() == soft[i].argmax())
         return {"n": n, "acc": correct / n if n else 0.0, "loss": loss / n if n else 0.0,
