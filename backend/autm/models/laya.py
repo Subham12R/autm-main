@@ -152,3 +152,15 @@ class LayaDecider:
         """P(statement is true about the state); used to verify a step worked."""
         r = await self.predict(state, {"check": {"type": "noul", "instructions": statement}})
         return r["answers"]["check"]["noul"]
+
+    async def yes_no(self, state: dict, statements: list[str]) -> list[float]:
+        """P(true) for several statements in one batched call (near-tie double-checks, form pairings)."""
+        if not statements:
+            return []
+        r = await self.predict(state, {f"s{i}": {"type": "noul", "instructions": s} for i, s in enumerate(statements)})
+        return [r["answers"][f"s{i}"]["noul"] for i in range(len(statements))]
+
+    async def embed(self, texts: list[str]):
+        """Encoder vectors (cached per string) for the matcher's similarity term."""
+        await self.ready.wait()
+        return await self.worker.run(self._embed, texts)

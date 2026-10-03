@@ -24,8 +24,10 @@ class Control:
             raise ControlError(reply.code, reply.message)
         return reply
 
-    async def get_tree(self, app: str = "frontmost", max_depth: int = 25, max_nodes: int = 600) -> Tree:
-        reply = await self._request("get_tree", GetTree(app=app, max_depth=max_depth, max_nodes=max_nodes), 6)
+    async def get_tree(self, app: str = "frontmost", max_depth: int = 25, max_nodes: int = 600,
+                       include_menus: bool = False) -> Tree:
+        req = GetTree(app=app, max_depth=max_depth, max_nodes=max_nodes, include_menus=include_menus or None)
+        reply = await self._request("get_tree", req, 6)
         assert isinstance(reply, Tree)
         return reply
 
@@ -55,6 +57,13 @@ class Control:
     async def scroll(self, dy: float = 0, dx: float = 0, node_id: str | None = None) -> None:
         args = {"dx": dx, "dy": dy} | ({"node_id": node_id} if node_id else {})
         await self.act(ActionKind.SCROLL, **args)
+
+    async def menu(self, path: str | list[str], bundle_id: str | None = None) -> None:
+        args = {"path": path} | ({"bundle_id": bundle_id} if bundle_id else {})
+        await self.act(ActionKind.MENU, **args)
+
+    async def ax_action(self, node_id: str, name: str) -> None:
+        await self.act(ActionKind.AX_ACTION, node_id=node_id, name=name)
 
     async def launch(self, bundle_id: str) -> None:
         await self.act(ActionKind.LAUNCH_APP, bundle_id=bundle_id)

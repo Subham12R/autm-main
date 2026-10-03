@@ -15,6 +15,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from . import __version__
+from .actor.log import DecisionLog
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
 from .agent.rules import AppIndex
@@ -75,6 +76,7 @@ class Backend:
         self.laya = LayaDecider(self.worker)
         self.gemma = GemmaWriter(self.worker)
         self.apps: AppIndex | None = None
+        self.decisions = DecisionLog()
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
@@ -147,7 +149,8 @@ class Backend:
     async def _run_task(self, text: str, source: str) -> None:
         if self.session is None:
             return
-        await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex()).run(text, source=source)
+        await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(),
+                        decisions=self.decisions).run(text, source=source)
 
     async def _notify_queued(self, label: str, position: int) -> None:
         if self.session is not None:

@@ -8,7 +8,8 @@ nonisolated enum ControlService {
         switch message {
         case .getTree(let req):
             return await run(timeout: 5) {
-                let snap = try AXTree.snapshot(app: req.app, maxDepth: req.maxDepth, maxNodes: req.maxNodes)
+                let snap = try AXTree.snapshot(app: req.app, maxDepth: req.maxDepth, maxNodes: req.maxNodes,
+                                               includeMenus: req.includeMenus ?? false)
                 return .tree(Tree(app: snap.bundleID, nodes: snap.nodes))
             }
         case .act(let act):
@@ -24,6 +25,15 @@ nonisolated enum ControlService {
                 return .actResult(ActResult(ok: false, error: "\(e.code.rawValue): \(e.message)"))
             }
             return reply
+        case .recordStart(let req):
+            return await run(timeout: 5) {
+                try await Recorder.shared.start(screenshots: req.screenshots ?? false)
+                return .actResult(ActResult(ok: true))
+            }
+        case .recordStop(let req):
+            return await run(timeout: 10) {
+                .recording(Recording(steps: await Recorder.shared.stop(discard: req.discard ?? false)))
+            }
         case .getScreenshot(let req):
             return await run(timeout: 10) {
                 .screenshot(Screenshot(path: try await ScreenCapture.capture(target: req.target, scale: req.scale)))

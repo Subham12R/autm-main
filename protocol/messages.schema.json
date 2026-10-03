@@ -18,6 +18,8 @@
     { "type": "confirm",           "from": "python", "payload": "Confirm" },
     { "type": "ask",               "from": "python", "payload": "Ask" },
     { "type": "task_queued",       "from": "python", "payload": "TaskQueued" },
+    { "type": "record_start",      "from": "python", "payload": "RecordStart" },
+    { "type": "record_stop",       "from": "python", "payload": "RecordStop" },
 
     { "type": "hello",             "from": "swift",  "payload": "Hello" },
     { "type": "user_task",         "from": "swift",  "payload": "UserTask" },
@@ -29,6 +31,7 @@
     { "type": "confirm_result",    "from": "swift",  "payload": "ConfirmResult" },
     { "type": "cancel_task",       "from": "swift",  "payload": "CancelTask" },
     { "type": "ask_result",        "from": "swift",  "payload": "AskResult" },
+    { "type": "recording",         "from": "swift",  "payload": "Recording" },
 
     { "type": "error",             "from": "both",   "payload": "ErrorPayload" }
   ],
@@ -55,7 +58,8 @@
     "VoiceState":       { "type": "string", "enum": ["off", "armed", "listening", "processing"] },
     "TaskSource":       { "type": "string", "enum": ["voice", "text"] },
     "ScreenshotTarget": { "type": "string", "enum": ["screen", "window"] },
-    "ActionKind":       { "type": "string", "enum": ["click", "type", "key", "scroll", "launch_app"] },
+    "ActionKind":       { "type": "string", "enum": ["click", "type", "key", "scroll", "launch_app", "menu", "ax_action"] },
+    "RecordedKind":     { "type": "string", "enum": ["click", "type", "key", "menu", "focus", "window"] },
     "ConfirmRisk":      { "type": "string", "enum": ["write", "destructive", "terminal"] },
     "ErrorCode": {
       "type": "string",
@@ -88,7 +92,16 @@
         "frame":    { "type": "array", "items": { "type": "number" }, "description": "[x, y, w, h], screen points, top-left origin" },
         "enabled":  { "type": "boolean" },
         "focused":  { "type": "boolean" },
-        "children": { "type": "array", "items": { "$ref": "#/$defs/AXNode" } }
+        "children": { "type": "array", "items": { "$ref": "#/$defs/AXNode" } },
+        "label":      { "type": "string", "description": "The element's real label: AXTitleUIElement / AXLabelUIElements, else nearest text left or above, else placeholder" },
+        "context":    { "type": "string", "description": "Breadcrumb of where it sits, e.g. \"Compose › Header\", \"Sheet: Save\"" },
+        "kind":       { "type": "string", "description": "Normalized type: button, field, search, row, cell, tab, menuitem, checkbox, radio, popup, link, slider, text" },
+        "identifier": { "type": "string", "description": "AXIdentifier when the app sets one (stable across launches)" },
+        "shortcut":   { "type": "string", "description": "Menu items: e.g. \"cmd+shift+n\"" },
+        "actions":    { "type": "array", "items": { "type": "string" }, "description": "AX actions without the AX prefix, lowercased: press, increment, showmenu, confirm..." },
+        "checked":    { "type": "boolean" },
+        "selected":   { "type": "boolean" },
+        "expanded":   { "type": "boolean" }
       }
     },
 
@@ -138,7 +151,8 @@
       "properties": {
         "app":       { "type": "string", "description": "\"frontmost\" or a bundle id" },
         "max_depth": { "type": "integer" },
-        "max_nodes": { "type": "integer" }
+        "max_nodes": { "type": "integer" },
+        "include_menus": { "type": "boolean", "description": "Also return the flattened menu bar as AXMenuItem nodes whose context is the menu path" }
       }
     },
     "GetScreenshot": {
@@ -247,6 +261,41 @@
       "properties": {
         "text":   { "type": "string", "description": "Empty if the user cancelled" },
         "source": { "$ref": "#/$defs/TaskSource" }
+      }
+    },
+    "RecordStart": {
+      "type": "object",
+      "description": "Start watching the user demonstrate a flow (\"learn this\"). Reply: act_result.",
+      "properties": {
+        "screenshots": { "type": "boolean", "description": "Also capture a screenshot per step (needs Screen Recording)" }
+      }
+    },
+    "RecordStop": {
+      "type": "object",
+      "description": "Stop recording. Reply: recording.",
+      "properties": {
+        "discard": { "type": "boolean", "description": "Throw the recording away (cancelled)" }
+      }
+    },
+    "RecordedStep": {
+      "type": "object",
+      "required": ["kind", "app", "ts"],
+      "properties": {
+        "kind":       { "$ref": "#/$defs/RecordedKind" },
+        "app":        { "type": "string", "description": "Bundle id" },
+        "ts":         { "type": "number" },
+        "element":    { "$ref": "#/$defs/AXNode", "description": "The exact element used (no children)" },
+        "value":      { "type": "string", "description": "Typed text / key combo / menu path; never from secure fields" },
+        "before":     { "type": "array", "items": { "$ref": "#/$defs/AXNode" }, "description": "Flat snapshot before the step" },
+        "after":      { "type": "array", "items": { "$ref": "#/$defs/AXNode" }, "description": "Flat snapshot after the step" },
+        "screenshot": { "type": "string", "description": "Temp PNG, deleted once learning finishes" }
+      }
+    },
+    "Recording": {
+      "type": "object",
+      "required": ["steps"],
+      "properties": {
+        "steps": { "type": "array", "items": { "$ref": "#/$defs/RecordedStep" } }
       }
     },
     "TaskQueued": {

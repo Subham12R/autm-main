@@ -64,10 +64,11 @@ final class BackendBridge {
         log.info("stop requested (all: \(all))")
         state.pendingConfirm?.resolve(false)
         state.pendingAsk?.resolve("", .text)
-        stopped = true
+        if !state.learning { stopped = true }
         if all { state.queued.removeAll() }
         client.send(.cancelTask(CancelTask(all: all ? true : nil)))
-        if state.isWorking { feed.finished(ok: false, summary: all ? "Stopped everything" : "Stopped") }
+        // while learning, ⌥Esc means "done": Python finishes the recording and reports
+        if state.isWorking && !state.learning { feed.finished(ok: false, summary: all ? "Stopped everything" : "Stopped") }
     }
 
     /// Show Approve / Deny in the notch; `completion` runs exactly once.
@@ -164,13 +165,20 @@ final class BackendBridge {
         case .getTree, .getScreenshot, .act:
             perform(env.message, replyTo: env.id)
 
+        case .recordStart:
+            state.learning = true
+            perform(env.message, replyTo: env.id)
+        case .recordStop:
+            state.learning = false
+            perform(env.message, replyTo: env.id)
+
         case .speak(let s):
             log.info("speak (v1.1, ignored): \(s.text, privacy: .public)")
         case .error(let e):
             log.warning("backend error \(e.code.rawValue, privacy: .public): \(e.message, privacy: .public)")
 
         case .hello, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
-             .confirmResult, .cancelTask, .askResult, .unknown:
+             .confirmResult, .cancelTask, .askResult, .recording, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }
     }

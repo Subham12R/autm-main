@@ -17,6 +17,8 @@ final class NotchState {
     var replyListening = false
     /// Requests waiting behind the running one, oldest first.
     var queued: [String] = []
+    /// "Learn this": the recorder is watching you (red dot, "Learning…").
+    var learning = false
     var collapsedSize = CGSize(width: 272, height: 32)   // set from the real notch at launch
     var hasHardwareNotch = false
 

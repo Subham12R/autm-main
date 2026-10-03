@@ -1,0 +1,290 @@
+"""The Laya-first actor: observe -> match -> decide -> act -> verify, one step at a time.
+
+Laya (via the matcher's encoder term and the near-tie yes/no) decides every mouse and keyboard
+action; Gemma is reachable only through `TextNeed`, for words that don't exist yet. Every
+decision goes to the decision log, and its outcome follows.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+from dataclasses import dataclass
+from typing import Any, Awaitable, Callable
+
+from ..agent.rules import is_risky_label
+from ..models.base import Timings
+from ..perception import snapshot
+from ..protocol import Tree
+from . import decide as decider
+from . import forms
+from .intent import Step
+from .log import DecisionLog, data_dir
+from .matcher import Element, cosine, embed_texts, rank
+from .text_need import TextNeed
+
+log = logging.getLogger("autm.actor")
+
+MAX_NODES = 900                       # with the menu bar included
+SETTLE_S = 0.15                       # let the app react before re-reading
+SINGLE_LINE = {"AXTextField", "AXSearchField", "AXComboBox"}
+STEP_VERB = {"press": "Clicking", "open": "Opening", "select": "Selecting", "type": "Typing into",
+             "check": "Turning on", "uncheck": "Turning off", "toggle": "Toggling", "focus": "Clicking into",
+             "expand": "Expanding", "collapse": "Collapsing", "key": "Pressing", "scroll": "Scrolling"}
+
+
+class ActorFailure(Exception):
+    """Stop with a message for the notch."""
+
+
+@dataclass
+class Located:
+    element: Element | None
+    how: str
+    decision_id: str | None
+
+
+class Actor:
+    def __init__(self, control: Any, laya: Any, text: TextNeed, *, decisions: DecisionLog,
+                 ask: Callable[[str, list[str] | None], Awaitable[str]],
+                 confirm: Callable[[str, str | None], Awaitable[bool]],
+                 progress: Callable[[str, str | None], Awaitable[None]],
+                 timings: Timings | None = None, app_name: Callable[[str | None], str] | None = None):
+        self.control = control
+        self.laya = laya
+        self.text = text
+        self.decisions = decisions
+        self.ask = ask
+        self.confirm = confirm
+        self.progress = progress
+        self.t = timings or Timings()
+        self.app_name = app_name or (lambda b: (b or "unknown").rsplit(".", 1)[-1])
+        self.history: list[str] = []
+
+    @property
+    def _laya_ready(self) -> bool:
+        ready = getattr(self.laya, "ready", None)
+        return bool(ready and ready.is_set())
+
+    # MARK: observe
+
+    async def observe(self, app: str = "frontmost", menus: bool = True) -> tuple[Tree, list[Element]]:
+        with self.t.stage("observe"):
+            tree = await self.control.get_tree(app, max_depth=25, max_nodes=MAX_NODES if menus else 500,
+                                               include_menus=menus)
+        if os.environ.get("AUTM_CAPTURE") == "1":
+            snapshot.capture(tree, data_dir() / "captures")     # raw material for benchmark fixtures
+        return tree, snapshot.elements(tree)
+
+    # MARK: run a plan
+
+    async def run(self, task: str, steps: list[Step], tree: Tree | None = None) -> str:
+        if not steps:
+            raise ActorFailure("I'm not sure what to do here")
+        app = tree.app if tree is not None else "frontmost"
+        tree, els = await self.observe(app)
+        for i, step in enumerate(steps):
+            tree, els = await self.step(task, step, tree, els, index=i)
+        return self._summary()
+
+    async def step(self, task: str, step: Step, tree: Tree, els: list[Element], index: int = 0,
+                   prefer: Element | None = None) -> tuple[Tree, list[Element]]:
+        """One step: find the element (unless it's a bare key press), act, verify. Returns the new snapshot."""
+        if step.verb == "key":
+            await self.progress(f"Pressing {step.combo}", tree.app)
+            with self.t.stage(f"act{index}"):
+                await self.control.key(step.combo or "return")
+            self.history.append(f"pressed {step.combo}")
+            await asyncio.sleep(SETTLE_S)
+            return await self.observe(tree.app)
+
+        located = await self.locate(task, step, tree, els, index=index, prefer=prefer)
+        e = located.element
+        if e is None:
+            raise ActorFailure(f"I couldn't find what to use to {step.describe()}"[:110])
+
+        if (is_risky_label(e.label) or is_risky_label(step.describe())) and step.verb not in ("type", "focus", "select"):
+            if not await self.confirm(f"{STEP_VERB.get(step.verb, 'Clicking')} {e.label}?"[:80], e.describe()):
+                self._outcome(located, "denied")
+                raise ActorFailure("Okay, I left it as it was")
+
+        if step.verb in ("check", "uncheck") and e.checked is not None and e.checked == (step.verb == "check"):
+            self._outcome(located, "ok", note="already")
+            self.history.append(f"{e.label} was already {'on' if e.checked else 'off'}")
+            return tree, els
+
+        before = els
+        await self.progress(f"{STEP_VERB.get(step.verb, 'Clicking')} {e.label or e.kind}"[:40], tree.app)
+        with self.t.stage(f"act{index}"):
+            typed = await self._act(task, step, e)
+        await asyncio.sleep(SETTLE_S)
+        tree, els = await self.observe(tree.app)
+        ok = await self.verify(task, step, e, before, els, typed)
+        self._outcome(located, "ok" if ok else "failed")
+        if not ok:
+            raise ActorFailure("That didn't seem to do anything, so I stopped")
+        self.history.append(f"{step.verb} {e.label or e.kind}")
+        return tree, els
+
+    # MARK: locate
+
+    async def locate(self, task: str, step: Step, tree: Tree, els: list[Element], index: int = 0,
+                     prefer: Element | None = None) -> Located:
+        """Match + decide, logged. `prefer` (from a taught workflow) wins outright when it's on screen."""
+        candidates = self._candidates(step, els)
+        if prefer is not None:
+            if e := self._find_preferred(prefer, candidates):
+                id_ = self.decisions.decision(task=task, step=step.describe(), app=tree.app, options=[e], choice=e,
+                                              how="workflow", confidence=1.0)
+                return Located(e, "workflow", id_)
+        if step.verb == "type" and not step.target:
+            focused = next((e for e in candidates if e.focused and e.kind in ("field", "search")), None)
+            if focused is not None:
+                return Located(focused, "focused", None)
+        if not candidates:
+            return Located(None, "none", None)
+
+        with self.t.stage(f"match{index}"):
+            similarity = None
+            if self._laya_ready and hasattr(self.laya, "embed"):
+                similarity = cosine(await self.laya.embed(embed_texts(query_for(step), candidates)))
+            ranking = rank_step(step, candidates, similarity)
+        state = {"task": task, "step": step.describe(), "app": self.app_name(tree.app),
+                 "done so far": "; ".join(self.history[-2:]) or "nothing yet"}
+        with self.t.stage(f"decide{index}"):
+            choice = await decider.decide(step.describe(), candidates, ranking,
+                                          yes_no=self.laya.yes_no if self._laya_ready else None,
+                                          ask=self.ask, state=state)
+        log.info("step %r -> %s via %s (%.2f) gap=%.2f top=%s", step.describe(),
+                 choice.element.describe() if choice.element else None, choice.how, choice.confidence,
+                 ranking.gap if len(ranking.scores) > 1 else 0.0,
+                 [f"{candidates[i].label}:{s:.2f}" for i, s in zip(ranking.order[:3], ranking.scores[:3])])
+        id_ = self.decisions.decision(task=task, step=step.describe(), app=tree.app, options=choice.options,
+                                      choice=choice.element, how=choice.how, confidence=choice.confidence,
+                                      scores=choice.scores, yes=choice.yes, snapshot=candidates)
+        if choice.corrected:
+            self.decisions.outcome(id_, "corrected", picked=choice.element)
+        return Located(choice.element, choice.how, id_)
+
+    @staticmethod
+    def _candidates(step: Step, els: list[Element]) -> list[Element]:
+        if step.verb in ("type", "focus"):
+            return [e for e in els if e.kind in ("field", "search")] or els
+        if step.verb in ("check", "uncheck", "toggle"):
+            return [e for e in els if e.kind in ("checkbox", "radio", "button", "menuitem")] or els
+        return els
+
+    @staticmethod
+    def _find_preferred(want: Element, els: list[Element]) -> Element | None:
+        """A taught element: same identifier, else same kind + label (+ context when it's ambiguous)."""
+        if want.identifier:
+            for e in els:
+                if e.identifier == want.identifier:
+                    return e
+        same = [e for e in els if e.kind == want.kind and e.label and e.label.lower() == (want.label or "").lower()]
+        if len(same) > 1 and want.context:
+            same = [e for e in same if e.context == want.context] or same
+        return same[0] if same else None
+
+    # MARK: act
+
+    async def _act(self, task: str, step: Step, e: Element) -> str | None:
+        """Do the step on `e`; returns the text typed, if any."""
+        if step.verb == "type":
+            text = step.text
+            if not text:
+                if e.kind == "search" and not step.needs_text:
+                    text = await self.text.query(task)
+                else:
+                    await self.progress("Writing", None)
+                    text = await self.text.compose(task, e.describe())
+            if not text:
+                raise ActorFailure("I couldn't come up with anything to type")
+            await self.control.click(e.id)
+            if e.role in SINGLE_LINE and e.value:
+                await self.control.key("cmd+a")      # replace what's there
+            await self.control.type_text(text)
+            return text
+        if step.verb == "scroll":
+            await self.control.scroll(dy=400, node_id=e.id)
+            return None
+        await self.control.click(e.id)               # Swift presses through AX when the element supports it
+        return None
+
+    # MARK: verify
+
+    async def verify(self, task: str, step: Step, e: Element, before: list[Element], after: list[Element],
+                     typed: str | None) -> bool:
+        changes = snapshot.diff(before, after)
+        if any(changes.values()):
+            return True
+        if step.verb in ("select", "open", "focus") and e.kind in ("row", "cell", "field", "search", "tab"):
+            return True                               # selection/focus often isn't reflected in the tree
+        if not self._laya_ready:
+            return True                               # nothing to ask; the stall check is the caller's
+        state = {"task": task, "step": step.describe(), "used": e.describe(),
+                 "screen now": ", ".join(x.label for x in after[:25] if x.label)}
+        with self.t.stage("verify"):
+            (p,) = await self.laya.yes_no(state, [f"The step “{step.describe()}” worked."])
+        log.info("verify %r: no visible change, laya says %.2f", step.describe(), p)
+        return p >= 0.5
+
+    def _outcome(self, located: Located, outcome: str, **extra: Any) -> None:
+        if located.decision_id:
+            self.decisions.outcome(located.decision_id, outcome, **extra)
+
+    def _summary(self) -> str:
+        if not self.history:
+            return "Done"
+        last = self.history[-1]
+        return last[:1].upper() + last[1:]
+
+    # MARK: forms
+
+    async def fill_form(self, task: str, tree: Tree) -> str:
+        els = snapshot.elements(tree)
+        fields = {e.id: e.label for e in els if e.kind == "field" and e.enabled}
+        if not fields:
+            raise ActorFailure("I don't see a form to fill")
+        by_id = {e.id: e for e in els}
+        kinds = {fid: by_id[fid].kind for fid in fields}
+        await self.progress("Reading the form", tree.app)
+        with self.t.stage("form_plan"):
+            values = await forms.fill(task, fields, kinds, yes_no=self.laya.yes_no if self._laya_ready else None)
+        wants_prose = re.search(r"\b(saying|that says|telling|asking|with a (?:note|message|comment))\b", task, re.I)
+        for fid in forms.writing_fields(fields, kinds):
+            if fid not in values and wants_prose:
+                values[fid] = await self.text.compose(task, by_id[fid].describe())
+        if not values:
+            raise ActorFailure("Your request doesn't say what to put in the form")
+        for fid, value in values.items():
+            e = by_id[fid]
+            await self.progress(f"Filling {e.label[:30]}", tree.app)
+            id_ = self.decisions.decision(task=task, step=f"fill {e.label} with {value}", app=tree.app, options=[e],
+                                          choice=e, how="form", confidence=1.0)
+            await self.control.click(fid)
+            await self.control.key("cmd+a")
+            await self.control.type_text(value)
+            self.decisions.outcome(id_, "ok")
+        n = len(values)
+        return f"Filled {n} field{'s' if n != 1 else ''}"
+
+
+def query_for(step: Step) -> str:
+    return step.target or step.describe()
+
+
+def candidates_for(step: Step, els: list[Element]) -> list[Element]:
+    return Actor._candidates(step, els)
+
+
+def rank_step(step: Step, candidates: list[Element], similarity=None):
+    """The ranking the actor uses for one step (shared with the benchmark)."""
+    return rank(query_for(step), candidates, kind=step.kind or _kind_for(step), similarity=similarity)
+
+
+def _kind_for(step: Step) -> str | None:
+    return {"type": "field", "focus": "field", "check": "checkbox", "uncheck": "checkbox",
+            "select": "row", "press": "button", "open": "any", "expand": "any", "collapse": "any"}.get(step.verb)

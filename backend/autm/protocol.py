@@ -50,6 +50,17 @@ class ActionKind(StrEnum):
     KEY = "key"
     SCROLL = "scroll"
     LAUNCH_APP = "launch_app"
+    MENU = "menu"
+    AX_ACTION = "ax_action"
+
+
+class RecordedKind(StrEnum):
+    CLICK = "click"
+    TYPE = "type"
+    KEY = "key"
+    MENU = "menu"
+    FOCUS = "focus"
+    WINDOW = "window"
 
 
 class ConfirmRisk(StrEnum):
@@ -87,6 +98,15 @@ class AXNode(Model):
     enabled: bool
     focused: bool
     children: list[AXNode]
+    label: str | None = None  # The element's real label: AXTitleUIElement / AXLabelUIElements, else nearest text left or above, else placeholder
+    context: str | None = None  # Breadcrumb of where it sits, e.g. "Compose › Header", "Sheet: Save"
+    kind: str | None = None  # Normalized type: button, field, search, row, cell, tab, menuitem, checkbox, radio, popup, link, slider, text
+    identifier: str | None = None  # AXIdentifier when the app sets one (stable across launches)
+    shortcut: str | None = None  # Menu items: e.g. "cmd+shift+n"
+    actions: list[str] | None = None  # AX actions without the AX prefix, lowercased: press, increment, showmenu, confirm...
+    checked: bool | None = None
+    selected: bool | None = None
+    expanded: bool | None = None
 
 
 class HelloAck(Model):
@@ -120,6 +140,7 @@ class GetTree(Model):
     app: str  # "frontmost" or a bundle id
     max_depth: int
     max_nodes: int
+    include_menus: bool | None = None  # Also return the flattened menu bar as AXMenuItem nodes whose context is the menu path
 
 
 class GetScreenshot(Model):
@@ -196,6 +217,31 @@ class AskResult(Model):
     source: TaskSource
 
 
+class RecordStart(Model):
+    """Start watching the user demonstrate a flow ("learn this"). Reply: act_result."""
+    screenshots: bool | None = None  # Also capture a screenshot per step (needs Screen Recording)
+
+
+class RecordStop(Model):
+    """Stop recording. Reply: recording."""
+    discard: bool | None = None  # Throw the recording away (cancelled)
+
+
+class RecordedStep(Model):
+    kind: RecordedKind
+    app: str  # Bundle id
+    ts: float
+    element: AXNode | None = None  # The exact element used (no children)
+    value: str | None = None  # Typed text / key combo / menu path; never from secure fields
+    before: list[AXNode] | None = None  # Flat snapshot before the step
+    after: list[AXNode] | None = None  # Flat snapshot after the step
+    screenshot: str | None = None  # Temp PNG, deleted once learning finishes
+
+
+class Recording(Model):
+    steps: list[RecordedStep]
+
+
 class TaskQueued(Model):
     """A request is waiting behind the running task."""
     label: str
@@ -230,6 +276,8 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "confirm": Confirm,
     "ask": Ask,
     "task_queued": TaskQueued,
+    "record_start": RecordStart,
+    "record_stop": RecordStop,
     "hello": Hello,
     "user_task": UserTask,
     "voice_state": VoiceStatus,
@@ -240,11 +288,12 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "confirm_result": ConfirmResult,
     "cancel_task": CancelTask,
     "ask_result": AskResult,
+    "recording": Recording,
     "error": ErrorPayload,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'error'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'error'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'record_start', 'record_stop', 'error'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'error'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:

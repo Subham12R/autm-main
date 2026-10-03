@@ -6,8 +6,9 @@ import pytest
 
 from autm.agent.loop import AgentLoop
 from autm.agent.rules import AppIndex
-from autm.models.laya import Decision, StepDecision
-from autm.protocol import AXNode, ConfirmResult, Tree
+from autm.actor.log import NullLog
+from autm.models.laya import Decision
+from autm.protocol import AskResult, AXNode, ConfirmResult, TaskSource, Tree
 
 APPS = AppIndex({"textedit": "com.apple.TextEdit", "mail": "com.apple.mail"})
 
@@ -23,14 +24,16 @@ def tree(*buttons, focused_text=None):
 
 
 class FakeSession:
-    def __init__(self, approve=True):
-        self.sent, self.approve = [], approve
+    def __init__(self, approve=True, answer=""):
+        self.sent, self.approve, self.answer = [], approve, answer
 
     async def send(self, type_, payload=None, reply_to=None):
         self.sent.append((type_, payload))
 
     async def request(self, type_, payload=None, timeout=5.0):
         self.sent.append((type_, payload))
+        if type_ == "ask":
+            return None, AskResult(text=self.answer, source=TaskSource.TEXT)
         return None, ConfirmResult(approved=self.approve)
 
     def finished(self):
@@ -42,6 +45,7 @@ class FakeControl:
         self.trees, self.calls = list(trees), []
 
     async def get_tree(self, app="frontmost", **_):
+        self.calls.append(("get_tree", app))
         return self.trees.pop(0) if len(self.trees) > 1 else self.trees[0]
 
     async def launch(self, bid): self.calls.append(("launch", bid))
@@ -52,33 +56,44 @@ class FakeControl:
 
 
 class FakeLaya:
-    def __init__(self, route="ui_action", conf=0.9, steps=()):
+    def __init__(self, route="ui_action", conf=0.9, yes=None):
         self.ready = asyncio.Event()
         self.ready.set()
-        self._route, self._conf, self.steps = route, conf, list(steps)
+        self._route, self._conf, self.yes, self.questions = route, conf, yes, []
 
     async def route(self, task, app=None):
         return Decision(self._route, self._conf)
 
-    async def step(self, state, labels):
-        return self.steps.pop(0)
+    async def yes_no(self, state, statements):
+        self.questions.append(statements)
+        if self.yes is None:
+            return [0.5] * len(statements)
+        return self.yes(statements) if callable(self.yes) else list(self.yes)[: len(statements)]
 
 
 class FakeGemma:
     loaded = True
 
-    def __init__(self, cmd=("du -sh ~/Downloads", "folder size"), text="Thanks so much!", rerank=None):
-        self.cmd, self.text, self._rerank = cmd, text, rerank
+    def __init__(self, cmd=("du -sh ~/Downloads", "folder size"), text="Thanks so much!"):
+        self.cmd, self.text, self.calls = cmd, text, []
 
     def prewarm(self): pass
-    async def command(self, task): return self.cmd
-    async def compose(self, task, context=None): return self.text
-    async def answer(self, q, out): return "Your Downloads folder is 2.1 GB"
-    async def rerank(self, task, done, options): return self._rerank
+
+    async def command(self, task):
+        self.calls.append("command")
+        return self.cmd
+
+    async def compose(self, task, context=None):
+        self.calls.append("compose")
+        return self.text
+
+    async def answer(self, q, out):
+        self.calls.append("answer")
+        return "Your Downloads folder is 2.1 GB"
 
 
-def loop(session, laya, gemma, control):
-    return AgentLoop(session, laya, gemma, APPS, control=control)
+def loop(session, laya, gemma, control, decisions=None):
+    return AgentLoop(session, laya, gemma, APPS, control=control, decisions=decisions or NullLog())
 
 
 async def test_rule_fast_path_never_touches_models():
@@ -130,31 +145,6 @@ async def test_terminal_blocklist(monkeypatch):
     assert "won't run" in s.finished().summary
 
 
-async def test_ui_step_clicks_then_finishes():
-    s = FakeSession()
-    c = FakeControl([tree("Reply", "Archive"), tree("Reply", "Archive"), tree("Undo")])
-    steps = [StepDecision(1, 0.9, "click", 0.9, 0.05, 0.05), StepDecision(None, 0.5, "done", 0.9, 0.9, 0.0)]
-    await loop(s, FakeLaya(steps=steps), FakeGemma(), c).run("archive this email")
-    assert ("click", "b1") in c.calls and s.finished().ok
-
-
-async def test_risky_click_asks_and_respects_deny():
-    s = FakeSession(approve=False)
-    c = FakeControl([tree("Send", "Cancel")])
-    steps = [StepDecision(0, 0.95, "click", 0.9, 0.1, 0.2)]
-    await loop(s, FakeLaya(steps=steps), FakeGemma(), c).run("send it")
-    assert any(t == "confirm" for t, _ in s.sent)
-    assert ("click", "b0") not in c.calls and not s.finished().ok
-
-
-async def test_low_confidence_escalates_to_gemma_then_gives_up():
-    s = FakeSession()
-    c = FakeControl([tree("A", "B")])
-    steps = [StepDecision(0, 0.2, "click", 0.3, 0.1, 0.0)]
-    await loop(s, FakeLaya(steps=steps), FakeGemma(rerank=None), c).run("do the thing")
-    assert not c.calls and "not sure" in s.finished().summary
-
-
 async def test_cancel_stops_and_reports():
     s = FakeSession()
 
@@ -167,3 +157,110 @@ async def test_cancel_stops_and_reports():
     t.cancel()
     await asyncio.gather(t, return_exceptions=True)
     assert s.finished().summary == "Stopped" and not s.finished().ok
+
+
+# MARK: the Laya-first actor
+
+def el(id, role, label, context="", kind=None, **kw):
+    return AXNode(id=id, role=role, title=label, label=label, context=context, kind=kind,
+                  frame=kw.pop("frame", [10, 10, 80, 24]), enabled=kw.pop("enabled", True),
+                  focused=kw.pop("focused", False), children=kw.pop("children", []), **kw)
+
+
+def mail(*, rows=("Priya — Q3 report", "Sam Lee — Re: slides"), selected=None, extra=()):
+    kids = [el("tb1", "AXButton", "Reply", "Toolbar"), el("tb2", "AXButton", "Archive", "Toolbar"),
+            el("tb3", "AXButton", "Forward", "Toolbar"), el("tb4", "AXButton", "New Message", "Toolbar"),
+            el("sb1", "AXRow", "Inbox", "Sidebar"), el("sb2", "AXRow", "Trash", "Sidebar")]
+    kids += [el(f"r{i}", "AXRow", t, "Message list", selected=(selected == i)) for i, t in enumerate(rows)]
+    kids += list(extra)
+    return Tree(app="com.apple.mail", nodes=[AXNode(id="w", role="AXWindow", title="Inbox", frame=[0, 0, 900, 700],
+                                                     enabled=True, focused=False, children=kids)])
+
+
+class NoGemma(FakeGemma):
+    async def compose(self, task, context=None):
+        raise AssertionError("non-writing task called Gemma")
+
+
+async def test_clear_winner_clicks_without_any_model_question():
+    s, laya = FakeSession(), FakeLaya()
+    c = FakeControl([mail(), mail(), mail(rows=("Priya — Q3 report",))])
+    await loop(s, laya, NoGemma(), c).run("archive this email")
+    assert ("click", "tb2") in c.calls and s.finished().ok
+    assert laya.questions == []                                # gap was clear: no yes/no needed
+
+
+async def test_item_then_action_plan():
+    s = FakeSession()
+    c = FakeControl([mail(), mail(), mail(selected=1), mail(rows=("Priya — Q3 report",))])
+    d = NullLog()
+    await loop(s, FakeLaya(), NoGemma(), c, decisions=d).run("archive the email from Sam")
+    clicks = [x for k, x in c.calls if k == "click"]
+    assert clicks == ["r1", "tb2"] and s.finished().ok
+    outcomes = [e["outcome"] for e in d.entries if "outcome" in e]
+    assert outcomes == ["ok", "ok"]
+
+
+async def test_risky_click_asks_and_respects_deny():
+    s = FakeSession(approve=False)
+    send = el("send", "AXButton", "Send", "Toolbar")
+    c = FakeControl([mail(extra=[send])])
+    await loop(s, FakeLaya(), NoGemma(), c).run("click send")
+    assert any(t == "confirm" for t, _ in s.sent)
+    assert ("click", "send") not in c.calls and not s.finished().ok
+
+
+def _two_saves():
+    return mail(extra=[el("s1", "AXButton", "Save", "Sheet: Export"), el("s2", "AXButton", "Save", "Toolbar")])
+
+
+async def test_near_tie_is_settled_by_laya_yes_no():
+    s = FakeSession()
+    yes = lambda st: [0.9 if "Sheet" in x else 0.2 for x in st]          # noqa: E731
+    laya = FakeLaya(yes=yes)
+    c = FakeControl([_two_saves(), _two_saves(), mail()])
+    await loop(s, laya, NoGemma(), c).run("click save")
+    assert ("click", "s1") in c.calls and len(laya.questions) == 1 and s.finished().ok
+
+
+async def test_still_unclear_asks_which_one_and_logs_the_answer():
+    s = FakeSession(answer="button “Save” in Toolbar")
+    d = NullLog()
+    c = FakeControl([_two_saves(), _two_saves(), mail()])
+    await loop(s, FakeLaya(yes=[0.5, 0.5, 0.5]), NoGemma(), c, decisions=d).run("click save")
+    ask = next(p for t, p in s.sent if t == "ask")
+    assert "Which one" in ask.question and "button “Save” in Toolbar" in ask.suggestions
+    assert ("click", "s2") in c.calls and s.finished().ok
+    decision = next(e for e in d.entries if "how" in e and e["step"] == "press save")
+    assert decision["how"] == "user"
+
+
+async def test_nothing_matches_and_user_cancels():
+    s = FakeSession(answer="")
+    c = FakeControl([mail()])
+    await loop(s, FakeLaya(), NoGemma(), c).run("click the purple elephant")
+    assert not [x for k, x in c.calls if k == "click"]
+    assert "couldn't find" in s.finished().summary
+
+
+async def test_form_fill_uses_no_gemma():
+    form = Tree(app="com.example.signup", nodes=[AXNode(id="w", role="AXWindow", title="Sign up", frame=[0, 0, 800, 600],
+                                                      enabled=True, focused=False, children=[
+        el("f1", "AXTextField", "First name", "Page: Sign up"), el("f2", "AXTextField", "Last name", "Page: Sign up"),
+        el("f3", "AXTextField", "Email", "Page: Sign up"), el("f4", "AXTextField", "Password", "Page: Sign up"),
+    ])])
+    s, c, g = FakeSession(), FakeControl([form]), NoGemma()
+    await loop(s, FakeLaya(route="form_fill"), g, c).run("fill this form with my name Ada Lovelace and ada@example.com")
+    typed = [x for k, x in c.calls if k == "type"]
+    assert typed == ["Ada", "Lovelace", "ada@example.com"] and s.finished().ok
+    assert ("click", "f4") not in c.calls                         # never the password
+
+
+async def test_write_a_reply_clicks_reply_then_gemma_writes_only_the_text():
+    body = el("body", "AXTextArea", "Message body", "Compose", focused=True)
+    s, g = FakeSession(), FakeGemma(text="I'll be about 10 minutes late.")
+    c = FakeControl([mail(), mail(), mail(extra=[body]), mail(extra=[body])])
+    await loop(s, FakeLaya(route="compose_text"), g, c).run("write a reply saying I'll be late")
+    assert [x for k, x in c.calls if k == "click"] == ["tb1", "body"]
+    assert ("type", "I'll be about 10 minutes late.") in c.calls
+    assert g.calls == ["compose"] and s.finished().ok
