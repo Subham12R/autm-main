@@ -13,17 +13,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                              send: { [bridge] in bridge.send($0) })
     private var devBoard: NSWindow?
 
+    /// The Swift demo drives the notch without Python (debug builds only).
+    private static var uiOnlyDemo: Bool {
+        #if DEBUG
+        DemoTimeline.isEnabled
+        #else
+        false
+        #endif
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         notch.start()
         permissions.startPolling()
         ScreenCapture.clearAll()           // stale captures from a previous run
 
-        #if DEBUG
-        let uiOnly = DemoTimeline.isEnabled     // the Swift demo drives the notch without Python
-        #else
-        let uiOnly = false
-        #endif
+        let uiOnly = Self.uiOnlyDemo
         if uiOnly {
             notch.state.backendConnected = true
         } else {

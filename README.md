@@ -35,6 +35,16 @@ Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) 
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
 
+## Install a build
+
+Every push to `main` publishes a build on the repo's **Releases** page, tagged `build-<commit>`. Version tags (`v1.0`…) publish normal releases.
+
+1. Download `Autm-<commit>.dmg`, open it, and drag **Autm** to Applications.
+2. Open Autm. macOS blocks the first launch because the build isn't notarized: go to **System Settings › Privacy & Security** and click **Open Anyway**.
+3. Grant the permissions onboarding asks for. Later builds are signed with the same certificate, so you keep them.
+
+The app embeds its own Python, so you don't need `uv` or this repo to run it. The models download on first launch. Check a download against `SHA256SUMS.txt` with `shasum -a 256 -c SHA256SUMS.txt`.
+
 ## Requirements
 
 - An Apple silicon Mac running **macOS 14.6 or later**. The best speech path (`SpeechAnalyzer`) needs macOS 26 or later; older versions fall back to on-device `SFSpeechRecognizer`.
@@ -87,6 +97,27 @@ scripts/dev.sh backend    # run the backend in a terminal on port 8765 (see flag
 scripts/dev.sh train      # train Laya's head on the decision log + taught skills
 cd backend && uv run python -m autm.bench    # model latency benchmark (Laya + Gemma)
 ```
+
+### Releases
+
+```sh
+scripts/package.sh        # Release build → embedded Python → signed → dist/Autm-<sha7>.{dmg,zip} + SHA256SUMS.txt
+```
+
+`package.sh` runs three steps: `bundle.sh` embeds Python (python-build-standalone 3.13 via uv, dependencies from `uv.lock`) and the backend into `Contents/Resources`, `sign.sh` signs everything inside-out with the hardened runtime (entitlements in `config/`), and the result is packaged. GitHub Actions runs the same script (`.github/workflows/release.yml`). Pull requests run tests and a Debug build (`ci.yml`).
+
+**One-time setup** so CI signs with your certificate (permissions then survive updates):
+
+```sh
+# Keychain Access › My Certificates › "Autm Dev" › Export… › autm-dev.p12 (choose a password)
+base64 -i autm-dev.p12 | gh secret set AUTM_SIGNING_P12
+gh secret set AUTM_SIGNING_PASSWORD          # the export password
+rm autm-dev.p12
+```
+
+**Notarization** (once you have a paid Apple Developer account) needs these secrets, and then CI notarizes and staples automatically: `DEVELOPER_ID_P12`, `DEVELOPER_ID_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` (an app-specific password).
+
+Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.debug.dylib`, which library validation rejects under a self-signed certificate.
 
 **Never hand-edit** `AUTM/Bridge/Protocol.swift` or `backend/autm/protocol.py`. They're generated from the schema, which is also the single source of the guardrail word and key lists.
 

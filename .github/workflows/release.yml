@@ -1,0 +1,130 @@
+name: Release
+
+# Every push to main publishes a prerelease tagged build-<sha7> (the newest 10 are kept).
+# A v* tag publishes a normal release. Signed with the "Autm Dev" certificate from secrets so
+# macOS keeps your permissions across updates. Notarized only when Developer ID secrets exist.
+#
+# Secrets: AUTM_SIGNING_P12 (base64 .p12 of "Autm Dev"), AUTM_SIGNING_PASSWORD
+# Optional (notarization): DEVELOPER_ID_P12, DEVELOPER_ID_PASSWORD, APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      HAS_DEVELOPER_ID: ${{ secrets.DEVELOPER_ID_P12 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Xcode 26
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+
+      - name: Protocol types match the schema
+        run: |
+          python3 protocol/gen.py
+          git diff --exit-code -- AUTM/Bridge/Protocol.swift backend/autm/protocol.py
+
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          AUTM_MODELS=0 uv run pytest -q
+
+      - name: Signing keychain
+        env:
+          P12: ${{ secrets.AUTM_SIGNING_P12 }}
+          P12_PASSWORD: ${{ secrets.AUTM_SIGNING_PASSWORD }}
+          DEV_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEV_ID_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then
+            echo "::error::Add the AUTM_SIGNING_P12 and AUTM_SIGNING_PASSWORD secrets (see README › Releases)"
+            exit 1
+          fi
+          KC="$RUNNER_TEMP/autm.keychain-db"
+          KC_PASS="$(uuidgen)"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/autm.p12"
+          security import "$RUNNER_TEMP/autm.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          # self-signed: trust it for code signing on this runner
+          /usr/bin/openssl pkcs12 -in "$RUNNER_TEMP/autm.p12" -clcerts -nokeys -passin env:P12_PASSWORD \
+            -out "$RUNNER_TEMP/autm.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$RUNNER_TEMP/autm.pem"
+          if [ -n "$DEV_ID_P12" ]; then
+            echo "$DEV_ID_P12" | base64 --decode > "$RUNNER_TEMP/devid.p12"
+            security import "$RUNNER_TEMP/devid.p12" -k "$KC" -P "$DEV_ID_PASSWORD" -T /usr/bin/codesign
+          fi
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP"/*.p12 "$RUNNER_TEMP/autm.pem"
+          security find-identity -v -p codesigning "$KC"
+          echo "AUTM_KEYCHAIN=$KC" >> "$GITHUB_ENV"
+          if [ -n "$DEV_ID_P12" ]; then
+            echo "AUTM_SIGN_IDENTITY=Developer ID Application" >> "$GITHUB_ENV"
+            echo "AUTM_NOTARIZE=1" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build, embed Python, sign, package
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: scripts/package.sh
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT="${GITHUB_SHA:0:7}"
+          NOTES="$RUNNER_TEMP/notes.md"
+          {
+            echo "Build of \`$SHORT\`: $(git log -1 --pretty=%s)"
+            echo
+            if [ "$HAS_DEVELOPER_ID" = "true" ]; then
+              echo "Notarized. Open the dmg and drag **Autm** to Applications."
+            else
+              echo "**First install:** open the dmg, drag **Autm** to Applications, open it once, then"
+              echo "System Settings › Privacy & Security › **Open Anyway**. Later builds keep your permissions."
+            fi
+            echo
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > "$NOTES"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Autm $GITHUB_REF_NAME" --notes-file "$NOTES"
+          else
+            TAG="build-$SHORT"
+            gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --prerelease \
+              --title "Build $SHORT" --notes-file "$NOTES"
+            # keep the newest 10 build prereleases
+            gh release list --limit 100 --json tagName,isPrerelease \
+              --jq '.[] | select(.isPrerelease and (.tagName | startswith("build-"))) | .tagName' \
+              | tail -n +11 | while read -r old; do gh release delete "$old" --cleanup-tag -y; done
+          fi
+
+      - name: Clean up keychain
+        if: always()
+        run: |
+          [ -n "${AUTM_KEYCHAIN:-}" ] && security delete-keychain "$AUTM_KEYCHAIN" || true

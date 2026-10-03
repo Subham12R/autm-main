@@ -20,7 +20,7 @@ Autm is two processes on one Mac. A **Swift app** owns everything macOS grants p
 
 ## Process model
 
-- **The app starts the backend.** `BackendProcess` runs `uv run --project backend python -m autm` with a random free port and a random token in the environment (`AUTM_PORT`, `AUTM_TOKEN`, `AUTM_PARENT_PID`). It restarts the backend with backoff if it exits. The backend exits if the app goes away.
+- **The app starts the backend.** Release builds run the Python embedded in the app (`Contents/Resources/python` + `backend`, made by `scripts/bundle.sh`); dev builds run `uv run --project backend python -m autm`. Either way `BackendProcess` passes a random free port and a random token in the environment (`AUTM_PORT`, `AUTM_TOKEN`, `AUTM_PARENT_PID`). It restarts the backend with backoff if it exits. The backend exits if the app goes away.
 - **Loopback only, token required.** `server.py` binds to `127.0.0.1` and refuses any connection without the token (constant-time compare). Terminal commands run with an environment that doesn't contain the token.
 - **Permissions stay with the app.** Accessibility, Screen Recording and Microphone belong to the signed app bundle. AppleScript adapters run `osascript` from the backend, and macOS attributes those child processes to autm-main, so Automation prompts name Autm.
 

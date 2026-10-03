@@ -251,7 +251,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Autm Dev";
+				CODE_SIGN_ENTITLEMENTS = "config/autm-main.entitlements";
 				CODE_SIGN_STYLE = Manual;
+				ENABLE_HARDENED_RUNTIME = NO;      /* Debug loads autm-main.debug.dylib, which library validation rejects under a self-signed cert */
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Autm controls apps like Spotify, Music and Safari through their own scripting when you ask it to.";
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
@@ -292,7 +295,10 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_IDENTITY = "Autm Dev";
+				CODE_SIGN_ENTITLEMENTS = "config/autm-main.entitlements";
 				CODE_SIGN_STYLE = Manual;
+				ENABLE_HARDENED_RUNTIME = YES;
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Autm controls apps like Spotify, Music and Safari through their own scripting when you ask it to.";
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;

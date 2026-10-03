@@ -7,6 +7,7 @@
 #   scripts/dev.sh logs      stream the app's bridge/backend logs
 #   scripts/dev.sh bench     actor benchmark over snapshot fixtures (add --laya on the Mac for the real double-check)
 #   scripts/dev.sh train     train Laya's head on the decision log + taught skills (keeps it only if better)
+#   scripts/dev.sh package   release build with embedded Python, signed -> dist/ (what CI publishes)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,5 +18,6 @@ case "${1:-}" in
   logs)    /usr/bin/log stream --level info --style compact --predicate 'subsystem == "autm"' ;;
   bench)   shift; (cd backend && uv run python -m autm.actor.bench "$@") ;;
   train)   shift; (cd backend && uv run python -m autm.learn.train --from-log $(ls "${AUTM_DATA_DIR:-$HOME/Library/Application Support/Autm}"/skills/*.examples.jsonl 2>/dev/null | sed 's/^/--data /') "$@") ;;
-  *)       sed -n '2,9p' "$0"; exit 1 ;;
+  package) scripts/package.sh ;;
+  *)       sed -n '2,10p' "$0"; exit 1 ;;
 esac

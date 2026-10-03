@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Xcode 26
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+
+      - name: Protocol types match the schema
+        run: |
+          python3 protocol/gen.py
+          git diff --exit-code -- AUTM/Bridge/Protocol.swift backend/autm/protocol.py
+
+      - name: Backend tests
+        working-directory: backend
+        run: |
+          uv sync --frozen
+          AUTM_MODELS=0 uv run pytest -q
+
+      - name: App builds (Debug, unsigned)
+        run: |
+          xcodebuild -project autm-main.xcodeproj -scheme autm-main -configuration Debug \
+            -derivedDataPath build/ci CODE_SIGNING_ALLOWED=NO build -quiet
