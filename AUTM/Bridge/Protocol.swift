@@ -51,6 +51,9 @@ nonisolated enum ErrorCode: String, Codable, Sendable, CaseIterable {
     case timeout
     case invalidArgs = "invalid_args"
     case unsupported
+    case needsConfirmation = "needs_confirmation"
+    case denied
+    case appChanged = "app_changed"
 }
 
 nonisolated struct AppRef: Codable, Sendable, Equatable {
@@ -456,6 +459,12 @@ nonisolated struct Envelope: Codable, Sendable {
         case .unknown: try c.encode([String: String](), forKey: .payload)
         }
     }
+}
+
+/// Labels and keys that always need the user's approval. Swift refuses them unconfirmed; Python asks first.
+nonisolated enum Guardrails {
+    static let riskWords: [String] = ["send", "delete", "remove", "buy", "pay", "purchase", "checkout", "submit", "post", "publish", "transfer", "erase", "empty trash", "format", "sign out", "log out", "unsubscribe", "discard", "overwrite", "replace all", "uninstall", "move to trash", "permanently"]
+    static let riskyKeys: Set<String> = ["cmd+return", "cmd+shift+d", "cmd+delete", "cmd+shift+delete", "cmd+opt+shift+delete", "cmd+opt+delete", "ctrl+cmd+q"]
 }
 
 /// Free-form JSON value (for schema objects without fixed properties).

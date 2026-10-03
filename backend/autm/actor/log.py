@@ -18,6 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Iterator
 
+from .. import guard
 from .matcher import Element
 
 log = logging.getLogger("autm.decisions")
@@ -34,6 +35,11 @@ def data_dir() -> Path:
 def _el(e: Element) -> dict[str, Any]:
     d = {k: v for k, v in asdict(e).items() if v not in (None, (), "", False) or k in ("enabled",)}
     d.pop("id", None)                 # ids are only valid within one tree
+    if e.kind in ("field", "search"):
+        d.pop("value", None)          # what's typed in a field (drafts, messages, codes) stays off disk
+    for k, v in list(d.items()):
+        if isinstance(v, str):
+            d[k] = guard.redact(v)
     if "actions" in d:
         d["actions"] = list(d["actions"])
     return d
@@ -45,7 +51,7 @@ class DecisionLog:
 
     def _write(self, entry: dict) -> None:
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            guard.private_dir(self.path.parent)
             if self.path.exists() and self.path.stat().st_size > MAX_BYTES:
                 self.path.replace(self.path.with_suffix(".jsonl.1"))
             with self.path.open("a", encoding="utf-8") as f:
@@ -58,7 +64,7 @@ class DecisionLog:
                  snapshot: list[Element] | None = None) -> str:
         id_ = uuid.uuid4().hex[:12]
         self._write({
-            "id": id_, "ts": round(time.time(), 3), "task": task, "step": step, "app": app,
+            "id": id_, "ts": round(time.time(), 3), "task": guard.redact(task), "step": guard.redact(step), "app": app,
             "question": f"Which element to use to {step}?",
             "options": [_el(e) for e in options],
             "choice": options.index(choice) if choice in options else (_el(choice) if choice else None),
@@ -71,7 +77,7 @@ class DecisionLog:
     def outcome(self, ref: str, outcome: str, **extra: Any) -> None:
         entry = {"ref": ref, "ts": round(time.time(), 3), "outcome": outcome}
         for k, v in extra.items():
-            entry[k] = _el(v) if isinstance(v, Element) else v
+            entry[k] = _el(v) if isinstance(v, Element) else (guard.redact(v) if isinstance(v, str) else v)
         self._write(entry)
 
     def read(self) -> Iterator[dict]:

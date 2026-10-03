@@ -24,6 +24,7 @@ from typing import Any
 
 import yaml
 
+from .. import guard
 from ..actor.actor import Actor, ActorFailure
 from ..actor.intent import Step
 from ..actor.log import data_dir
@@ -137,7 +138,7 @@ class Library:
         return out
 
     def save(self, wf: Workflow) -> Path:
-        self.folder.mkdir(parents=True, exist_ok=True)
+        guard.private_dir(self.folder)
         path = self.folder / f"{slug(wf.name)}.yaml"
         if path.exists():
             old = Workflow.from_dict(yaml.safe_load(path.read_text()))

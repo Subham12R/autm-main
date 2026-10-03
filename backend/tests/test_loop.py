@@ -41,17 +41,33 @@ class FakeSession:
 
 
 class FakeControl:
-    def __init__(self, trees):
-        self.trees, self.calls = list(trees), []
+    """A fake desktop. Like Swift, a step marked `confirm` asks you first; `deny=True` says no."""
+    def __init__(self, trees, deny=False):
+        self.trees, self.calls, self.deny = list(trees), [], deny
 
     async def get_tree(self, app="frontmost", **_):
         self.calls.append(("get_tree", app))
         return self.trees.pop(0) if len(self.trees) > 1 else self.trees[0]
 
     async def launch(self, bid): self.calls.append(("launch", bid))
-    async def key(self, combo): self.calls.append(("key", combo))
-    async def type_text(self, text): self.calls.append(("type", text))
-    async def click(self, node_id=None, **_): self.calls.append(("click", node_id))
+    async def _approve(self, what, confirm):
+        if confirm:
+            self.calls.append(("approval", what))
+            if self.deny:
+                from autm.control import ControlError
+                raise ControlError("denied", "you said no")
+
+    async def key(self, combo, app=None, confirm=False):
+        await self._approve(combo, confirm)
+        self.calls.append(("key", combo))
+
+    async def type_text(self, text, app=None, confirm=False):
+        await self._approve(text, confirm)
+        self.calls.append(("type", text))
+
+    async def click(self, node_id=None, confirm=False, **_):
+        await self._approve(node_id, confirm)
+        self.calls.append(("click", node_id))
     async def scroll(self, **kw): self.calls.append(("scroll", kw))
 
 
@@ -202,12 +218,22 @@ async def test_item_then_action_plan():
 
 
 async def test_risky_click_asks_and_respects_deny():
-    s = FakeSession(approve=False)
+    s = FakeSession()
     send = el("send", "AXButton", "Send", "Toolbar")
-    c = FakeControl([mail(extra=[send])])
+    c = FakeControl([mail(extra=[send])], deny=True)
     await loop(s, FakeLaya(), NoGemma(), c).run("click send")
-    assert any(t == "confirm" for t, _ in s.sent)
+    assert ("approval", "send") in c.calls                     # Swift was asked to get your OK
     assert ("click", "send") not in c.calls and not s.finished().ok
+    assert s.finished().summary == "Okay, I left it as it was"
+
+
+async def test_risky_click_runs_once_approved():
+    s = FakeSession()
+    send = el("send", "AXButton", "Send", "Toolbar")
+    c = FakeControl([mail(extra=[send]), mail(extra=[send]), mail()])     # lookahead, observe, after the click
+    await loop(s, FakeLaya(), NoGemma(), c).run("click send")
+    assert c.calls.index(("approval", "send")) < c.calls.index(("click", "send"))
+    assert s.finished().ok
 
 
 def _two_saves():

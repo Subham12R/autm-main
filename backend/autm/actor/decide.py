@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Sequence
 
 from .matcher import Element, Ranking
+from .. import prompts
 
 GAP = 0.15             # score gap that counts as a clear winner
 YES = 0.60             # Laya yes/no needed to accept a near-tie candidate
@@ -41,7 +42,7 @@ class Choice:
 
 
 def statement(step: str, e: Element) -> str:
-    return f"Using the {e.describe()} does: {step}"
+    return prompts.laya_element_does(step, e.describe())
 
 
 def _match_answer(answer: str, options: Sequence[Element]) -> Element | None:

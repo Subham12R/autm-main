@@ -4,6 +4,14 @@
   "title": "AUTM protocol v1",
   "description": "Single source of truth for Swift <-> Python messages. Run `python3 protocol/gen.py` after editing.",
   "x-version": 1,
+  "x-guardrails": {
+    "description": "Labels and keys that always need the user's approval. Swift refuses them unconfirmed; Python asks first.",
+    "risk_words": ["send", "delete", "remove", "buy", "pay", "purchase", "checkout", "submit", "post", "publish",
+                   "transfer", "erase", "empty trash", "format", "sign out", "log out", "unsubscribe", "discard",
+                   "overwrite", "replace all", "uninstall", "move to trash", "permanently"],
+    "risky_keys": ["cmd+return", "cmd+shift+d", "cmd+delete", "cmd+shift+delete", "cmd+opt+shift+delete",
+                   "cmd+opt+delete", "ctrl+cmd+q"]
+  },
 
   "x-messages": [
     { "type": "hello_ack",         "from": "python", "payload": "HelloAck" },
@@ -63,7 +71,8 @@
     "ConfirmRisk":      { "type": "string", "enum": ["write", "destructive", "terminal"] },
     "ErrorCode": {
       "type": "string",
-      "enum": ["permission_denied", "node_not_found", "app_not_found", "timeout", "invalid_args", "unsupported"]
+      "enum": ["permission_denied", "node_not_found", "app_not_found", "timeout", "invalid_args", "unsupported",
+               "needs_confirmation", "denied", "app_changed"]
     },
 
     "AppRef": {

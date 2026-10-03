@@ -183,17 +183,19 @@ class Control:
         return Tree(app=MAIL, nodes=[AXNode(id="w", role="AXWindow", title="Mail", frame=[0, 0, 900, 700], enabled=True,
                                             focused=True, children=nodes)])
 
-    async def click(self, node_id=None, **_):
+    async def click(self, node_id=None, confirm=False, **_):
+        if confirm:
+            self.calls.append(("approval", node_id))       # Swift asks you first
         self.calls.append(("click", node_id))
         if node_id == "a":
             self.screen = "compose"
         if node_id == "x":
             self.screen = "inbox"
 
-    async def type_text(self, text): self.calls.append(("type", text))
-    async def key(self, combo): self.calls.append(("key", combo))
+    async def type_text(self, text, **_): self.calls.append(("type", text))
+    async def key(self, combo, **_): self.calls.append(("key", combo))
     async def launch(self, bid): self.calls.append(("launch", bid))
-    async def menu(self, path, bundle_id=None): self.calls.append(("menu", path))
+    async def menu(self, path, bundle_id=None, **_): self.calls.append(("menu", path))
 
 
 class Laya:
@@ -250,9 +252,10 @@ async def test_teach_end_to_end_then_the_trigger_replays_it(monkeypatch, tmp_pat
         "send the weekly report to grace@navy.mil")
     assert s2.finished().ok, s2.finished().summary
     assert [x for k, x in c.calls if k == "type"] == ["grace@navy.mil", "Weekly report"]
-    assert c.calls[0] == ("click", "a")                  # found by identifier though the label changed
+    clicks = [x for x in c.calls if x[0] == "click"]
+    assert clicks[0] == ("click", "a")                    # found by identifier though the label changed
     assert ("click", "x") in c.calls and "compose" not in g2.calls
-    assert any(t == "confirm" for t, _ in s2.sent)          # Send still asks first
+    assert c.calls.index(("approval", "x")) < c.calls.index(("click", "x"))   # Send still asks first
 
 
 async def test_done_while_recording_is_not_queued_as_a_task():

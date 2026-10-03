@@ -8,6 +8,8 @@ field/value pairings that are ambiguous (two fields of the same type, or a vague
 from __future__ import annotations
 
 import re
+
+from .. import prompts
 from typing import Awaitable, Callable
 
 # order matters: first match wins ("Last name" must not hit "name")
@@ -150,7 +152,7 @@ async def fill(request: str, fields: dict[str, str], kinds: dict[str, str] | Non
     if not pairs:
         return out
     probs = await yes_no({"request": request},
-                         [f"The form field “{fields[fid]}” should be filled with “{v}”." for fid, _, v in pairs])
+                         [prompts.laya_form_pair(fields[fid], v) for fid, _, v in pairs])
     taken: set[str] = set(out.values())
     for (fid, _, v), p in sorted(zip(pairs, probs), key=lambda x: -x[1]):
         if p >= threshold and fid not in out and v not in taken:

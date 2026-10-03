@@ -21,7 +21,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Iterable
 
-CHOOSE = "Which on-screen element should be used for this step?"
+from .. import guard, prompts
+
+CHOOSE = prompts.LAYA_CHOOSE_ELEMENT
 MAX_OPTIONS = 12
 
 
@@ -53,8 +55,8 @@ def describe(opt: dict) -> str:
 
 
 def statement(step: str, opt: dict) -> str:
-    """Must match actor.decide.statement."""
-    return f"Using the {describe(opt)} does: {step}"
+    """Same wording as actor.decide.statement (both come from prompts.py)."""
+    return prompts.laya_element_does(step, describe(opt))
 
 
 def choice_question(options: list[str]) -> dict:
@@ -186,7 +188,7 @@ def split(examples: list[Example], heldout: float = 0.2, seed: str = "autm") -> 
 
 
 def save(examples: list[Example], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    guard.private_dir(path.parent)
     path.write_text("".join(e.to_json() + "\n" for e in examples), encoding="utf-8")
 
 

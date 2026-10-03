@@ -16,7 +16,8 @@ RISKY_P = 0.30      # P(irreversible) above this -> ask first
 DONE_P = 0.60       # P(task complete) above this -> stop
 
 MAX_STEPS = 15
-MAX_SECONDS = 60.0
+MAX_SECONDS = 60.0            # the click loop
+TASK_TIMEOUT = 150.0          # any task, end to end (includes waiting up to 2 min for an approval)
 
 
 class StepCall(StrEnum):
@@ -68,9 +69,15 @@ BLOCK_PATTERNS = [
     (r"\b(shutdown|reboot|halt)\b", "restarts or shuts down the Mac"),
     (r"\bcsrutil\b|\bnvram\b|\bspctl\s+--master-disable", "changes system security"),
     (r">\s*/dev/(disk|rdisk)", "writes to a raw disk"),
+    # secrets: an assistant never needs to read these, and their contents would reach Gemma and the notch
+    (r"\bsecurity\s+(find-(generic|internet)-password|dump-keychain|export|unlock-keychain)", "reads saved passwords"),
+    (r"(\.ssh/(id_[\w-]+|[\w-]*_key)\b(?!\.pub)|\.gnupg/|\.aws/credentials|\.netrc|\.pgpass|\.docker/config\.json"
+     r"|\.kube/config|keychain-db|Login Data|Cookies\b|\.git-credentials)", "reads private keys or saved credentials"),
 ]
+SECRET_FILES = r"""(^|[\s/'"])\.env(\.[\w-]+)?\b|credentials|secret|token|\.pem\b|\.p12\b|\.key\b"""
 
-_SPLIT = re.compile(r"\|\||&&|;|\|")
+# every way zsh runs a second command: ;  &&  ||  |  |&  &  and a newline
+_SPLIT = re.compile(r"\|\||&&|\|&|[;|&\n]")
 
 
 def check_command(cmd: str) -> CommandCheck:
@@ -80,8 +87,12 @@ def check_command(cmd: str) -> CommandCheck:
     for pattern, reason in BLOCK_PATTERNS:
         if re.search(pattern, cmd):
             return CommandCheck(Verdict.BLOCK, reason)
-    if "`" in cmd or "$(" in cmd or "<(" in cmd:
+    if "`" in cmd or "$(" in cmd or "<(" in cmd or ">(" in cmd:
         return CommandCheck(Verdict.CONFIRM, "runs a nested command")
+    if "\n" in cmd or "\r" in cmd:
+        return CommandCheck(Verdict.CONFIRM, "is several commands")        # never auto-run hidden extra lines
+    if re.search(SECRET_FILES, cmd, re.I):
+        return CommandCheck(Verdict.CONFIRM, "reads a file that may hold secrets")
     if re.search(r"(?<![0-9&])>|>>|\btee\b", cmd):
         return CommandCheck(Verdict.CONFIRM, "writes to a file")
     for part in _SPLIT.split(cmd):
@@ -102,6 +113,8 @@ def check_command(cmd: str) -> CommandCheck:
             if sub not in GIT_READ_ONLY:
                 return CommandCheck(Verdict.CONFIRM, f"git {sub} changes things")
             continue
+        if prog in ("env", "printenv", "set", "export"):
+            return CommandCheck(Verdict.CONFIRM, "shows environment variables, which can hold secrets")
         if prog not in READ_ONLY:
             return CommandCheck(Verdict.CONFIRM, f"{prog} isn't on the read-only list")
         if prog == "find" and any(w in FIND_WRITES for w in words):

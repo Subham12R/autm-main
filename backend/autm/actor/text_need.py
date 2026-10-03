@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from .. import prompts
+
 log = logging.getLogger("autm.text_need")
 
 
@@ -39,6 +41,7 @@ class TextNeed:
     async def value(self, task: str, label: str) -> str | None:
         """A value for a field the request implies but doesn't state. None if Gemma has nothing."""
         self.calls += 1
-        d = await self._gemma.generate_json("fill", f"Request: {task}\n\nFields:\nv: {label}", max_tokens=60)
+        d = await self._gemma.generate_json("fill", f"Request: {task}\n\nFields:\n{prompts.form(f'v: {label}')}",
+                                            max_tokens=60)
         v = str(d.get("v") or "").strip()
         return v or None

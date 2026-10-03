@@ -10,13 +10,15 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..protocol import RISK_WORDS as RISK_WORDS_SHARED
+from ..protocol import RISKY_KEYS
+
 APP_DIRS = [Path("/Applications"), Path("/System/Applications"), Path("/System/Applications/Utilities"),
             Path.home() / "Applications", Path("/Applications/Utilities")]
 
-# words that make the next step need your approval (spec 11)
-RISK_WORDS = ("send", "delete", "remove", "buy", "pay", "purchase", "checkout", "submit", "post", "publish",
-              "transfer", "erase", "empty trash", "format", "sign out", "log out", "unsubscribe", "discard",
-              "overwrite", "replace all", "uninstall")
+# words that make the next step need your approval (spec 11): one list, shared with Swift, which
+# enforces it independently (protocol/messages.schema.json -> x-guardrails)
+RISK_WORDS = RISK_WORDS_SHARED
 
 COMPOSE_VERBS = ("write", "draft", "compose", "reply", "rewrite", "rephrase", "summarize", "summarise",
                  "translate", "fix the grammar", "make it", "shorten", "expand")
@@ -162,3 +164,18 @@ def hint(text: str) -> str | None:
 def is_risky_label(label: str) -> bool:
     l = label.lower()
     return any(re.search(rf"\b{re.escape(w)}\b", l) for w in RISK_WORDS)
+
+
+def canonical_combo(combo: str) -> str:
+    """'Shift+Cmd+Delete' -> 'cmd+shift+delete' (modifier order fixed: ctrl, cmd, opt, shift)."""
+    parts = [p.strip().lower() for p in combo.replace("-", "+").split("+") if p.strip()]
+    alias = {"command": "cmd", "⌘": "cmd", "option": "opt", "alt": "opt", "⌥": "opt", "control": "ctrl",
+             "⌃": "ctrl", "⇧": "shift", "backspace": "delete", "enter": "return"}
+    parts = [alias.get(p, p) for p in parts]
+    mods = [m for m in ("ctrl", "cmd", "opt", "shift") if m in parts]
+    keys = [p for p in parts if p not in ("ctrl", "cmd", "opt", "shift")]
+    return "+".join(mods + keys)
+
+
+def is_risky_combo(combo: str) -> bool:
+    return canonical_combo(combo) in {canonical_combo(k) for k in RISKY_KEYS}
