@@ -44,6 +44,14 @@ enum Permission: String, CaseIterable, Identifiable {
     /// Desktop control needs these; voice permissions are optional.
     var isRequired: Bool { self == .accessibility || self == .screenRecording }
 
+    /// SpeechAnalyzer (macOS 26+) transcribes on-device without Speech Recognition permission.
+    var isRelevant: Bool {
+        if self == .speech, #available(macOS 26, *) { return false }
+        return true
+    }
+
+    static var relevant: [Permission] { allCases.filter(\.isRelevant) }
+
     var settingsURL: URL {
         let pane = switch self {
         case .accessibility: "Privacy_Accessibility"

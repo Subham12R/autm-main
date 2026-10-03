@@ -1,0 +1,176 @@
+import AppKit
+import ApplicationServices
+
+/// Executes `act` requests (spec 9): click, type, key, scroll, launch_app.
+/// Input goes through CGEvent / AX from the signed app, which holds the Accessibility grant.
+nonisolated enum Actions {
+    struct Failure: Error {
+        let code: ErrorCode
+        let message: String
+    }
+
+    static func perform(_ act: Act) async throws {
+        let args = act.args
+        switch act.action {
+        case .launchApp:
+            guard let id = args["bundle_id"]?.text else { throw Failure(code: .invalidArgs, message: "launch_app needs bundle_id") }
+            try await launch(id)
+        case .click:
+            try requireTrust()
+            try click(args)
+        case .type:
+            try requireTrust()
+            guard let text = args["text"]?.text else { throw Failure(code: .invalidArgs, message: "type needs text") }
+            type(text)
+        case .key:
+            try requireTrust()
+            guard let combo = args["combo"]?.text else { throw Failure(code: .invalidArgs, message: "key needs combo") }
+            try key(combo)
+        case .scroll:
+            try requireTrust()
+            try scroll(args)
+        }
+    }
+
+    private static func requireTrust() throws {
+        guard AXIsProcessTrusted() else {
+            throw Failure(code: .permissionDenied, message: "Accessibility isn't allowed for Autm")
+        }
+    }
+
+    // MARK: click
+
+    private static func click(_ args: [String: JSONValue]) throws {
+        let button = args["button"]?.text ?? "left"
+        let count = max(1, Int(args["count"]?.number ?? 1))
+        if let id = args["node_id"]?.text {
+            guard let element = NodeRegistry.shared.element(id) else {
+                throw Failure(code: .nodeNotFound, message: "\(id) isn't in the latest tree")
+            }
+            // pressing through AX is precise and works even if something overlaps the element
+            if button == "left", count == 1, supports(element, kAXPressAction),
+               AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
+                return
+            }
+            guard let point = AXTree.center(of: element) else {
+                throw Failure(code: .nodeNotFound, message: "\(id) has no position")
+            }
+            postClick(at: point, right: button == "right", count: count)
+        } else if let x = args["x"]?.number, let y = args["y"]?.number {
+            postClick(at: CGPoint(x: x, y: y), right: button == "right", count: count)
+        } else {
+            throw Failure(code: .invalidArgs, message: "click needs node_id or x,y")
+        }
+    }
+
+    private static func supports(_ element: AXUIElement, _ action: String) -> Bool {
+        var names: CFArray?
+        guard AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String] else { return false }
+        return list.contains(action)
+    }
+
+    private static func postClick(at point: CGPoint, right: Bool, count: Int) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let (downType, upType, button): (CGEventType, CGEventType, CGMouseButton) =
+            right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
+        CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+        for i in 1...count {
+            for type in [downType, upType] {
+                let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+                event?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
+                event?.post(tap: .cghidEventTap)
+            }
+        }
+    }
+
+    // MARK: type / key
+
+    private static func type(_ text: String) {
+        let source = CGEventSource(stateID: .hidSystemState)
+        let units = Array(text.utf16)
+        for start in stride(from: 0, to: units.count, by: 16) {
+            let chunk = Array(units[start..<min(start + 16, units.count)])
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+                event?.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                event?.post(tap: .cghidEventTap)
+            }
+            usleep(8_000)    // let the target app keep up
+        }
+    }
+
+    private static func key(_ combo: String) throws {
+        var flags: CGEventFlags = []
+        var code: CGKeyCode?
+        for part in combo.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+            switch part {
+            case "cmd", "command": flags.insert(.maskCommand)
+            case "shift": flags.insert(.maskShift)
+            case "opt", "option", "alt": flags.insert(.maskAlternate)
+            case "ctrl", "control": flags.insert(.maskControl)
+            case "fn": flags.insert(.maskSecondaryFn)
+            default:
+                guard let k = keyCodes[part] else { throw Failure(code: .invalidArgs, message: "unknown key \"\(part)\"") }
+                code = k
+            }
+        }
+        guard let code else { throw Failure(code: .invalidArgs, message: "no key in \"\(combo)\"") }
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)
+            event?.flags = flags
+            event?.post(tap: .cghidEventTap)
+        }
+    }
+
+    /// US ANSI virtual key codes.
+    private static let keyCodes: [String: CGKeyCode] = {
+        var map: [String: CGKeyCode] = [
+            "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11,
+            "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21,
+            "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31,
+            "u": 32, "[": 33, "i": 34, "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42,
+            ",": 43, "/": 44, "n": 45, "m": 46, ".": 47, "`": 50,
+            "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51,
+            "escape": 53, "esc": 53, "forwarddelete": 117, "home": 115, "end": 119,
+            "pageup": 116, "pagedown": 121, "left": 123, "right": 124, "down": 125, "up": 126,
+        ]
+        let fkeys: [CGKeyCode] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+        for (i, k) in fkeys.enumerated() { map["f\(i + 1)"] = k }
+        return map
+    }()
+
+    // MARK: scroll / launch
+
+    /// dy > 0 scrolls the content down (like a web page's scrollBy), dx > 0 scrolls right.
+    private static func scroll(_ args: [String: JSONValue]) throws {
+        let dx = args["dx"]?.number ?? 0
+        let dy = args["dy"]?.number ?? 0
+        let source = CGEventSource(stateID: .hidSystemState)
+        if let id = args["node_id"]?.text {
+            guard let element = NodeRegistry.shared.element(id), let point = AXTree.center(of: element) else {
+                throw Failure(code: .nodeNotFound, message: "\(id) isn't in the latest tree")
+            }
+            CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+                .post(tap: .cghidEventTap)
+        }
+        CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
+                wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0)?
+            .post(tap: .cghidEventTap)
+    }
+
+    private static func launch(_ bundleID: String) async throws {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            throw Failure(code: .appNotFound, message: "no app with bundle id \(bundleID)")
+        }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+    }
+}
+
+nonisolated extension JSONValue {
+    var text: String? { if case .string(let s) = self { s } else { nil } }
+    var number: Double? { if case .number(let n) = self { n } else { nil } }
+}

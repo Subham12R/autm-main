@@ -15,14 +15,19 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
 from . import __version__
+from .agent.loop import AgentLoop
+from .agent.queue import TaskQueue
+from .agent.rules import AppIndex
+from .models.base import ModelWorker
+from .models.gemma import GemmaWriter
+from .models.laya import LayaDecider
 from .protocol import (
     Envelope,
     ErrorCode,
     ErrorPayload,
     HelloAck,
     Model,
-    TaskFinished,
-    TaskStarted,
+    TaskQueued,
     make,
     parse,
 )
@@ -62,9 +67,25 @@ class Session:
 
 
 class Backend:
-    def __init__(self, token: str, demo: bool = False):
+    def __init__(self, token: str, demo: str | None = None, load_models: bool = True):
         self.token = token
         self.demo = demo
+        self.load_models = load_models
+        self.worker = ModelWorker()
+        self.laya = LayaDecider(self.worker)
+        self.gemma = GemmaWriter(self.worker)
+        self.apps: AppIndex | None = None
+        self.session: Session | None = None
+        self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
+
+    async def start_models(self) -> None:
+        """Laya stays loaded (decisions on every step); Gemma loads on demand."""
+        self.apps = await asyncio.to_thread(AppIndex)
+        log.info("indexed %d apps", len(self.apps.apps))
+        try:
+            await self.laya.load()
+        except Exception:
+            log.exception("laya failed to load")
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Only `/ws?token=<token>` may upgrade; everything else gets 403."""
@@ -77,6 +98,7 @@ class Backend:
 
     async def handler(self, ws: ServerConnection) -> None:
         session = Session(ws)
+        self.session = session
         log.info("app connected")
         try:
             async for raw in ws:
@@ -103,9 +125,16 @@ class Backend:
                 await session.send("hello_ack", HelloAck(backend_version=__version__), reply_to=env.id)
                 if self.demo:
                     from . import dev
-                    asyncio.create_task(dev.run(session))
+                    script = dev.run_control if self.demo == "control" else dev.run
+                    asyncio.create_task(script(session))
             case "user_task":
-                asyncio.create_task(self.user_task(session, payload))
+                outcome = self.tasks.submit(payload.text, payload.source.value)
+                log.info("user_task (%s, %s): %r", payload.source.value, outcome, payload.text)
+            case "cancel_task":
+                log.info("cancel requested (all=%s)", bool(payload.all))
+                self.tasks.cancel(all=bool(payload.all))
+            case "confirm_result" | "ask_result":
+                pass        # answer to a question whose task was already stopped
             case "voice_state" | "permission_status":
                 log.info("%s: %s", env.type, payload)
             case "error":
@@ -115,16 +144,20 @@ class Backend:
             case _:
                 log.info("unhandled %s", env.type)
 
-    async def user_task(self, session: Session, task: Any) -> None:
-        # Placeholder until the agent loop lands (M7).
-        log.info("user_task: %s", task)
-        await session.send("task_started", TaskStarted(label=task.text[:60], activity="Planning"))
-        await asyncio.sleep(1.0)
-        await session.send("task_finished", TaskFinished(ok=False, summary="Agent not wired up yet"))
+    async def _run_task(self, text: str, source: str) -> None:
+        if self.session is None:
+            return
+        await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex()).run(text, source=source)
+
+    async def _notify_queued(self, label: str, position: int) -> None:
+        if self.session is not None:
+            await self.session.send("task_queued", TaskQueued(label=label, position=position))
 
     async def run(self, port: int, parent_pid: int | None = None) -> None:
         async with serve(self.handler, "127.0.0.1", port, process_request=self.process_request) as server:
             log.info("listening on 127.0.0.1:%d", port)
+            if self.load_models:
+                asyncio.create_task(self.start_models())
             if parent_pid:
                 await watch_parent(parent_pid)   # exit when the app goes away
                 server.close()

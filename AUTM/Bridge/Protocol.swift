@@ -27,6 +27,12 @@ nonisolated enum ActionKind: String, Codable, Sendable, CaseIterable {
     case launchApp = "launch_app"
 }
 
+nonisolated enum ConfirmRisk: String, Codable, Sendable, CaseIterable {
+    case write
+    case destructive
+    case terminal
+}
+
 nonisolated enum ErrorCode: String, Codable, Sendable, CaseIterable {
     case permissionDenied = "permission_denied"
     case nodeNotFound = "node_not_found"
@@ -181,6 +187,44 @@ nonisolated struct Screenshot: Codable, Sendable, Equatable {
 nonisolated struct ActResult: Codable, Sendable, Equatable {
     var ok: Bool
     var error: String?
+    var output: String?
+}
+
+/// Ask the user to approve a step (spec 11). Reply: confirm_result.
+nonisolated struct Confirm: Codable, Sendable, Equatable {
+    /// Short question, e.g. "Send this email?"
+    var prompt: String
+    /// What exactly will happen, e.g. the command
+    var detail: String?
+    var risk: ConfirmRisk
+}
+
+nonisolated struct ConfirmResult: Codable, Sendable, Equatable {
+    var approved: Bool
+}
+
+/// Stop the running task now (⌥Esc); all=true also clears the queue (⌥⇧Esc).
+nonisolated struct CancelTask: Codable, Sendable, Equatable {
+    var all: Bool?
+}
+
+/// Ask the user a question; answered by voice or a suggestion. Reply: ask_result.
+nonisolated struct Ask: Codable, Sendable, Equatable {
+    var question: String
+    var suggestions: [String]?
+}
+
+nonisolated struct AskResult: Codable, Sendable, Equatable {
+    /// Empty if the user cancelled
+    var text: String
+    var source: TaskSource
+}
+
+/// A request is waiting behind the running task.
+nonisolated struct TaskQueued: Codable, Sendable, Equatable {
+    var label: String
+    /// 1 = next up
+    var position: Int
 }
 
 nonisolated struct ErrorPayload: Codable, Sendable, Equatable {
@@ -199,6 +243,9 @@ nonisolated enum Message: Sendable, Equatable {
     case getScreenshot(GetScreenshot)
     case act(Act)
     case speak(Speak)
+    case confirm(Confirm)
+    case ask(Ask)
+    case taskQueued(TaskQueued)
     case hello(Hello)
     case userTask(UserTask)
     case voiceState(VoiceStatus)
@@ -206,6 +253,9 @@ nonisolated enum Message: Sendable, Equatable {
     case screenshot(Screenshot)
     case actResult(ActResult)
     case permissionStatus(Permissions)
+    case confirmResult(ConfirmResult)
+    case cancelTask(CancelTask)
+    case askResult(AskResult)
     case error(ErrorPayload)
     case unknown(String)
 
@@ -220,6 +270,9 @@ nonisolated enum Message: Sendable, Equatable {
         case .getScreenshot: "get_screenshot"
         case .act: "act"
         case .speak: "speak"
+        case .confirm: "confirm"
+        case .ask: "ask"
+        case .taskQueued: "task_queued"
         case .hello: "hello"
         case .userTask: "user_task"
         case .voiceState: "voice_state"
@@ -227,6 +280,9 @@ nonisolated enum Message: Sendable, Equatable {
         case .screenshot: "screenshot"
         case .actResult: "act_result"
         case .permissionStatus: "permission_status"
+        case .confirmResult: "confirm_result"
+        case .cancelTask: "cancel_task"
+        case .askResult: "ask_result"
         case .error: "error"
         case .unknown(let type): type
         }
@@ -274,6 +330,9 @@ nonisolated struct Envelope: Codable, Sendable {
         case "get_screenshot": message = .getScreenshot(try c.decode(GetScreenshot.self, forKey: .payload))
         case "act": message = .act(try c.decode(Act.self, forKey: .payload))
         case "speak": message = .speak(try c.decode(Speak.self, forKey: .payload))
+        case "confirm": message = .confirm(try c.decode(Confirm.self, forKey: .payload))
+        case "ask": message = .ask(try c.decode(Ask.self, forKey: .payload))
+        case "task_queued": message = .taskQueued(try c.decode(TaskQueued.self, forKey: .payload))
         case "hello": message = .hello(try c.decode(Hello.self, forKey: .payload))
         case "user_task": message = .userTask(try c.decode(UserTask.self, forKey: .payload))
         case "voice_state": message = .voiceState(try c.decode(VoiceStatus.self, forKey: .payload))
@@ -281,6 +340,9 @@ nonisolated struct Envelope: Codable, Sendable {
         case "screenshot": message = .screenshot(try c.decode(Screenshot.self, forKey: .payload))
         case "act_result": message = .actResult(try c.decode(ActResult.self, forKey: .payload))
         case "permission_status": message = .permissionStatus(try c.decode(Permissions.self, forKey: .payload))
+        case "confirm_result": message = .confirmResult(try c.decode(ConfirmResult.self, forKey: .payload))
+        case "cancel_task": message = .cancelTask(try c.decode(CancelTask.self, forKey: .payload))
+        case "ask_result": message = .askResult(try c.decode(AskResult.self, forKey: .payload))
         case "error": message = .error(try c.decode(ErrorPayload.self, forKey: .payload))
         default: message = .unknown(type)
         }
@@ -303,6 +365,9 @@ nonisolated struct Envelope: Codable, Sendable {
         case .getScreenshot(let payload): try c.encode(payload, forKey: .payload)
         case .act(let payload): try c.encode(payload, forKey: .payload)
         case .speak(let payload): try c.encode(payload, forKey: .payload)
+        case .confirm(let payload): try c.encode(payload, forKey: .payload)
+        case .ask(let payload): try c.encode(payload, forKey: .payload)
+        case .taskQueued(let payload): try c.encode(payload, forKey: .payload)
         case .hello(let payload): try c.encode(payload, forKey: .payload)
         case .userTask(let payload): try c.encode(payload, forKey: .payload)
         case .voiceState(let payload): try c.encode(payload, forKey: .payload)
@@ -310,6 +375,9 @@ nonisolated struct Envelope: Codable, Sendable {
         case .screenshot(let payload): try c.encode(payload, forKey: .payload)
         case .actResult(let payload): try c.encode(payload, forKey: .payload)
         case .permissionStatus(let payload): try c.encode(payload, forKey: .payload)
+        case .confirmResult(let payload): try c.encode(payload, forKey: .payload)
+        case .cancelTask(let payload): try c.encode(payload, forKey: .payload)
+        case .askResult(let payload): try c.encode(payload, forKey: .payload)
         case .error(let payload): try c.encode(payload, forKey: .payload)
         case .unknown: try c.encode([String: String](), forKey: .payload)
         }

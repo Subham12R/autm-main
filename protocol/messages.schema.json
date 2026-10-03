@@ -15,6 +15,9 @@
     { "type": "get_screenshot",    "from": "python", "payload": "GetScreenshot" },
     { "type": "act",               "from": "python", "payload": "Act" },
     { "type": "speak",             "from": "python", "payload": "Speak" },
+    { "type": "confirm",           "from": "python", "payload": "Confirm" },
+    { "type": "ask",               "from": "python", "payload": "Ask" },
+    { "type": "task_queued",       "from": "python", "payload": "TaskQueued" },
 
     { "type": "hello",             "from": "swift",  "payload": "Hello" },
     { "type": "user_task",         "from": "swift",  "payload": "UserTask" },
@@ -23,6 +26,9 @@
     { "type": "screenshot",        "from": "swift",  "payload": "Screenshot" },
     { "type": "act_result",        "from": "swift",  "payload": "ActResult" },
     { "type": "permission_status", "from": "swift",  "payload": "Permissions" },
+    { "type": "confirm_result",    "from": "swift",  "payload": "ConfirmResult" },
+    { "type": "cancel_task",       "from": "swift",  "payload": "CancelTask" },
+    { "type": "ask_result",        "from": "swift",  "payload": "AskResult" },
 
     { "type": "error",             "from": "both",   "payload": "ErrorPayload" }
   ],
@@ -50,6 +56,7 @@
     "TaskSource":       { "type": "string", "enum": ["voice", "text"] },
     "ScreenshotTarget": { "type": "string", "enum": ["screen", "window"] },
     "ActionKind":       { "type": "string", "enum": ["click", "type", "key", "scroll", "launch_app"] },
+    "ConfirmRisk":      { "type": "string", "enum": ["write", "destructive", "terminal"] },
     "ErrorCode": {
       "type": "string",
       "enum": ["permission_denied", "node_not_found", "app_not_found", "timeout", "invalid_args", "unsupported"]
@@ -200,8 +207,55 @@
       "type": "object",
       "required": ["ok"],
       "properties": {
-        "ok":    { "type": "boolean" },
-        "error": { "type": "string" }
+        "ok":     { "type": "boolean" },
+        "error":  { "type": "string" },
+        "output": { "type": "string" }
+      }
+    },
+    "Confirm": {
+      "type": "object",
+      "description": "Ask the user to approve a step (spec 11). Reply: confirm_result.",
+      "required": ["prompt", "risk"],
+      "properties": {
+        "prompt": { "type": "string", "description": "Short question, e.g. \"Send this email?\"" },
+        "detail": { "type": "string", "description": "What exactly will happen, e.g. the command" },
+        "risk":   { "$ref": "#/$defs/ConfirmRisk" }
+      }
+    },
+    "ConfirmResult": {
+      "type": "object",
+      "required": ["approved"],
+      "properties": { "approved": { "type": "boolean" } }
+    },
+    "CancelTask": {
+      "type": "object",
+      "description": "Stop the running task now (⌥Esc); all=true also clears the queue (⌥⇧Esc).",
+      "properties": { "all": { "type": "boolean" } }
+    },
+    "Ask": {
+      "type": "object",
+      "description": "Ask the user a question; answered by voice or a suggestion. Reply: ask_result.",
+      "required": ["question"],
+      "properties": {
+        "question":    { "type": "string" },
+        "suggestions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "AskResult": {
+      "type": "object",
+      "required": ["text", "source"],
+      "properties": {
+        "text":   { "type": "string", "description": "Empty if the user cancelled" },
+        "source": { "$ref": "#/$defs/TaskSource" }
+      }
+    },
+    "TaskQueued": {
+      "type": "object",
+      "description": "A request is waiting behind the running task.",
+      "required": ["label", "position"],
+      "properties": {
+        "label":    { "type": "string" },
+        "position": { "type": "integer", "description": "1 = next up" }
       }
     },
     "ErrorPayload": {

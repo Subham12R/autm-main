@@ -1,0 +1,61 @@
+import ApplicationServices
+import Foundation
+
+/// Turns desktop-control requests into replies: get_tree -> tree, act -> act_result,
+/// get_screenshot -> screenshot; failures -> error (spec 9 timeouts: 5 s, 5 s, 10 s).
+nonisolated enum ControlService {
+    static func reply(to message: Message) async -> Message {
+        switch message {
+        case .getTree(let req):
+            return await run(timeout: 5) {
+                let snap = try AXTree.snapshot(app: req.app, maxDepth: req.maxDepth, maxNodes: req.maxNodes)
+                return .tree(Tree(app: snap.bundleID, nodes: snap.nodes))
+            }
+        case .act(let act):
+            if act.requiresConfirm == true {
+                // approve/deny UI is a later step (spec 11); never run these unconfirmed
+                return .actResult(ActResult(ok: false, error: "needs confirmation (not yet supported)"))
+            }
+            let reply = await run(timeout: 5) {
+                try await Actions.perform(act)
+                return .actResult(ActResult(ok: true))
+            }
+            if case .error(let e) = reply {
+                return .actResult(ActResult(ok: false, error: "\(e.code.rawValue): \(e.message)"))
+            }
+            return reply
+        case .getScreenshot(let req):
+            return await run(timeout: 10) {
+                .screenshot(Screenshot(path: try await ScreenCapture.capture(target: req.target, scale: req.scale)))
+            }
+        default:
+            return .error(ErrorPayload(code: .invalidArgs, message: "\(message.type) isn't a control request"))
+        }
+    }
+
+    /// Runs `work` off the main actor (AX calls block) and gives up after `timeout` seconds.
+    private static func run(timeout: Double, _ work: @escaping @Sendable () async throws -> Message) async -> Message {
+        await withTaskGroup(of: Message.self) { group in
+            group.addTask {
+                do {
+                    return try await Task.detached(priority: .userInitiated) { try await work() }.value
+                } catch let f as Actions.Failure {
+                    return .error(ErrorPayload(code: f.code, message: f.message))
+                } catch AXTree.Failure.notTrusted {
+                    return .error(ErrorPayload(code: .permissionDenied, message: "Accessibility isn't allowed for Autm"))
+                } catch AXTree.Failure.appNotFound {
+                    return .error(ErrorPayload(code: .appNotFound, message: "that app isn't running"))
+                } catch {
+                    return .error(ErrorPayload(code: .invalidArgs, message: String(describing: error)))
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeout))
+                return .error(ErrorPayload(code: .timeout, message: "took longer than \(Int(timeout)) s"))
+            }
+            let first = await group.next()!
+            group.cancelAll()
+            return first
+        }
+    }
+}

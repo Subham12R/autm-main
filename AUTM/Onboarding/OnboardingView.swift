@@ -3,6 +3,7 @@ import SwiftUI
 /// First-run setup: every permission with live status and a deep link to the right Settings pane.
 struct OnboardingView: View {
     let center: PermissionCenter
+    let voice: VoiceSettings
     let onDone: () -> Void
     let onRelaunch: () -> Void
 
@@ -38,9 +39,10 @@ struct OnboardingView: View {
             .animation(Theme.open, value: ready)
 
             VStack(spacing: 10) {
-                ForEach(Permission.allCases) { p in
+                ForEach(Permission.relevant) { p in
                     PermissionRow(permission: p, status: center.status(p)) { center.request(p) }
                 }
+                WakeWordRow(settings: voice, micAllowed: center.status(.microphone) == .granted)
             }
 
             HStack(spacing: 12) {
@@ -76,5 +78,5 @@ struct OnboardingView: View {
 }
 
 #Preview {
-    OnboardingView(center: PermissionCenter(), onDone: {}, onRelaunch: {})
+    OnboardingView(center: PermissionCenter(), voice: VoiceSettings(), onDone: {}, onRelaunch: {})
 }

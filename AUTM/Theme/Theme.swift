@@ -2,6 +2,7 @@ import SwiftUI
 
 enum Theme {
     static let expandedSize = CGSize(width: 420, height: 120)   // notch clearance + one icon row
+    static let confirmSize  = CGSize(width: 440, height: 160)   // prompt + detail + Approve / Deny
     static let iconTile: CGFloat = 52                           // glass app-icon tile in the expanded row
     static let panelSize    = CGSize(width: 460, height: 190)   // fixed; only SwiftUI content animates
     static let wing: CGFloat = 56                               // visible black beside the notch, each side

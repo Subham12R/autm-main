@@ -4,16 +4,20 @@ import SwiftUI
 /// Hosts `OnboardingView` in a borderless-looking window, centered on the notch screen.
 final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let center: PermissionCenter
+    private let voice: VoiceSettings
     private var window: NSWindow?
     private var onFinish: (() -> Void)?
 
-    init(center: PermissionCenter) { self.center = center }
+    init(center: PermissionCenter, voice: VoiceSettings) {
+        self.center = center
+        self.voice = voice
+    }
 
     /// `onFinish` runs once when the window closes (Done, Later, or the close button).
     func show(onFinish: (() -> Void)? = nil) {
         self.onFinish = onFinish
         if window == nil {
-            let view = OnboardingView(center: center,
+            let view = OnboardingView(center: center, voice: voice,
                                       onDone: { [weak self] in self?.close() },
                                       onRelaunch: { Self.relaunch() })
             let w = NSWindow(contentRect: .zero,

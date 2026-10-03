@@ -5,14 +5,19 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let notch = NotchController()
     private let permissions = PermissionCenter()
+    private let voiceSettings = VoiceSettings()
     private lazy var bridge = BackendBridge(feed: notch.feed, state: notch.state, permissions: permissions)
-    private lazy var onboarding = OnboardingWindow(center: permissions)
+    private lazy var onboarding = OnboardingWindow(center: permissions, voice: voiceSettings)
+    private lazy var voice = VoiceController(state: notch.state, permissions: permissions, settings: voiceSettings,
+                                             feed: notch.feed,
+                                             send: { [bridge] in bridge.send($0) })
     private var devBoard: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         notch.start()
         permissions.startPolling()
+        ScreenCapture.clearAll()           // stale captures from a previous run
 
         #if DEBUG
         let uiOnly = DemoTimeline.isEnabled     // the Swift demo drives the notch without Python
@@ -27,11 +32,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // first run, or something required was revoked; -AUTMOnboarding YES forces it.
         // The notch stays hidden until onboarding is closed, then animates in.
-        if (!permissions.allRequiredGranted && !uiOnly) || UserDefaults.standard.bool(forKey: "AUTMOnboarding") {
-            onboarding.show(onFinish: { [notch] in notch.reveal() })
-        } else {
+        let goLive = { [weak self] in
+            guard let self else { return }
             notch.reveal()
+            if !uiOnly { voice.start() }      // ⌥Space only once the notch is live
+            bridge.onPrompt = { [weak self] in self?.voice.listenForReply() }
+            bridge.onPromptClosed = { [weak self] in self?.voice.stopReplyListening() }
+            voice.onStop = { [weak self] all in self?.bridge.stopTask(all: all) }
         }
+        #if DEBUG
+        let skipOnboarding = UserDefaults.standard.bool(forKey: "AUTMSkipOnboarding")   // dev: go straight to the notch
+        #else
+        let skipOnboarding = false
+        #endif
+        let needsOnboarding = !permissions.allRequiredGranted && !uiOnly && !skipOnboarding
+        if needsOnboarding || UserDefaults.standard.bool(forKey: "AUTMOnboarding") {
+            onboarding.show(onFinish: goLive)
+        } else {
+            goLive()
+        }
+
+        #if DEBUG
+        let defaults = UserDefaults.standard
+        // -AUTMTask "<text>": send one typed task once the backend is up (agent end-to-end tests)
+        if let text = defaults.string(forKey: "AUTMTask") {
+            Task { [notch, bridge] in
+                while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
+                try? await Task.sleep(for: .seconds(1.5))
+                bridge.send(.userTask(UserTask(text: text, source: .text)))
+            }
+        }
+        // -AUTMVoiceFile <path>: push-to-talk from an audio file; -AUTMWakeFile <path>: same for the wake word
+        if let path = defaults.string(forKey: "AUTMVoiceFile") ?? defaults.string(forKey: "AUTMWakeFile") {
+            let wakeTest = defaults.string(forKey: "AUTMWakeFile") != nil
+            Task { [notch, voice] in
+                while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
+                try? await Task.sleep(for: .seconds(1))
+                let url = URL(fileURLWithPath: path)
+                if wakeTest { await voice.simulateWake(file: url) } else { await voice.simulate(file: url) }
+            }
+        }
+        #endif
 
         #if DEBUG
         // launch with -AUTMDevBoard YES to see every mascot state in a window

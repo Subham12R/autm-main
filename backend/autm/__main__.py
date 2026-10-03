@@ -18,7 +18,8 @@ def main() -> None:
         sys.exit("autm: AUTM_PORT and AUTM_TOKEN must be set (the app passes them when it launches the backend)")
 
     parent = int(os.environ.get("AUTM_PARENT_PID", "0")) or None
-    backend = Backend(token=token, demo=os.environ.get("AUTM_DEMO") == "1")
+    backend = Backend(token=token, demo=os.environ.get("AUTM_DEMO") or None,
+                      load_models=os.environ.get("AUTM_MODELS", "1") != "0")
     try:
         asyncio.run(backend.run(port, parent_pid=parent))
     except KeyboardInterrupt:

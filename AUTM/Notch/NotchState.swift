@@ -7,7 +7,16 @@ final class NotchState {
     var pinned = false                                   // timed "peek" from TaskFeed
     /// False until onboarding is finished: the notch stays hidden and inert.
     var revealed = false
-    var expanded: Bool { revealed && (hovering || pinned) }
+    /// Open while hovered, peeking, talking to it, or waiting for your approval.
+    var expanded: Bool { revealed && (hovering || pinned || isVoiceActive || hasPrompt) }
+    var pendingConfirm: ConfirmRequest?
+    var pendingAsk: AskRequest?
+    var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
+    var expandedSize: CGSize { hasPrompt ? Theme.confirmSize : Theme.expandedSize }
+    /// Listening for a spoken reply to the prompt (no wake word, no key).
+    var replyListening = false
+    /// Requests waiting behind the running one, oldest first.
+    var queued: [String] = []
     var collapsedSize = CGSize(width: 272, height: 32)   // set from the real notch at launch
     var hasHardwareNotch = false
 
@@ -24,13 +33,25 @@ final class NotchState {
     var blobOverride: BlobState?                         // set by `ui_state`
     var statusLabel: String?                             // `ui_state.label`, shown when there's no task
 
+    // voice (push-to-talk)
+    var voice: VoiceState = .off
+    var transcript = ""                                  // live while listening
+    var micLevel: Double = 0                             // 0...1, drives the level meter
+    var hint: String?                                    // one-line fix-it, e.g. mic not allowed
+    var wakeArmed = false                                // "Hey Autm" is being listened for
+    var listeningByWake = false                          // current utterance started by the wake word
+
     var isWorking: Bool {
         if case .working = task?.phase { return true }
         return false
     }
 
-    /// Mascot expression: asleep without a backend, else an explicit `ui_state`, else the task phase.
+    var isVoiceActive: Bool { voice == .listening || voice == .processing }
+
+    /// Mascot expression: listening wins, then asleep without a backend, then an explicit
+    /// `ui_state`, then the task phase.
     var blob: BlobState {
+        if voice == .listening { return .listening }
         if !backendConnected { return .sleep }
         if let blobOverride { return blobOverride }
         switch task?.phase {
@@ -49,11 +70,13 @@ final class NotchState {
 
     /// Big line: what's happening right now. Idle phrases rotate every `period` seconds.
     func headline(at date: Date, period: TimeInterval = 6) -> String {
+        if isVoiceActive { return transcript.isEmpty ? "Listening…" : transcript }
         switch task?.phase {
         case .working: return task?.activity ?? "Thinking"
         case .done(let summary): return summary ?? "Done"
         case .failed(let message): return message ?? "Failed"
         case nil:
+            if let hint { return hint }
             if let statusLabel { return statusLabel }
             let i = Int(date.timeIntervalSinceReferenceDate / period) % Self.idleVerbs.count
             return Self.idleVerbs[i]
@@ -62,7 +85,15 @@ final class NotchState {
 
     /// Small line under the headline: the task itself, plus the outcome once finished.
     var subtitle: String? {
+        switch voice {
+        case .listening: return listeningByWake ? "Pause when you're done" : "Release ⌥Space to send"
+        case .processing: return "Sending…"
+        default: break
+        }
         guard let task else { return nil }
+        if let next = queued.first, isWorking {
+            return queued.count > 1 ? "Up next: \(next) (+\(queued.count - 1))" : "Up next: \(next)"
+        }
         switch task.phase {
         case .working: return task.label
         case .done: return "Done · \(task.label)"

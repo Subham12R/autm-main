@@ -6,14 +6,31 @@ struct NotchView: View {
     var body: some View {
         let e = state.expanded
         let shown = state.revealed
-        let size = e ? Theme.expandedSize : (shown ? state.collapsedSize : state.hiddenSize)
+        let size = e ? state.expandedSize : (shown ? state.collapsedSize : state.hiddenSize)
         let r = e ? Theme.expandedRadii : Theme.collapsedRadii
         let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom)
 
         ZStack(alignment: .top) {
             shape.fill(Theme.notchBlack)
             collapsedContent.opacity(e || !shown ? 0 : 1)
-            expandedContent.opacity(e ? 1 : 0)
+            Group {
+                if let request = state.pendingConfirm {
+                    ConfirmView(request: request, listening: state.replyListening, level: state.micLevel) {
+                        request.resolve($0)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, state.collapsedSize.height + 6)
+                    .frame(width: Theme.confirmSize.width, height: Theme.confirmSize.height, alignment: .top)
+                } else if let request = state.pendingAsk {
+                    AskView(request: request, listening: state.replyListening, level: state.micLevel)
+                        .padding(.horizontal, 24)
+                        .padding(.top, state.collapsedSize.height + 6)
+                        .frame(width: Theme.confirmSize.width, height: Theme.confirmSize.height, alignment: .top)
+                } else {
+                    expandedContent
+                }
+            }
+            .opacity(e ? 1 : 0)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(shape)
@@ -31,7 +48,10 @@ struct NotchView: View {
         let notchWidth = state.collapsedSize.width - 2 * Theme.wing
         return HStack(spacing: 0) {
             ZStack {
-                if let app = state.task?.app {
+                if state.isVoiceActive {
+                    LevelMeter(level: state.micLevel, height: 12, barWidth: 2)
+                        .transition(.opacity)
+                } else if let app = state.task?.app {
                     Image(nsImage: app.icon)
                         .resizable()
                         .frame(width: 16, height: 16)
@@ -41,6 +61,7 @@ struct NotchView: View {
             }
             .frame(width: Theme.wing)
             .animation(Theme.textSwap, value: state.task?.app?.bundleID)
+            .animation(Theme.textSwap, value: state.isVoiceActive)
             Spacer().frame(width: notchWidth)
             BlobView(style: state.agent, size: 20, state: state.blob, paused: state.expanded)
                 .frame(width: Theme.wing)
@@ -52,7 +73,12 @@ struct NotchView: View {
     // [glass app icon]  what's happening / task label  ...  [blob]
     private var expandedContent: some View {
         HStack(alignment: .center, spacing: 14) {
-            if let app = state.task?.app {
+            if state.isVoiceActive {
+                GlassTile(size: Theme.iconTile) {
+                    LevelMeter(level: state.micLevel, height: 22, barWidth: 3.5)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            } else if let app = state.task?.app {
                 GlassIconTile(icon: app.icon, size: Theme.iconTile)
                     .id(app.bundleID)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
@@ -60,29 +86,41 @@ struct NotchView: View {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 let headline = state.headline(at: ctx.date)
                 VStack(alignment: .leading, spacing: 3) {
-                    ThinkingText(base: headline, animated: state.isWorking)
-                        .font(.system(.title3, weight: .semibold))
-                        .tracking(-0.35)
-                        .foregroundStyle(Theme.textPrimary)
-                        .id(headline)
-                        .transition(.opacity)
+                    if state.isVoiceActive {
+                        // live transcript: grows in place, keeps the newest words visible
+                        Text(headline)
+                            .font(.system(.title3, weight: .semibold))
+                            .tracking(-0.35)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(2)
+                            .truncationMode(.head)
+                    } else {
+                        ThinkingText(base: headline, animated: state.isWorking)
+                            .font(.system(.title3, weight: .semibold))
+                            .tracking(-0.35)
+                            .foregroundStyle(Theme.textPrimary)
+                            .lineLimit(1)
+                            .id(headline)
+                            .transition(.opacity)
+                    }
                     if let sub = state.subtitle {
                         Text(sub)
                             .font(.system(.subheadline))
                             .tracking(-0.15)
                             .foregroundStyle(Theme.textMuted)
+                            .lineLimit(1)
                             .id(sub)
                             .transition(.opacity)
                     }
                 }
-                .lineLimit(1)
-                .animation(Theme.textSwap, value: headline)
+                .animation(state.isVoiceActive ? nil : Theme.textSwap, value: headline)
                 .animation(Theme.textSwap, value: state.subtitle)
             }
             Spacer(minLength: 8)
             BlobView(style: state.agent, size: 44, state: state.blob, paused: !state.expanded)
         }
         .animation(Theme.textSwap, value: state.task?.app?.bundleID)
+        .animation(Theme.textSwap, value: state.isVoiceActive)
         .padding(.horizontal, 28)
         .padding(.top, state.collapsedSize.height)
         .frame(width: Theme.expandedSize.width,

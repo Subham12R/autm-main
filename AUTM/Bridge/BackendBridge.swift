@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import os
 
@@ -9,6 +10,13 @@ final class BackendBridge {
     private let state: NotchState
     private let permissions: PermissionCenter
     private let log = Logger(subsystem: "autm", category: "bridge")
+    private let stopKey = Hotkey()
+    private let stopAllKey = Hotkey()
+    /// Fired when a prompt appears / goes away, so voice can listen for the answer.
+    var onPrompt: (() -> Void)?
+    var onPromptClosed: (() -> Void)?
+    /// After ⌥Esc, refuse desktop actions until you give a new task (spec 11).
+    private var stopped = false
 
     init(feed: TaskFeed, state: NotchState, permissions: PermissionCenter) {
         self.feed = feed
@@ -20,10 +28,14 @@ final class BackendBridge {
         client.onMessage = { [weak self] env in self?.route(env) }
         client.onDisconnect = { [weak self] in self?.state.backendConnected = false }
         client.permissions = { [permissions] in permissions.snapshot }
-        permissions.onChange = { [weak self] snapshot in
+        permissions.observe { [weak self] snapshot in
             guard let self, self.state.backendConnected else { return }   // hello carries it otherwise
             self.client.send(.permissionStatus(snapshot))
         }
+        stopKey.onDown = { [weak self] in self?.stopTask() }
+        stopKey.register(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey))
+        stopAllKey.onDown = { [weak self] in self?.stopTask(all: true) }
+        stopAllKey.register(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey | shiftKey))
 
         // dev: connect to a backend started by hand (scripts/dev.sh backend)
         let port = UserDefaults.standard.integer(forKey: "AUTMBackendPort")
@@ -41,6 +53,64 @@ final class BackendBridge {
         process.stop()
     }
 
+    func send(_ message: Message) {
+        if case .userTask = message { stopped = false }    // a new request lifts the stop
+        client.send(message)
+    }
+
+    /// ⌥Esc (or "stop"): stop now, even if Python is stuck. Deny any pending prompt, tell Python
+    /// to cancel, and refuse further actions until the next task. ⌥⇧Esc also clears the queue.
+    func stopTask(all: Bool = false) {
+        log.info("stop requested (all: \(all))")
+        state.pendingConfirm?.resolve(false)
+        state.pendingAsk?.resolve("", .text)
+        stopped = true
+        if all { state.queued.removeAll() }
+        client.send(.cancelTask(CancelTask(all: all ? true : nil)))
+        if state.isWorking { feed.finished(ok: false, summary: all ? "Stopped everything" : "Stopped") }
+    }
+
+    /// Show Approve / Deny in the notch; `completion` runs exactly once.
+    private func ask(_ prompt: String, detail: String?, risk: ConfirmRisk, completion: @escaping (Bool) -> Void) {
+        state.pendingConfirm?.resolve(false)              // only one question at a time
+        var answered = false
+        let request = ConfirmRequest(prompt: prompt, detail: detail, risk: risk) { [weak self] approved in
+            guard !answered else { return }
+            answered = true
+            self?.state.pendingConfirm = nil
+            self?.onPromptClosed?()
+            self?.log.info("confirm \(prompt, privacy: .public): \(approved ? "approved" : "denied", privacy: .public)")
+            completion(approved)
+        }
+        state.pendingConfirm = request
+        onPrompt?()
+    }
+
+    /// Show a question; `completion` runs exactly once with the answer ("" = cancelled).
+    private func ask(_ question: String, suggestions: [String], completion: @escaping (String, TaskSource) -> Void) {
+        state.pendingAsk?.resolve("", .text)
+        var answered = false
+        let request = AskRequest(question: question, suggestions: suggestions) { [weak self] text, source in
+            guard !answered else { return }
+            answered = true
+            self?.state.pendingAsk = nil
+            self?.onPromptClosed?()
+            completion(text, source)
+        }
+        state.pendingAsk = request
+        onPrompt?()
+    }
+
+    private func perform(_ message: Message, replyTo id: String) {
+        Task {
+            let reply = await ControlService.reply(to: message)
+            if case .error(let e) = reply {
+                log.warning("\(message.type, privacy: .public) failed: \(e.code.rawValue, privacy: .public) \(e.message, privacy: .public)")
+            }
+            client.send(reply, replyTo: id)
+        }
+    }
+
     private func route(_ env: Envelope) {
         switch env.message {
         case .helloAck(let ack):
@@ -53,23 +123,54 @@ final class BackendBridge {
             feed.show(ui.state, label: ui.label, expand: ui.expand ?? false)
 
         case .taskStarted(let t):
+            if let i = state.queued.firstIndex(of: t.label) { state.queued.remove(at: i) }
             feed.started(label: t.label, bundleID: t.app?.bundleId, activity: t.activity)
+        case .taskQueued(let q):
+            state.queued.append(q.label)
+            feed.peek(1.5)
         case .taskProgress(let p):
             feed.progress(activity: p.activity, bundleID: p.app?.bundleId)
         case .taskFinished(let f):
-            feed.finished(ok: f.ok, summary: f.summary)
+            state.pendingConfirm?.resolve(false)
+            state.pendingAsk?.resolve("", .text)
+            if !(stopped && !state.isWorking) { feed.finished(ok: f.ok, summary: f.summary) }
+
+        case .ask(let a):
+            ask(a.question, suggestions: a.suggestions ?? []) { [client] text, source in
+                client.send(.askResult(AskResult(text: text, source: source)), replyTo: env.id)
+            }
+
+        case .confirm(let c):
+            ask(c.prompt, detail: c.detail, risk: c.risk) { [client] approved in
+                client.send(.confirmResult(ConfirmResult(approved: approved)), replyTo: env.id)
+            }
+
+        case .act(let act) where stopped:
+            log.info("refused \(act.action.rawValue, privacy: .public): stopped by the user")
+            client.send(.actResult(ActResult(ok: false, error: "stopped: you pressed ⌥Esc")), replyTo: env.id)
+
+        case .act(let act) where act.requiresConfirm == true:
+            let detail = act.args.map { "\($0.key): \($0.value)" }.sorted().joined(separator: ", ")
+            ask("Allow this \(act.action.rawValue.replacingOccurrences(of: "_", with: " "))?", detail: detail,
+                risk: .destructive) { [weak self] approved in
+                guard let self else { return }
+                if approved {
+                    perform(.act(Act(action: act.action, args: act.args)), replyTo: env.id)
+                } else {
+                    client.send(.actResult(ActResult(ok: false, error: "denied: you said no")), replyTo: env.id)
+                }
+            }
 
         case .getTree, .getScreenshot, .act:
-            // desktop control lands in M6
-            client.send(.error(ErrorPayload(code: .unsupported, message: "\(env.message.type) is not implemented yet")),
-                        replyTo: env.id)
+            perform(env.message, replyTo: env.id)
 
         case .speak(let s):
             log.info("speak (v1.1, ignored): \(s.text, privacy: .public)")
         case .error(let e):
             log.warning("backend error \(e.code.rawValue, privacy: .public): \(e.message, privacy: .public)")
 
-        case .hello, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus, .unknown:
+        case .hello, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
+             .confirmResult, .cancelTask, .askResult, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }
     }

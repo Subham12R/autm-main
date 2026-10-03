@@ -8,9 +8,13 @@ final class PermissionCenter {
     /// Screen Recording often only reads as granted after a relaunch.
     private(set) var requestedScreenRecording = false
 
-    /// Called with the protocol snapshot whenever any status changes.
-    @ObservationIgnored var onChange: ((Permissions) -> Void)?
+    @ObservationIgnored private var observers: [(Permissions) -> Void] = []
     @ObservationIgnored private var poll: Task<Void, Never>?
+
+    /// Called with the protocol snapshot whenever any status changes.
+    func observe(_ handler: @escaping (Permissions) -> Void) {
+        observers.append(handler)
+    }
 
     init() { refresh() }
 
@@ -20,7 +24,7 @@ final class PermissionCenter {
         Permission.allCases.filter(\.isRequired).allSatisfy { status($0) == .granted }
     }
 
-    var allGranted: Bool { Permission.allCases.allSatisfy { status($0) == .granted } }
+    var allGranted: Bool { Permission.relevant.allSatisfy { status($0) == .granted } }
 
     /// What the backend sees (`hello.permissions`, `permission_status`).
     var snapshot: Permissions {
@@ -40,7 +44,7 @@ final class PermissionCenter {
         let now = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, $0.currentStatus) })
         guard now != statuses else { return }
         statuses = now
-        onChange?(snapshot)
+        observers.forEach { $0(snapshot) }
     }
 
     func startPolling(every seconds: Double = 1.5) {

@@ -52,6 +52,12 @@ class ActionKind(StrEnum):
     LAUNCH_APP = "launch_app"
 
 
+class ConfirmRisk(StrEnum):
+    WRITE = "write"
+    DESTRUCTIVE = "destructive"
+    TERMINAL = "terminal"
+
+
 class ErrorCode(StrEnum):
     PERMISSION_DENIED = "permission_denied"
     NODE_NOT_FOUND = "node_not_found"
@@ -160,6 +166,40 @@ class Screenshot(Model):
 class ActResult(Model):
     ok: bool
     error: str | None = None
+    output: str | None = None
+
+
+class Confirm(Model):
+    """Ask the user to approve a step (spec 11). Reply: confirm_result."""
+    prompt: str  # Short question, e.g. "Send this email?"
+    detail: str | None = None  # What exactly will happen, e.g. the command
+    risk: ConfirmRisk
+
+
+class ConfirmResult(Model):
+    approved: bool
+
+
+class CancelTask(Model):
+    """Stop the running task now (⌥Esc); all=true also clears the queue (⌥⇧Esc)."""
+    all: bool | None = None
+
+
+class Ask(Model):
+    """Ask the user a question; answered by voice or a suggestion. Reply: ask_result."""
+    question: str
+    suggestions: list[str] | None = None
+
+
+class AskResult(Model):
+    text: str  # Empty if the user cancelled
+    source: TaskSource
+
+
+class TaskQueued(Model):
+    """A request is waiting behind the running task."""
+    label: str
+    position: int  # 1 = next up
 
 
 class ErrorPayload(Model):
@@ -187,6 +227,9 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "get_screenshot": GetScreenshot,
     "act": Act,
     "speak": Speak,
+    "confirm": Confirm,
+    "ask": Ask,
+    "task_queued": TaskQueued,
     "hello": Hello,
     "user_task": UserTask,
     "voice_state": VoiceStatus,
@@ -194,11 +237,14 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "screenshot": Screenshot,
     "act_result": ActResult,
     "permission_status": Permissions,
+    "confirm_result": ConfirmResult,
+    "cancel_task": CancelTask,
+    "ask_result": AskResult,
     "error": ErrorPayload,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screenshot', 'act', 'speak', 'error'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screenshot', 'act_result', 'permission_status', 'error'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'error'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'error'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:
