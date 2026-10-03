@@ -41,8 +41,9 @@ final class VoiceController {
     private static let cancelPhrases = ["cancel", "never mind", "nevermind"]
     private static let stopPhrases: Set<String> = ["stop", "stop it", "stop that", "cancel that", "abort", "hold on"]
     private static let stopAllPhrases: Set<String> = ["stop everything", "cancel everything", "stop all", "cancel all"]
-    private static let approveWords = ["approve", "approved", "yes", "yeah", "yep", "yup", "sure", "ok", "okay",
-                                       "do it", "go ahead", "allow", "confirm", "proceed", "go for it"]
+    // deliberate words only: "okay"/"sure" start ordinary sentences ("Okay, so…" once approved a send)
+    private static let approveWords = ["approve", "approved", "yes", "yeah", "yep", "yup", "do it", "go ahead",
+                                       "send it", "allow", "confirm", "proceed", "go for it"]
     private static let denyWords = ["deny", "no", "nope", "don't", "do not", "cancel", "stop", "never mind",
                                     "reject", "decline", "not now"]
 
@@ -224,6 +225,8 @@ final class VoiceController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard let self, self.state.replyListening else { return }
+                self.settleReply()
+                guard self.state.replyListening else { return }
                 let quiet = Date().timeIntervalSince(self.replyChanged)
                 if self.state.pendingAsk != nil, !self.replyText.isEmpty, quiet > 1.2 {
                     let answer = self.replyText
@@ -276,11 +279,22 @@ final class VoiceController {
             replyText = text
             replyChanged = Date()
         }
-        if let confirm = state.pendingConfirm, let verdict = Self.approval(in: text) {
-            log.info("spoken approval: \(verdict ? "approve" : "deny", privacy: .public)")
+        // "no" acts at once (declining is always safe); "yes" waits until you've stopped talking,
+        // so the first word of a longer sentence can never approve anything
+        if state.pendingConfirm != nil, Self.approval(in: text) == false {
+            log.info("spoken approval: deny")
             stopReplyListening()
-            confirm.resolve(verdict)
+            state.pendingConfirm?.resolve(false)
         }
+    }
+
+    /// Called by the reply watcher once speech has paused.
+    private func settleReply() {
+        guard state.replyListening, let confirm = state.pendingConfirm,
+              Date().timeIntervalSince(replyChanged) > 0.8, let verdict = Self.approval(in: replyText) else { return }
+        log.info("spoken approval: \(verdict ? "approve" : "deny", privacy: .public)")
+        stopReplyListening()
+        confirm.resolve(verdict)
     }
 
     // MARK: Ducking
@@ -296,6 +310,11 @@ final class VoiceController {
 
     /// true = approve, false = deny, nil = neither. The phrase said first wins ("no, do it" = deny).
     static func approval(in text: String) -> Bool? {
+        // an answer is short and starts with the answer: "yes", "no, don't", "yes send it"
+        let words = text.split(whereSeparator: { !$0.isLetter && $0 != "'" })
+        guard !words.isEmpty, words.count <= 5 else { return nil }
+        let lead = " " + words.prefix(2).joined(separator: " ").lowercased() + " "
+        guard (approveWords + denyWords).contains(where: { lead.contains(" \($0.split(separator: " ")[0]) ") }) else { return nil }
         let t = " " + text.lowercased().components(separatedBy: CharacterSet.letters.union(.whitespaces).union(CharacterSet(charactersIn: "'")).inverted).joined() + " "
         func firstIndex(_ words: [String]) -> String.Index? {
             words.compactMap { t.range(of: " \($0) ")?.lowerBound }.min()
