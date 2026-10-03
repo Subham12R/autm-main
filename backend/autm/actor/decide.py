@@ -19,7 +19,7 @@ from .matcher import Element, Ranking
 GAP = 0.15             # score gap that counts as a clear winner
 YES = 0.60             # Laya yes/no needed to accept a near-tie candidate
 YES_MARGIN = 0.10      # ...and this far ahead of the next one
-FLOOR = 0.55           # below this the top score isn't a real match (no word or kind overlap)
+EVIDENCE = 0.20        # the top element must share words with the step (or stand out to the encoder)
 TOP_N = 3
 CHIPS = 3
 
@@ -81,8 +81,8 @@ async def decide(step: str, elements: Sequence[Element], ranking: Ranking, *,
         c.ms = (time.perf_counter() - t) * 1000
         return c
 
-    if scores[0] < FLOOR:
-        options, scores = [], []                   # nothing on screen really matches
+    if ranking.evidence is not None and ranking.evidence[0] < EVIDENCE:
+        options, scores = [], []                   # only the element kind fits: nothing really matches
     elif ranking.gap >= gap:
         return done(Choice(options[0], "direct", min(1.0, 0.6 + ranking.gap), options, scores))
 

@@ -1,0 +1,144 @@
+"""The "learn this" skill: you demonstrate, Autm writes it down and practices.
+
+"Hey Autm, learn this" (or "watch me", "learn how to <name>") starts recording; the notch shows
+a red "Learning…" state. "done" (or ⌥Esc) ends it. Then:
+  1. Gemma writes the workflow (skills/<name>.yaml) from the recording,
+  2. Gemma writes synthetic training data from the recorded snapshots,
+  3. Laya trains on it (plus the decision log and a replay set) in the background, and the new
+     weights are kept only if they score better.
+Saying a trigger phrase later runs the workflow through the Laya-first actor.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import shutil
+from pathlib import Path
+from typing import Any, Awaitable, Callable
+
+from ..actor.log import data_dir
+from ..protocol import ActResult, Recording, RecordStart, RecordStop
+from . import author, jobs
+from .data import save
+from .workflow import Library, slug
+
+log = logging.getLogger("autm.teach")
+
+_TEACH = re.compile(r"^(?:learn this|watch me|watch this|learn (?:how )?to (?P<a>.+?)|let me show you"
+                    r"(?: how to (?P<b>.+?))?|i'?ll show you(?: how to (?P<c>.+?))?|record (?:this|a skill))[.!]?$", re.I)
+_DONE = re.compile(r"^(?:done|i'?m done|all done|that'?s it|finished|i'?m finished|stop learning|done learning|"
+                   r"stop recording)[.!]?$", re.I)
+_TRAIN = re.compile(r"^(?:practi[cs]e|train(?: yourself)?|learn from (?:my )?corrections|get better(?: at clicking)?|"
+                    r"improve(?: yourself)?)[.!]?$", re.I)
+_ROLLBACK = re.compile(r"^(?:undo (?:the )?(?:last )?(?:training|learning)|roll ?back(?: (?:the )?training)?|"
+                       r"forget what you (?:just )?learned)[.!]?$", re.I)
+
+
+def is_teach(text: str) -> str | None:
+    """'' for a plain "learn this", the skill's name for "learn how to X", None otherwise."""
+    m = _TEACH.match(text.strip())
+    if not m:
+        return None
+    return (m["a"] or m["b"] or m["c"] or "").strip()
+
+
+def is_done(text: str) -> bool:
+    return bool(_DONE.match(text.strip()))
+
+
+def is_train(text: str) -> bool:
+    return bool(_TRAIN.match(text.strip()))
+
+
+def is_rollback(text: str) -> bool:
+    return bool(_ROLLBACK.match(text.strip()))
+
+
+class Teacher:
+    """One recording at a time; `finish()` is called by "done" or ⌥Esc from the server."""
+
+    def __init__(self) -> None:
+        self._done: asyncio.Event | None = None
+        self.training: asyncio.Task | None = None
+
+    @property
+    def recording(self) -> bool:
+        return self._done is not None
+
+    def finish(self) -> bool:
+        if self._done is None:
+            return False
+        self._done.set()
+        return True
+
+    async def run(self, session: Any, laya: Any, gemma: Any, hint: str,
+                  progress: Callable[[str], Awaitable[None]], library: Library | None = None,
+                  on_trained: Callable[[dict], Awaitable[None]] | None = None,
+                  max_seconds: float = 600) -> str:
+        library = library or Library()
+        self._done = asyncio.Event()
+        try:
+            _, reply = await session.request("record_start", RecordStart(screenshots=True), timeout=6)
+            if isinstance(reply, ActResult) and not reply.ok:
+                raise RuntimeError(reply.error or "the recorder didn't start")
+            await progress("Learning… say “done” when finished")
+            try:
+                await asyncio.wait_for(self._done.wait(), max_seconds)
+            except TimeoutError:
+                log.info("teach: stopped after %ds", max_seconds)
+            _, reply = await session.request("record_stop", RecordStop(), timeout=12)
+        except asyncio.CancelledError:
+            try:
+                await session.request("record_stop", RecordStop(discard=True), timeout=3)
+            except Exception:
+                pass
+            raise
+        finally:
+            self._done = None
+        if not isinstance(reply, Recording) or not reply.steps:
+            return "I didn't see you do anything, so there's nothing to learn"
+        log.info("teach: %d recorded events", len(reply.steps))
+
+        await progress("Writing it down")
+        if not gemma.loaded:
+            gemma.prewarm()
+        wf = await author.workflow(reply, gemma, hint or None)
+        path = library.save(wf)
+        log.info("teach: saved %s (%d steps, triggers %s)", path.name, len(wf.steps), wf.triggers)
+
+        await progress("Making practice examples")
+        others = [o for o in library.all() if slug(o.name) != slug(wf.name)]
+        ex = await author.examples(wf, reply, gemma, others)
+        data_path = data_dir() / "skills" / f"{slug(wf.name)}.examples.jsonl"
+        save(ex, data_path)
+        _delete_screenshots(reply)
+
+        # practice in the background: Autm stays usable while Laya trains (minutes)
+        all_data = sorted((data_dir() / "skills").glob("*.examples.jsonl"))
+        self.training = asyncio.create_task(self._train(laya, all_data, on_trained))
+        trigger = wf.triggers[0]
+        return f"Learned “{wf.name}”. Say “{trigger}” to run it"[:120]
+
+    async def _train(self, laya: Any, data: list[Path], on_trained: Callable[[dict], Awaitable[None]] | None) -> None:
+        try:
+            result = await jobs.train_and_swap(laya, data, from_log=True)
+        except Exception as e:
+            log.exception("training failed")
+            result = {"accepted": False, "reason": f"training failed: {e}"}
+        log.info("teach: training result %s", {k: v for k, v in result.items() if k != "loss_history"})
+        if on_trained is not None:
+            await on_trained(result)
+
+
+def _delete_screenshots(rec: Recording) -> None:
+    folders = set()
+    for s in rec.steps:
+        if s.screenshot:
+            p = Path(s.screenshot)
+            folders.add(p.parent)
+            p.unlink(missing_ok=True)
+    for f in folders:
+        if f.name == "autm-learn":
+            shutil.rmtree(f, ignore_errors=True)

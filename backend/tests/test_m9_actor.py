@@ -141,8 +141,18 @@ async def test_nothing_matching_asks_by_name():
     async def ask(q, chips):
         assert chips is None and "can't find" in q
         return "save as…"
-    c = await decide.decide("press export", ELS, _r(0.2, 0.1, 0.0), ask=ask)
+    els = ELS + [Element("d", "button", "Export…", "Toolbar")]
+    r = rank("press purple elephant", els, kind="button")
+    c = await decide.decide("press purple elephant", els, r, ask=ask)
     assert c.element.id == "c" and c.how == "user"
+
+
+async def test_a_lone_button_is_not_clicked_for_an_unrelated_request():
+    ok = [Element("o", "button", "OK", "Dialog: Alert")]
+    c = await decide.decide("press purple elephant", ok, rank("press purple elephant", ok, kind="button"))
+    assert c.element is None and c.how == "none"
+    c = await decide.decide("press ok", ok, rank("ok", ok, kind="button"))
+    assert c.element.id == "o" and c.how == "direct"
 
 
 # MARK: forms

@@ -19,16 +19,20 @@ from .actor.log import DecisionLog
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
 from .agent.rules import AppIndex
+from .learn import jobs, teach
+from .learn.workflow import Library
 from .models.base import ModelWorker
 from .models.gemma import GemmaWriter
 from .models.laya import LayaDecider
 from .protocol import (
+    BlobState,
     Envelope,
     ErrorCode,
     ErrorPayload,
     HelloAck,
     Model,
     TaskQueued,
+    UiState,
     make,
     parse,
 )
@@ -77,6 +81,8 @@ class Backend:
         self.gemma = GemmaWriter(self.worker)
         self.apps: AppIndex | None = None
         self.decisions = DecisionLog()
+        self.teacher = teach.Teacher()
+        self.skills = Library()
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
@@ -129,9 +135,15 @@ class Backend:
                     from . import dev
                     script = dev.run_control if self.demo == "control" else dev.run
                     asyncio.create_task(script(session))
+            case "user_task" if self.teacher.recording and teach.is_done(payload.text):
+                log.info("learning: done")
+                self.teacher.finish()                      # "done" ends the demonstration, it isn't a task
             case "user_task":
                 outcome = self.tasks.submit(payload.text, payload.source.value)
                 log.info("user_task (%s, %s): %r", payload.source.value, outcome, payload.text)
+            case "cancel_task" if self.teacher.recording:
+                log.info("learning: ended with ⌥Esc")
+                self.teacher.finish()
             case "cancel_task":
                 log.info("cancel requested (all=%s)", bool(payload.all))
                 self.tasks.cancel(all=bool(payload.all))
@@ -149,8 +161,15 @@ class Backend:
     async def _run_task(self, text: str, source: str) -> None:
         if self.session is None:
             return
-        await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(),
-                        decisions=self.decisions).run(text, source=source)
+        await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(), decisions=self.decisions,
+                        teacher=self.teacher, skills=self.skills, on_trained=self._trained).run(text, source=source)
+
+    async def _trained(self, result: dict) -> None:
+        """Background training finished: say so in the notch."""
+        if self.session is not None:
+            state = BlobState.HAPPY if result.get("accepted") else BlobState.IDLE
+            await self.session.send("ui_state", UiState(agent_id="main", state=state,
+                                                        label=jobs.summary(result)[:80], expand=True))
 
     async def _notify_queued(self, label: str, position: int) -> None:
         if self.session is not None:

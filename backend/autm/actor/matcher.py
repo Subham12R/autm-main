@@ -71,6 +71,7 @@ class Element:
 class Ranking:
     order: list[int]     # element indexes, best first
     scores: list[float]
+    evidence: list[float] | None = None   # per ranked element: word/context overlap + above-typical similarity
 
     @property
     def gap(self) -> float:
@@ -127,7 +128,8 @@ def rank(request: str, elements: Sequence[Element], embed: Callable[[list[str]],
     else:
         cos = np.zeros(len(elements))
 
-    scores = []
+    scores, evidence = [], []
+    typical = float(np.median(cos)) if len(cos) else 0.0     # encoder cosines run high for anything
     for i, e in enumerate(elements):
         label_words = {_stem(w) for w in _words(e.label)}
         ctx_words = {_stem(w) for w in _words(e.context)}
@@ -146,5 +148,6 @@ def rank(request: str, elements: Sequence[Element], embed: Callable[[list[str]],
         if not e.enabled:
             fits -= 0.5
         scores.append(2.0 * overlap + 0.6 * ctx_overlap + exact + 0.8 * fits + 1.0 * float(cos[i]))
+        evidence.append(2.0 * overlap + 0.6 * ctx_overlap + exact + max(0.0, float(cos[i]) - typical))
     order = sorted(range(len(elements)), key=lambda i: -scores[i])
-    return Ranking(order, [scores[i] for i in order])
+    return Ranking(order, [scores[i] for i in order], [evidence[i] for i in order])

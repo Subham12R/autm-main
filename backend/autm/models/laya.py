@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from .base import ModelWorker
@@ -30,6 +31,8 @@ SKILL_QUESTIONS: dict[str, str] = {
     "form_fill": "This request is to fill in a form.",
 }
 ROUTE_FLOOR = 0.25      # nothing above this -> ask the user what they mean
+
+HEAD_PREFIXES = ("head.", "scorer.", "act_head.")   # what training may change; the encoder stays frozen
 
 ACTIONS = ["click", "type", "press a key", "scroll", "done", "stuck"]
 
@@ -58,6 +61,8 @@ class LayaDecider:
         self.agent: Any = None
         self._embed: Any = None
         self._embed_cache: dict[str, Any] = {}
+        self._base_head: dict[str, Any] = {}       # shipped head weights, for rollback
+        self.adapter = "base"                      # which laya-adapters version is in use
         self.ready = asyncio.Event()
 
     # MARK: lifecycle
@@ -89,11 +94,46 @@ class LayaDecider:
             return np.stack([self._embed_cache[s] for s in labels])
 
         self._embed = cached_embed
+        from mlx.utils import tree_flatten
+        self._base_head = {k: v for k, v in tree_flatten(self.agent.model.parameters())
+                           if k.startswith(HEAD_PREFIXES)}
+        from ..learn.adapters import Adapters
+        adapters = Adapters()
+        if (path := adapters.current_weights()) is not None:
+            try:
+                self._swap_sync(path)
+                self.adapter = adapters.current
+                log.info("laya using adapter %s", self.adapter)
+            except Exception:
+                log.exception("adapter %s failed to load; using the shipped head", adapters.current)
+                self._swap_sync(None)
         # first predict compiles (~3 s); pay it now, not on the user's first task
         warm = {"q": {"type": "choice", "instructions": "warm up", "criteria": ["a", "b"]},
                 "n": {"type": "noul", "instructions": "warm up"}}
         for _ in range(2):
             self.agent.predict({"task": "warm up"}, warm)
+
+    # MARK: adapters (learned head weights)
+
+    async def use_adapter(self, path: Path | None, name: str = "base") -> None:
+        """Hot-swap the decision head: a laya-adapters/vN.safetensors file, or None for the shipped one."""
+        await self.ready.wait()
+        await self.worker.run(self._swap_sync, path)
+        self.adapter = name
+        log.info("laya now using adapter %s", name)
+
+    def _swap_sync(self, path: Path | None) -> None:
+        import mlx.core as mx
+
+        weights = self._base_head if path is None else mx.load(str(path))
+        bad = [k for k in weights if not k.startswith(HEAD_PREFIXES)]
+        if bad:
+            raise ValueError(f"adapter touches more than the head: {bad[:3]}")
+        dtype = self.agent.dtype
+        self.agent.model.load_weights([(k, v.astype(dtype)) for k, v in weights.items()], strict=False)
+        mx.eval(self.agent.model.parameters())
+        if self.agent._inference is not self.agent.model:      # compiled: captured weights are constants
+            self.agent._inference = mx.compile(self.agent.model)
 
     # MARK: decisions
 

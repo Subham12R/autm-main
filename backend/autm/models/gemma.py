@@ -40,6 +40,22 @@ SYSTEM = {
         'with JSON only mapping field ids to values, e.g. {"n4": "Ada", "n7": "ada@example.com"}. '
         "Only include fields the request gives a value for."
     ),
+    "author": (
+        "You turn a recorded demonstration on a Mac into a reusable skill. Reply with JSON only: "
+        '{"name": "<2-5 words>", "description": "<one sentence>", '
+        '"triggers": ["<5 short ways the user would ask for it; use {param} for parts that change>"], '
+        '"params": {"<param>": "<what it is>"}, '
+        '"steps": [{"say": "<the step as a short instruction>", '
+        '"value_from": "fixed|param|write", "param": "<param name if value_from is param>", '
+        '"prompt": "<what to write, if value_from is write>"}]}. '
+        "One entry in steps per recorded step, in order. A typed value is `param` if it would change "
+        "next time (a name, an address, a date), `write` if it's prose to compose fresh each time, else `fixed`."
+    ),
+    "paraphrase": (
+        "Rewrite the instruction in different ways a person might say it to a Mac assistant: varied "
+        "wording, short and long, casual and formal, same meaning. "
+        'Reply with JSON only: {"phrases": ["...", "..."]}'
+    ),
     "rerank": (
         "You pick the on-screen element to use next for the user's task. Options are numbered. "
         'Reply with JSON only: {"pick": <number or null>, "why": "<max 8 words>"}. Use null if none fits.'

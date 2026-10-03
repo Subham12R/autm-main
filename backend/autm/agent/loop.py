@@ -17,6 +17,9 @@ from ..actor.actor import Actor, ActorFailure
 from ..actor.log import DecisionLog
 from ..actor.text_need import TextNeed
 from ..control import Control, ControlError
+from ..learn import jobs, teach
+from ..learn import workflow as workflows
+from ..learn.workflow import Library
 from ..models.base import Timings
 from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, Confirm, ConfirmResult, ConfirmRisk, TaskFinished, TaskProgress,
@@ -27,7 +30,8 @@ from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
 
-GEMMA_SKILLS = {"compose_text", "terminal"}       # form_fill and ui_action make no Gemma calls
+GEMMA_SKILLS = {"compose_text", "terminal", "teach"}   # form_fill, ui_action and workflows make no Gemma calls
+SKILL_P = 0.70          # Laya yes/no needed to run a taught skill whose trigger wasn't said verbatim
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 
 FRIENDLY = {
@@ -44,7 +48,8 @@ class AgentFailure(Exception):
 
 class AgentLoop:
     def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
-                 decisions: DecisionLog | None = None):
+                 decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
+                 skills: Library | None = None, on_trained: Any = None):
         self.s = session
         self.laya = laya
         self.gemma = gemma
@@ -52,6 +57,9 @@ class AgentLoop:
         self.apps = apps
         self.control = control or Control(session)
         self.decisions = decisions or DecisionLog()
+        self.teacher = teacher or teach.Teacher()
+        self.skills = skills or Library()
+        self.on_trained = on_trained
         self.task = ""
         self.t = Timings()
 
@@ -96,11 +104,21 @@ class AgentLoop:
         await self.s.send("task_finished", TaskFinished(ok=ok, summary=summary[:120]))
 
     async def _route(self, prefetch: asyncio.Task) -> tuple[str, dict]:
+        if (hint := teach.is_teach(self.task)) is not None:  # "learn this" / "learn how to X"
+            return "teach", {"hint": hint}
+        if teach.is_train(self.task):
+            return "train", {}
+        if teach.is_rollback(self.task):
+            return "rollback", {}
+        if found := self.skills.match(self.task):           # a taught skill's trigger phrase
+            return "workflow", {"workflow": found[0], "params": found[1]}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
             return m.skill, m.args
         if found := await self._adapter_for(prefetch):       # the app's own scripting beats clicking
             adapter, intent, match = found
             return "adapter", {"adapter": adapter, "intent": intent, "match": match}
+        if wf := await self._taught_skill_for():             # said differently than the trigger
+            return "workflow", {"workflow": wf, "params": {}}
         if h := rules.hint(self.task):                        # strong keywords
             return h, {}
         if not self.laya.ready.is_set():
@@ -141,6 +159,16 @@ class AgentLoop:
         if d.choice in options and d.confidence >= 0.5:
             return (*options[d.choice], None)
         return None
+
+    async def _taught_skill_for(self) -> workflows.Workflow | None:
+        skills = self.skills.all()
+        if not skills or not self.laya.ready.is_set() or not hasattr(self.laya, "yes_no"):
+            return None
+        probs = await self.laya.yes_no({"request": self.task}, [
+            f"This request asks to run the skill “{wf.name}”: {wf.description}" for wf in skills])
+        best = max(range(len(skills)), key=lambda i: probs[i])
+        log.info("taught skill check: %s (%.2f)", skills[best].name, probs[best])
+        return skills[best] if probs[best] >= SKILL_P else None
 
     async def _do_adapter(self, args: dict, _prefetch) -> str:
         adapter: AppAdapter = args["adapter"]
@@ -250,6 +278,32 @@ class AgentLoop:
     async def _do_form_fill(self, _args: dict, prefetch) -> str:
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         return await self.actor().fill_form(self.task, tree)
+
+    # MARK: learning
+
+    async def _do_teach(self, args: dict, _prefetch) -> str:
+        if self.teacher.recording:
+            raise AgentFailure("I'm already watching; say “done” when you're finished")
+        return await self.teacher.run(self.s, self.laya, self.gemma, args.get("hint", ""), progress=self._progress,
+                                      library=self.skills, on_trained=self.on_trained)
+
+    async def _do_train(self, _args: dict, _prefetch) -> str:
+        await self._progress("Practicing on your corrections")
+        from ..actor.log import data_dir
+        data = sorted((data_dir() / "skills").glob("*.examples.jsonl"))
+        with self.t.stage("train"):
+            result = await jobs.train_and_swap(self.laya, data, from_log=True)
+        return jobs.summary(result)
+
+    async def _do_rollback(self, _args: dict, _prefetch) -> str:
+        name = await jobs.rollback(self.laya)
+        return "Back to my original skills" if name == "base" else f"Back to {name}"
+
+    async def _do_workflow(self, args: dict, _prefetch) -> str:
+        wf: workflows.Workflow = args["workflow"]
+        await self._progress(f"Running {wf.name}"[:40], wf.app)
+        return await workflows.run(wf, dict(args.get("params") or {}), self.actor(), self.task,
+                                   control=self.control, ask=self._ask)
 
     async def _do_ask_user(self, _args: dict, _prefetch) -> str:
         raise AgentFailure("I'm not sure what you mean. Try saying it another way")
