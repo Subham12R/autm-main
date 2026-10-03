@@ -11,6 +11,13 @@ Everything runs on your Mac: Apple's on-device speech recognition, a 421M decisi
 | Ask | What happens |
 |---|---|
 | "Open Safari", "press ⌘T", "type 'hello'" | Rules handle it instantly, with no model involved |
+| "Close Spotify", "close the app", "hide WhatsApp", "close this tab" | Quits or hides the app, or presses the window key; "stop the music" never quits |
+| "Open WhatsApp and message Archie that I'll be late" | Opens the chat (confirms a name that isn't exact, checks the header), types, asks before sending; a "no" clears the text |
+| "Search for RG" … "message him I'm outside" | Opens that chat, then writes to whoever's chat is open |
+| "Play Rakh Lo Tum Chupake by Arpit Bala" | Spotify search, then plays the best-matching song and checks it's the one playing |
+| "Bit more", "again", "play it" | Follow-ups to your previous request (within 3 minutes) |
+| "Search for RG in Telegram and send him hi" | Apps with no adapter: Gemma plans the steps from the screen, Laya does each one; Return after a message asks first |
+| "Run git status in Ghostty" | Typed into a terminal you can see; otherwise runs quietly and shows `$ command → output` |
 | "Play my liked songs on Spotify", "what's playing?", "set volume to 30" | The app's own scripting (AppleScript or deep links), with no clicking |
 | "Archive the email from Sam", "make the text bold", "turn on dark mode" | **Laya** reads the app's Accessibility tree, picks the element, clicks, and checks it worked |
 | "Fill in my name Ada Lovelace and ada@example.com" | Typed form fill: values come from your words, not from a language model |

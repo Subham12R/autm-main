@@ -38,6 +38,15 @@ Other confirmations in Python:
 - terminal commands that aren't read-only;
 - workflow steps on risky elements (they go through the same Swift gate).
 
+**Spoken approval** counts only a short answer that starts with it ("yes", "yes send it", "no, don't"),
+5 words at most, and only after you stop talking. "okay", "ok" and "sure" don't approve. (It once acted
+on partial speech, so the "Okay" starting a dictated sentence approved a send.) "No" acts at once.
+
+**Messaging.** A contact that isn't an exact or first-name match is confirmed before its chat is
+opened; the chat header is checked before typing; sending always asks; a declined message is
+cleared, not left as a draft. Names are typed into a search box only after that box has focus
+(typing blind would land in the open chat).
+
 **Stopping.** ⌥Esc stops the current task and ⌥⇧Esc stops everything. Both work in Swift directly, and Swift refuses further actions from a stopped task even if the backend keeps sending them.
 
 ## Layer 2: Terminal policy (`backend/autm/agent/policy.py`)

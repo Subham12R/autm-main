@@ -209,7 +209,7 @@ def accept(base: dict, new: dict) -> tuple[bool, str]:
 
 def train(model, examples: list[Example], prepare: Callable[[Example], dict], pad_id: int, *,
           adapters: Adapters | None = None, epochs: int = 4, lr: float = 1e-4, max_length: int | None = None,
-          save: bool = True) -> dict:
+          save: bool = True, replay_weight: float = 1.0) -> dict:
     """Split, featurize, measure the weights in use, train, measure again, keep only if better."""
     import mlx.core as mx
 
@@ -221,7 +221,7 @@ def train(model, examples: list[Example], prepare: Callable[[Example], dict], pa
         return {"accepted": False, "version": None, "reason": f"not enough examples yet ({hard_train} to learn from, "
                 f"{hard_test} to test on)", "train": hard_train, "heldout": hard_test}
 
-    trainer = HeadTrainer(model, lr=lr)
+    trainer = HeadTrainer(model, lr=lr, replay_weight=replay_weight)
     train_b = featurize(model, train_set, prepare, pad_id, max_length=max_length)
     test_b = featurize(model, test_set, prepare, pad_id, max_length=max_length)
     trainer.fill_soft_targets(train_b)
@@ -269,6 +269,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-replay", action="store_true")
     ap.add_argument("--epochs", type=int, default=4)
     ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--replay-weight", type=float, default=1.0,
+                    help="how strongly to keep the old answers on general questions (raise if training forgets)")
     ap.add_argument("--model", default=None)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(name)s: %(message)s")
@@ -297,7 +299,8 @@ def main(argv: list[str] | None = None) -> None:
         agent.model.load_weights(list(mx.load(str(current)).items()), strict=False)
     log.info("training on %d examples (%d replay)", len(examples), sum(e.source == "replay" for e in examples))
     result = train(agent.model, examples, agent_prepare(agent), agent.tok.pad_token_id, adapters=adapters,
-                   epochs=args.epochs, lr=args.lr, max_length=agent.cfg.get("max_len", 512))
+                   epochs=args.epochs, lr=args.lr, max_length=agent.cfg.get("max_len", 512),
+                   replay_weight=args.replay_weight)
     print(json.dumps(result), flush=True)
 
 

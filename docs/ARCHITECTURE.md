@@ -93,6 +93,22 @@ Forms (`forms.py`) are filled by type: each field's type comes from its label (f
 
 **Benchmark** (`scripts/dev.sh bench --laya`), 39 steps over 4 built-in fixtures (Mail, Finder, System Settings, a web form): 97% top-1, 7.6 ms p50 and 39 ms p95 per decision, 0 Gemma calls. The fixtures are hand-built; `AUTM_CAPTURE=1` saves real snapshots from your apps as new fixtures.
 
+**Multi-step requests in apps without an adapter** (`agent/planner.py`): when the rule parser can't
+split a request ("search for RG and send him hi"), Gemma gets the request and a compact list of
+what's on screen (untrusted data) and writes short step phrases (`click “RG Bhaiya”`, `type “hi” into
+“Message”`, `press return`). Each phrase goes through the same parser and Laya actor as a spoken
+step. It runs in rounds: do the steps, re-read the screen, plan what's left, until Gemma returns no
+steps (at most 3 rounds). A plan stops before any send/delete/buy step the request didn't ask for,
+and Return after typing into a message field always asks first.
+
+**App adapters that drive the UI**: WhatsApp has no scripting, so its adapter uses the accessibility
+tree (chat list buttons, `NavigationBar_HeaderViewButton`, `ChatBar_ComposerTextView`); Spotify's
+search opens `spotify:search:` and double-clicks the best result row, then checks the current track.
+`AUTM_DEMO=inspect:<bundle>` saves an app's element list (personal text masked) to build these.
+
+**Follow-ups** (`agent/conversation.py`): "bit more", "again", "play it" are resolved against the
+previous request for 3 minutes.
+
 **Not implemented:** vision fallback for apps with no usable Accessibility tree (games, some canvases). Those tasks fail with a message instead of guessing coordinates.
 
 ## Learning (`backend/autm/learn/`)
@@ -102,6 +118,12 @@ Forms (`forms.py`) are filled by type: each field's type comes from its label (f
 - **Train.** `jobs.py` runs `train.py` in a subprocess. MLX fine-tunes only Laya's head (`head`, `scorer`, `act_head`) with the encoder frozen, mixing in replay data so other skills aren't forgotten. The new head is **kept only if** it improves held-out loss (≤ 98% of the old loss) and agrees ≥ 95% with the old model on replay rows where the old model was confident. Kept heads are saved as `laya-adapters/vN.safetensors` and hot-swapped into the running Laya. "Roll back the training" returns to the previous one. A full run takes about 20 s here.
 - **Run.** A taught skill runs through the same actor. Elements are found by identifier, then label and context, never coordinates, so layout changes don't break it. Gemma is asked only for `write` values.
 - **Corrections.** Every decision and its outcome goes to the decision log. Your answers to "which one?" and denied or redone steps become labels for "practice".
+
+**Synthetic data** (`learn/synth.py`, `scripts/dev.sh synth`): screens modelled on 16 real apps
+(WhatsApp and Spotify from their real trees), many phrasings per task, options from the matcher's
+own top candidates (realistic near-misses), plus routing and dictation-guard examples. Telegram,
+Discord and Calendar are never trained on, to measure transfer. `learn/evaluate.py`
+(`scripts/dev.sh laya-bench`) scores the shipped head against the current one.
 
 Measured caveat: with little data, fine-tuning keeps general accuracy (98% replay agreement) but improves hard phrasings only slightly. Teaching mostly pays off through the saved workflow, and training is a bonus.
 

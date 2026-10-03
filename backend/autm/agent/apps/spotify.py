@@ -209,6 +209,8 @@ async def play_result(ctx: Ctx) -> str:
 SPOTIFY = AppAdapter(
     name="Spotify",
     bundle_ids=("com.spotify.client",),
+    # "play <a song>" means Spotify unless another app is named or in front
+    claims=(r"^play\s+(?!(?:the\s+)?(?:video|movie|game|it|this|that)\b)\S.{2,}$",),
     intents=[
         Intent("liked", "play my liked songs", liked, [r"\b(liked|saved|favou?rite) songs\b", r"\bmy likes\b"]),
         Intent("pause", "pause the music", pause, [r"^(pause|stop)( (the )?(music|song|spotify|playback))?$"]),

@@ -26,6 +26,7 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, Confirm, ConfirmResult, ConfirmRisk, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
+from . import planner
 from .conversation import Conversation
 from ..perception import snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
@@ -34,12 +35,41 @@ from .policy import Verdict
 log = logging.getLogger("autm.agent")
 
 GEMMA_SKILLS = {"compose_text", "terminal", "teach"}
+TERMINAL_APPS = {"com.mitchellh.ghostty": "Ghostty", "com.googlecode.iterm2": "iTerm", "dev.warp.Warp-Stable": "Warp",
+                 "com.apple.Terminal": "Terminal"}     # preference order when you just say "the terminal"
 NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
 
 # verbs that change *which kind* of thing happens: if the request says one and Laya's pick among an
 # app's actions doesn't, the pick is wrong ("close Spotify" once became "pause the music")
 _CONTROL_VERBS = {"close", "quit", "exit", "kill", "hide", "minimize", "minimise", "uninstall", "delete",
                   "remove", "open", "launch", "send", "message", "text", "call", "share", "download", "install"}
+
+
+_MESSAGE_FIELD = re.compile(r"\b(?:message|reply|chat|comment|post|tweet|compose|write a|whatsapp|telegram|slack|"
+                            r"discord|messages|messenger|signal|teams)\b", re.I)
+
+
+def _needs_plan(task: str, steps: list) -> bool:
+    """Rule steps are fine for short, clear requests; longer or chained ones get a plan."""
+    if not steps:
+        return True
+    if any(st.implied for st in steps):
+        return len(task.split()) > 4                  # short verbless requests were handled above
+    words = len(task.split())
+    chained = bool(re.search(r"\b(?:and|then|after that)\b|,", task, re.I))
+    # a "button" named like a sentence or a person ("press him I'm outside") means the rule parser
+    # didn't understand the request: plan it instead of asking "which one?"
+    garbled = any(st.verb in ("press", "open", "select") and (len(st.target.split()) > 3 or re.search(
+        r"\b(?:him|her|them|me|it|that|saying)\b", st.target, re.I)) for st in steps)
+    return (words > 7 and len(steps) == 1) or (chained and len(steps) < 2) or garbled
+
+
+def _past(st) -> str:
+    if st.verb == "key":
+        return f"pressed {st.combo}"
+    if st.verb == "type":
+        return f"typed “{(st.text or '')[:30]}”" + (f" into {st.target}" if st.target else "")
+    return f"clicked {st.target}"
 
 
 def _verb_conflict(task: str, intent: Intent) -> str | None:
@@ -168,7 +198,6 @@ class AgentLoop:
     async def _adapter_for(self, prefetch: asyncio.Task) -> tuple[AppAdapter, Intent, Any] | None:
         named = [a for a in ADAPTERS if not a.always and (a.mentioned(self.task)
                                                           or (self.context_app and self.context_app in a.bundle_ids))]
-        named += [a for a in ADAPTERS if not a.always and a not in named and a.claimed(self.task)]
         candidates = list(named)
         if not named:
             try:
@@ -177,6 +206,11 @@ class AgentLoop:
                 tree = None
             if tree is not None:
                 candidates = [a for a in ADAPTERS if tree.app in a.bundle_ids]
+            # then apps that claim this kind of request ("message X that …" -> WhatsApp,
+            # "play <song>" -> Spotify); the app in front still gets the first chance
+            claimed = [a for a in ADAPTERS if not a.always and a not in candidates and a.claimed(self.task)]
+            candidates += claimed
+            named = claimed
         candidates += [a for a in ADAPTERS if a.always]
         for a in candidates:                                  # regex triggers: ~0 ms (case-insensitive;
             text = a.strip_mention(self.task)                 # keep the case so names stay "Archie")
@@ -291,10 +325,14 @@ class AgentLoop:
             await self.control.type_text(text, app=tree.app if tree else None)
         return f"Wrote {len(text.split())} words"
 
-    async def _do_terminal(self, _args: dict, _prefetch) -> str:
-        await self._progress("Working out the command")
-        with self.t.stage("gemma_command"):
-            cmd, why = await self.gemma.command(self.task)
+    async def _do_terminal(self, _args: dict, prefetch) -> str:
+        visible = await self._visible_terminal(prefetch)
+        if cmd := rules.literal_command(self.task):              # "run `ls -la`": exactly what you said
+            why = "as you said"
+        else:
+            await self._progress("Working out the command")
+            with self.t.stage("gemma_command"):
+                cmd, why = await self.gemma.command(self.task)
         if not cmd:
             raise AgentFailure(why or "That's not something I can do from the terminal")
         check = policy.check_command(cmd)
@@ -304,7 +342,9 @@ class AgentLoop:
         if check.verdict is Verdict.CONFIRM:
             if not await self._confirm("Run this command?", cmd, ConfirmRisk.TERMINAL):
                 raise AgentFailure("Okay, I didn't run it")
-        await self._progress(f"Running {cmd[:36]}")
+        if visible:
+            return await self._run_visibly(cmd, *visible)
+        await self._progress(f"$ {cmd}"[:40])
         with self.t.stage("run"):
             result = await terminal.run(cmd)
         if result.code is None:
@@ -316,10 +356,54 @@ class AgentLoop:
             raise AgentFailure("The command took too long, so I stopped it")
         output = guard.redact(result.output)                 # Gemma and the log never see secrets
         log.info("command exit=%s output=%r", result.code, output[:300])
+        shown = f"$ {cmd}" if len(cmd) <= 48 else f"$ {cmd[:47]}…"
         if not output.strip():
-            return "Done" if result.code == 0 else f"It failed (exit {result.code})"
+            return f"{shown} (done)" if result.code == 0 else f"{shown} failed (exit {result.code})"
+        lines = [ln.strip() for ln in output.strip().splitlines() if ln.strip()]
+        if len(lines) <= 2 and sum(map(len, lines)) <= 70:
+            return f"{shown} → {' · '.join(lines)}"            # short: exactly what it printed
         with self.t.stage("gemma_answer"):
-            return guard.redact(await self.gemma.answer(self.task, output))
+            answer = guard.redact(await self.gemma.answer(self.task, output))
+        return f"{answer} ({shown})"
+
+    async def _visible_terminal(self, prefetch) -> tuple[str, str] | None:
+        """(bundle id, name) of the terminal to type into, when the request means one you can see:
+        it names a terminal app, follows "open Ghostty and …", or a terminal is in front and you said run."""
+        installed = {bid: name for bid, name in TERMINAL_APPS.items() if bid in self.apps.apps.values()}
+        low = self.task.lower()
+        for bid, name in installed.items():
+            if re.search(rf"\b(?:in|into|on|using|with)\s+(?:the\s+|a\s+|my\s+)?{re.escape(name.lower())}\b", low):
+                return bid, name
+        if self.context_app in installed:
+            return self.context_app, installed[self.context_app]
+        if re.search(r"\b(?:in|into|on)\s+(?:the\s+|a\s+|my\s+)?terminal\b", low):
+            tree = await self._settle(prefetch)
+            if tree is not None and tree.app in installed:
+                return tree.app, installed[tree.app]
+            pick = next((b for b in TERMINAL_APPS if b in installed), None)
+            return (pick, installed[pick]) if pick else None
+        tree = await self._settle(prefetch)
+        if tree is not None and tree.app in installed and re.match(r"^(?:run|execute|type)\b", low):
+            return tree.app, installed[tree.app]
+        return None
+
+    async def _run_visibly(self, cmd: str, bid: str, name: str) -> str:
+        """Type the command into a terminal window you can watch, then press Return."""
+        await self._progress(f"Running in {name}", bid)
+        if bid == "com.apple.Terminal":
+            await osa.run(f'tell application "Terminal"\nactivate\ndo script {osa.quote(cmd)}\nend tell')
+            return f"Ran it in Terminal: $ {cmd}"[:120]
+        await self.control.launch(bid)
+        for _ in range(15):
+            tree = await self._tree("frontmost")
+            if tree is not None and tree.app == bid:
+                break
+            await asyncio.sleep(0.2)
+        else:
+            raise AgentFailure(f"{name} didn't come to the front, so I didn't type anything")
+        await self.control.type_text(cmd, app=bid)          # refused if another app takes the front
+        await self.control.key("return", app=bid)
+        return f"Ran it in {name}: $ {cmd}"[:120]
 
     async def _do_form_fill(self, _args: dict, prefetch) -> str:
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
@@ -423,9 +507,58 @@ class AgentLoop:
         if len(steps) > policy.MAX_STEPS:
             raise AgentFailure("That needs too many steps; try one part at a time")
         try:
-            return await asyncio.wait_for(self.actor().run(self.task, steps, tree), policy.MAX_SECONDS)
+            if _needs_plan(self.task, steps):
+                return await asyncio.wait_for(self._plan_and_act(tree), policy.MAX_SECONDS)
+            try:
+                return await asyncio.wait_for(self.actor().run(self.task, steps, tree), policy.MAX_SECONDS)
+            except ActorFailure as e:
+                # a short explicit click that isn't there stays a "couldn't find" (you were already asked
+                # which one); longer or chained requests get a plan from the live screen instead
+                if "couldn't find" not in str(e) or len(self.task.split()) <= 5 or not hasattr(self.gemma, "generate_json"):
+                    raise
+                log.info("rule steps failed (%s); planning instead", e)
+                fresh = await self._tree(tree.app) or tree
+                return await asyncio.wait_for(self._plan_and_act(fresh), policy.MAX_SECONDS)
         except TimeoutError:
             raise AgentFailure("That took too long, so I stopped")
+
+    async def _plan_and_act(self, tree: Tree) -> str:
+        """Gemma plans what's left from the live screen; Laya does each step; repeat until done
+        (Gemma returns no steps), up to 3 rounds. Return after typing a message always asks first."""
+        actor = self.actor()
+        app, name = tree.app, self._app_name(tree.app).title()
+        tree, els = await actor.observe(app)
+        done: list[str] = []
+        last_plan: list[str] = []
+        for _round in range(3):
+            await self._progress("Working out the steps", app)
+            with self.t.stage("gemma_plan"):
+                steps = await planner.plan(self.gemma, self.task, els, name, done)
+            described = [st.describe() for st in steps]
+            if not steps or described == last_plan:
+                break
+            last_plan = described
+            message: str | None = None
+            for st in steps:
+                if st.verb == "key" and (st.combo or "") == "return" and message is not None:
+                    if not await self._confirm(f"Send “{message[:50]}”?", f"in {name}", ConfirmRisk.WRITE):
+                        raise AgentFailure("Okay, I didn't send it")
+                try:
+                    tree, els = await actor.step(self.task, st, tree, els, index=len(done))
+                except ActorFailure as e:
+                    if "couldn't find" not in str(e) or _round == 2:
+                        raise
+                    done.append(f"could not {st.describe()}")
+                    break
+                done.append(_past(st))
+                message = st.text if st.verb == "type" and _MESSAGE_FIELD.search(f"{st.target} {name}") else (
+                    message if st.verb == "key" else None)
+            else:
+                continue
+        if not done:
+            raise AgentFailure(f"I couldn't work out how to do that in {name}")
+        ok = [d for d in done if not d.startswith("could not")]
+        return ("Done: " + "; ".join(ok))[:120] if ok else f"I couldn't do that in {name}"
 
     # MARK: helpers
 

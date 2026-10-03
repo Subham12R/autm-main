@@ -116,6 +116,29 @@ _GEMMA_SKILLS: dict[str, str] = {
         "next time (a name, an address, a date), `write` if it's prose to compose fresh each time, else "
         "`fixed`. Describe only what was recorded; never add steps."
     ),
+    "plan": (
+        "Job: plan the clicks and typing that do the user's request in the app on screen. <screen> lists what "
+        "is visible, one per line: kind “label” (where). \"Done so far\" lists steps already done.\n"
+        "Each step is one short instruction in one of these forms:\n"
+        "  click “<label>”\n  type “<text>” into “<field label>”\n  press <key>   (return, escape, tab, cmd+f…)\n"
+        "Copy labels exactly, without the (where) part. Plan only what's still left. You may name an element that "
+        "will appear after an earlier step (a chat you open shows a message field). Never add a step that sends, "
+        "deletes, buys or posts unless the request asks for it. If everything is done, or it can't be done in "
+        "this app, reply with no steps.\n"
+        "Reply with ONE JSON object only.\n\n"
+        "Example. App: Telegram. Request: open the chat with Sam and send see you soon\n"
+        "On screen: search “Search” (Chats) / row “Sam Lee” (Chats) / row “Mom” (Chats)\n"
+        '{"steps": ["click “Sam Lee”", "type “see you soon” into “Message”", "press return"]}\n\n'
+        "Example. App: Slack. Request: search for Priya and say good morning\n"
+        "On screen: search “Search Acme” (Top bar) / row “general” (Channels)\n"
+        '{"steps": ["type “Priya” into “Search Acme”", "press return", "click “Priya”", '
+        '"type “good morning” into “Message”", "press return"]}\n\n'
+        "Example. App: System Settings. Request: turn on dark mode\n"
+        "On screen: row “Wi-Fi” (Sidebar) / row “Appearance” (Sidebar)\n"
+        '{"steps": ["click “Appearance”", "click “Dark”"]}\n\n'
+        "Example. Same request, Done so far: clicked Appearance; clicked Dark\n"
+        '{"steps": []}'
+    ),
     "paraphrase": (
         "Job: rewrite the instruction the way different people might say it to a Mac assistant: varied "
         "wording, short and long, casual and formal, same meaning and same target.\n"

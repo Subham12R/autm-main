@@ -45,9 +45,12 @@ _ITEM = re.compile(r"\b(?:the\s+|my\s+|that\s+)?(?:(?:latest|last|first|newest|t
                    r"(?P<rel>from|by|about|called|named|titled|with|to|in)\s+(?P<what>.+?)\s*$", re.I)
 _THEN = re.compile(r"\s*(?:,\s*)?\b(?:and\s+then|then|after\s+that|and\s+(?=(?:click|press|open|select|type|"
                    r"search|archive|delete|reply|send|check|choose)\b))\s*", re.I)
+_KEYISH = re.compile(r"^(?:(?:cmd|command|ctrl|control|opt|option|alt|shift|fn|⌘|⇧|⌥|⌃)\s*[+-]?\s*)*"
+                     r"(?:return|enter|escape|esc|tab|space|delete|backspace|up|down|left|right|home|end|"
+                     r"page up|page down|f\d{1,2}|[a-z0-9])(?:\s+key)?$", re.I)
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 _INTO = re.compile(r"^(?P<verb>type|enter|put|write)\s+(?P<text>.+?)\s+(?:in|into|on|in the|into the)\s+"
-                   r"(?:the\s+)?(?P<target>[\w\s'-]+?)(?:\s+(?:field|box|bar))?\s*$", re.I)
+                   r"(?:the\s+)?(?P<target>[\w\s'\"“”.-]+?)(?:\s+(?:field|box|bar))?\s*$", re.I)
 _SEARCH = re.compile(r"^(?:search|look)\s+(?:(?:for|up)\s+)?(?P<q>.+?)(?:\s+(?:in|on)\s+(?:the\s+)?(?P<where>[\w\s]+?))?\s*$",
                      re.I)
 _APP = re.compile(r"\s+(?:in|on|using)\s+(?:the\s+)?(?P<app>[A-Z][\w.]*(?:\s+[A-Z][\w.]*)?)(?:\s+app)?\s*$")
@@ -121,7 +124,8 @@ def values(text: str) -> dict[str, str]:
 
 
 def _clean_target(s: str) -> str:
-    s = re.sub(r"^(?:on|at|the|a|an|my)\s+", "", s.strip(), flags=re.I)
+    s = s.strip().strip("\"“”‘’'").strip()                 # click “New Chat” -> New Chat
+    s = re.sub(r"^(?:on|at|the|a|an|my)\s+", "", s, flags=re.I)
     s = re.sub(r"\s+(?:button|link|tab|menu|option|item|checkbox|box|toggle|switch|field)$", "", s, flags=re.I)
     return s.strip(" .!?")
 
@@ -147,6 +151,10 @@ def plan_clause(clause: str) -> list[Step]:
         q = _QUOTED.fullmatch(text.strip())
         return [Step("type", _clean_target(m["target"]), text=q.group(1) if q else text, kind="field")]
     verb, word, rest = _verb_at_start(c)
+    if verb == "press" and _KEYISH.match(rest.strip(" .")):
+        from ..agent.rules import parse_combo                 # "press return" / "press cmd+f" are keys
+        if combo := parse_combo(rest.strip(" .")):
+            return [Step("key", "", combo=combo)]
     if verb == "search" and (m := _SEARCH.match(c)):
         q = m["q"]
         qm = _QUOTED.fullmatch(q.strip())
