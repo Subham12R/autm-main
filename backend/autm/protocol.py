@@ -85,6 +85,16 @@ class ErrorCode(StrEnum):
     APP_CHANGED = "app_changed"
 
 
+class SettingsActionKind(StrEnum):
+    REFRESH = "refresh"
+    DELETE_SKILL = "delete_skill"
+    ROLLBACK_TRAINING = "rollback_training"
+    FORGET_LEARNING = "forget_learning"
+    CLEAR_DECISIONS = "clear_decisions"
+    REMOVE_GEMMA = "remove_gemma"
+    SET_DECISION_LOG = "set_decision_log"
+
+
 class AppRef(Model):
     bundle_id: str
 
@@ -255,6 +265,38 @@ class TaskQueued(Model):
     position: int  # 1 = next up
 
 
+class SettingsAction(Model):
+    """From the Settings window. The backend answers with settings_info (also for refresh)."""
+    action: SettingsActionKind
+    name: str | None = None  # delete_skill: the skill's name
+    value: bool | None = None  # set_decision_log: on/off
+
+
+class SkillInfo(Model):
+    name: str
+    description: str
+    triggers: list[str]
+
+
+class ModelInfo(Model):
+    name: str  # Laya / Gemma
+    repo: str  # Hugging Face repo id
+    size_bytes: int  # On disk; 0 = not downloaded
+    loaded: bool
+
+
+class SettingsInfo(Model):
+    """What the backend knows and stores, for the Settings window."""
+    skills: list[SkillInfo]
+    training_version: str | None = None  # Active Laya head (absent = the base model)
+    training_versions: list[str]
+    models: list[ModelInfo]
+    decision_log: bool
+    decision_count: int | None = None
+    data_dir: str
+    message: str | None = None  # Result of the last action, shown once
+
+
 class ErrorPayload(Model):
     code: ErrorCode
     message: str
@@ -285,6 +327,7 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "task_queued": TaskQueued,
     "record_start": RecordStart,
     "record_stop": RecordStop,
+    "settings_info": SettingsInfo,
     "hello": Hello,
     "user_task": UserTask,
     "voice_state": VoiceStatus,
@@ -296,11 +339,12 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "cancel_task": CancelTask,
     "ask_result": AskResult,
     "recording": Recording,
+    "settings_action": SettingsAction,
     "error": ErrorPayload,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'record_start', 'record_stop', 'error'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'error'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'record_start', 'record_stop', 'settings_info', 'error'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'error'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:

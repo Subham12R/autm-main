@@ -87,6 +87,7 @@ final class VoiceController {
 
     func begin() {
         guard state.voice == .armed else { return }
+        guard !settings.paused else { return showHint("Listening is paused. Resume it from the menu bar") }
         switch permissions.status(.microphone) {
         case .granted: break
         case .notDetermined:
@@ -314,7 +315,7 @@ final class VoiceController {
     /// Run the wake listener only when it's wanted and possible: opted in, mic allowed,
     /// screen awake and unlocked, and not mid-utterance.
     private func applyWake() {
-        let wanted = settings.wakeWordEnabled && !suspended
+        let wanted = settings.wakeWordEnabled && !settings.paused && !suspended
             && permissions.status(.microphone) == .granted && ready
         if wanted, state.voice == .armed, !wake.isRunning {
             wake.start()

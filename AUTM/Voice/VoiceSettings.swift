@@ -11,6 +11,11 @@ final class VoiceSettings {
         }
     }
 
+    /// Menu bar › Pause listening: no push-to-talk, no wake word, until resumed (not saved).
+    var paused = false {
+        didSet { onChange?() }
+    }
+
     @ObservationIgnored var onChange: (() -> Void)?
 
     private static let wakeKey = "AUTMWakeWord"

@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var voice = VoiceController(state: notch.state, permissions: permissions, settings: voiceSettings,
                                              feed: notch.feed,
                                              send: { [bridge] in bridge.send($0) })
+    private let settingsModel = SettingsModel()
+    private lazy var settingsWindow = SettingsWindow(model: settingsModel, voice: voiceSettings)
+    private var statusMenu: StatusMenu?
     private var devBoard: NSWindow?
 
     /// The Swift demo drives the notch without Python (debug builds only).
@@ -34,6 +37,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             bridge.start()
         }
+        settingsModel.send = { [bridge] in bridge.send($0) }
+        bridge.onSettingsInfo = { [settingsModel] in settingsModel.received($0) }
+        let menu = StatusMenu(state: notch.state, voice: voiceSettings)
+        menu.onStop = { [bridge] all in bridge.stopTask(all: all) }
+        menu.onSettings = { [settingsWindow] in settingsWindow.show() }
+        menu.onOpenData = { [settingsModel] in settingsModel.openDataFolder() }
+        menu.onQuit = { NSApp.terminate(nil) }          // applicationWillTerminate stops the backend
+        statusMenu = menu
 
         // first run, or something required was revoked; -AUTMOnboarding YES forces it.
         // The notch stays hidden until onboarding is closed, then animates in.
@@ -80,6 +91,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
 
         #if DEBUG
+        // -AUTMOpenSettings YES: open Settings at launch (UI checks)
+        if UserDefaults.standard.bool(forKey: "AUTMOpenSettings") {
+            Task { [notch, settingsWindow] in
+                while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
+                settingsWindow.show()
+            }
+        }
         // launch with -AUTMDevBoard YES to see every mascot state in a window
         if UserDefaults.standard.bool(forKey: "AUTMDevBoard") {
             let w = NSWindow(contentViewController: NSHostingController(rootView: BlobDevBoard()))

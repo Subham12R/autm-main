@@ -46,10 +46,13 @@ def _el(e: Element) -> dict[str, Any]:
 
 
 class DecisionLog:
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, enabled: bool = True):
         self.path = path or data_dir() / "decisions.jsonl"
+        self.enabled = enabled            # Settings › Privacy can turn it off
 
     def _write(self, entry: dict) -> None:
+        if not self.enabled:
+            return
         try:
             guard.private_dir(self.path.parent)
             if self.path.exists() and self.path.stat().st_size > MAX_BYTES:

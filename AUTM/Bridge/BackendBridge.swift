@@ -15,6 +15,8 @@ final class BackendBridge {
     /// Fired when a prompt appears / goes away, so voice can listen for the answer.
     var onPrompt: (() -> Void)?
     var onPromptClosed: (() -> Void)?
+    /// `settings_info` for the Settings window.
+    var onSettingsInfo: ((SettingsInfo) -> Void)?
     /// After ⌥Esc, refuse desktop actions until you give a new task (spec 11).
     private var stopped = false
 
@@ -180,13 +182,16 @@ final class BackendBridge {
             state.learning = false
             perform(env.message, replyTo: env.id)
 
+        case .settingsInfo(let info):
+            onSettingsInfo?(info)
+
         case .speak(let s):
             log.info("speak (v1.1, ignored): \(s.text, privacy: .public)")
         case .error(let e):
             log.warning("backend error \(e.code.rawValue, privacy: .public): \(e.message, privacy: .public)")
 
         case .hello, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
-             .confirmResult, .cancelTask, .askResult, .recording, .unknown:
+             .confirmResult, .cancelTask, .askResult, .recording, .settingsAction, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }
     }

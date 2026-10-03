@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
-from . import __version__
+from . import __version__, settings
 from .actor.log import DecisionLog
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
@@ -80,7 +80,7 @@ class Backend:
         self.laya = LayaDecider(self.worker)
         self.gemma = GemmaWriter(self.worker)
         self.apps: AppIndex | None = None
-        self.decisions = DecisionLog()
+        self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
         self.teacher = teach.Teacher()
         self.skills = Library()
         self.session: Session | None = None
@@ -147,6 +147,16 @@ class Backend:
             case "cancel_task":
                 log.info("cancel requested (all=%s)", bool(payload.all))
                 self.tasks.cancel(all=bool(payload.all))
+            case "settings_action":
+                try:
+                    message = await settings.apply(self, payload)
+                except Exception as e:
+                    log.exception("settings action %s failed", payload.action)
+                    message = f"That didn't work: {e}"[:120]
+                info = await settings.info(self, message)
+                log.info("settings %s: %s (%d skills, models %s)", payload.action.value, message or "ok", len(info.skills),
+                         {m.name: m.size_bytes for m in info.models})
+                await session.send("settings_info", info, reply_to=env.id)
             case "confirm_result" | "ask_result":
                 pass        # answer to a question whose task was already stopped
             case "voice_state" | "permission_status":

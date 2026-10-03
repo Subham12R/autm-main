@@ -35,6 +35,13 @@ Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) 
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
 
+The **menu-bar mascot** shows what Autm is doing (green while working, red while learning, faded when paused). Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
+- launching at login, the wake word and the shortcuts;
+- models and their disk use, rolling back training, and removing Gemma's download;
+- your taught skills (delete any of them);
+- privacy: turning the decision log on or off, clearing it, and forgetting everything learned;
+- the build version.
+
 ## Install a build
 
 Every push to `main` publishes a build on the repo's **Releases** page, tagged `build-<commit>`. Version tags (`v1.0`…) publish normal releases.
@@ -132,6 +139,7 @@ Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.de
 | `-AUTMWakeWord YES` | Wake word on for this launch |
 | `-AUTMDemo YES` | UI-only demo timeline (no backend) |
 | `-AUTMDevBoard YES` | Window with every mascot state |
+| `-AUTMOpenSettings YES` | Open Settings once the backend is up |
 | `-AUTMBackendEnv "K=V,K2=V2"` | Extra environment for the spawned backend (e.g. `AUTM_DEMO=control`) |
 | `-AUTMBackendPort 8765 -AUTMBackendToken dev` | Connect to a backend you started with `scripts/dev.sh backend` |
 | `-AUTMBackendDir <path>` | Use a different backend folder |
