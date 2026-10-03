@@ -56,6 +56,16 @@ nonisolated enum ErrorCode: String, Codable, Sendable, CaseIterable {
     case appChanged = "app_changed"
 }
 
+nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
+    case refresh
+    case deleteSkill = "delete_skill"
+    case rollbackTraining = "rollback_training"
+    case forgetLearning = "forget_learning"
+    case clearDecisions = "clear_decisions"
+    case removeGemma = "remove_gemma"
+    case setDecisionLog = "set_decision_log"
+}
+
 nonisolated struct AppRef: Codable, Sendable, Equatable {
     var bundleId: String
 
@@ -292,6 +302,63 @@ nonisolated struct TaskQueued: Codable, Sendable, Equatable {
     var position: Int
 }
 
+/// From the Settings window. The backend answers with settings_info (also for refresh).
+nonisolated struct SettingsAction: Codable, Sendable, Equatable {
+    var action: SettingsActionKind
+    /// delete_skill: the skill's name
+    var name: String?
+    /// set_decision_log: on/off
+    var value: Bool?
+}
+
+nonisolated struct SkillInfo: Codable, Sendable, Equatable {
+    var name: String
+    var description: String
+    var triggers: [String]
+}
+
+nonisolated struct ModelInfo: Codable, Sendable, Equatable {
+    /// Laya / Gemma
+    var name: String
+    /// Hugging Face repo id
+    var repo: String
+    /// On disk; 0 = not downloaded
+    var sizeBytes: Int
+    var loaded: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case repo
+        case sizeBytes = "size_bytes"
+        case loaded
+    }
+}
+
+/// What the backend knows and stores, for the Settings window.
+nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
+    var skills: [SkillInfo]
+    /// Active Laya head (absent = the base model)
+    var trainingVersion: String?
+    var trainingVersions: [String]
+    var models: [ModelInfo]
+    var decisionLog: Bool
+    var decisionCount: Int?
+    var dataDir: String
+    /// Result of the last action, shown once
+    var message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case skills
+        case trainingVersion = "training_version"
+        case trainingVersions = "training_versions"
+        case models
+        case decisionLog = "decision_log"
+        case decisionCount = "decision_count"
+        case dataDir = "data_dir"
+        case message
+    }
+}
+
 nonisolated struct ErrorPayload: Codable, Sendable, Equatable {
     var code: ErrorCode
     var message: String
@@ -313,6 +380,7 @@ nonisolated enum Message: Sendable, Equatable {
     case taskQueued(TaskQueued)
     case recordStart(RecordStart)
     case recordStop(RecordStop)
+    case settingsInfo(SettingsInfo)
     case hello(Hello)
     case userTask(UserTask)
     case voiceState(VoiceStatus)
@@ -324,6 +392,7 @@ nonisolated enum Message: Sendable, Equatable {
     case cancelTask(CancelTask)
     case askResult(AskResult)
     case recording(Recording)
+    case settingsAction(SettingsAction)
     case error(ErrorPayload)
     case unknown(String)
 
@@ -343,6 +412,7 @@ nonisolated enum Message: Sendable, Equatable {
         case .taskQueued: "task_queued"
         case .recordStart: "record_start"
         case .recordStop: "record_stop"
+        case .settingsInfo: "settings_info"
         case .hello: "hello"
         case .userTask: "user_task"
         case .voiceState: "voice_state"
@@ -354,6 +424,7 @@ nonisolated enum Message: Sendable, Equatable {
         case .cancelTask: "cancel_task"
         case .askResult: "ask_result"
         case .recording: "recording"
+        case .settingsAction: "settings_action"
         case .error: "error"
         case .unknown(let type): type
         }
@@ -406,6 +477,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case "task_queued": message = .taskQueued(try c.decode(TaskQueued.self, forKey: .payload))
         case "record_start": message = .recordStart(try c.decode(RecordStart.self, forKey: .payload))
         case "record_stop": message = .recordStop(try c.decode(RecordStop.self, forKey: .payload))
+        case "settings_info": message = .settingsInfo(try c.decode(SettingsInfo.self, forKey: .payload))
         case "hello": message = .hello(try c.decode(Hello.self, forKey: .payload))
         case "user_task": message = .userTask(try c.decode(UserTask.self, forKey: .payload))
         case "voice_state": message = .voiceState(try c.decode(VoiceStatus.self, forKey: .payload))
@@ -417,6 +489,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case "cancel_task": message = .cancelTask(try c.decode(CancelTask.self, forKey: .payload))
         case "ask_result": message = .askResult(try c.decode(AskResult.self, forKey: .payload))
         case "recording": message = .recording(try c.decode(Recording.self, forKey: .payload))
+        case "settings_action": message = .settingsAction(try c.decode(SettingsAction.self, forKey: .payload))
         case "error": message = .error(try c.decode(ErrorPayload.self, forKey: .payload))
         default: message = .unknown(type)
         }
@@ -444,6 +517,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case .taskQueued(let payload): try c.encode(payload, forKey: .payload)
         case .recordStart(let payload): try c.encode(payload, forKey: .payload)
         case .recordStop(let payload): try c.encode(payload, forKey: .payload)
+        case .settingsInfo(let payload): try c.encode(payload, forKey: .payload)
         case .hello(let payload): try c.encode(payload, forKey: .payload)
         case .userTask(let payload): try c.encode(payload, forKey: .payload)
         case .voiceState(let payload): try c.encode(payload, forKey: .payload)
@@ -455,6 +529,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case .cancelTask(let payload): try c.encode(payload, forKey: .payload)
         case .askResult(let payload): try c.encode(payload, forKey: .payload)
         case .recording(let payload): try c.encode(payload, forKey: .payload)
+        case .settingsAction(let payload): try c.encode(payload, forKey: .payload)
         case .error(let payload): try c.encode(payload, forKey: .payload)
         case .unknown: try c.encode([String: String](), forKey: .payload)
         }

@@ -14,8 +14,9 @@ from pydantic import ValidationError
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
-from . import __version__
+from . import __version__, settings
 from .actor.log import DecisionLog
+from .agent.conversation import Conversation
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
 from .agent.rules import AppIndex
@@ -80,9 +81,10 @@ class Backend:
         self.laya = LayaDecider(self.worker)
         self.gemma = GemmaWriter(self.worker)
         self.apps: AppIndex | None = None
-        self.decisions = DecisionLog()
+        self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
         self.teacher = teach.Teacher()
         self.skills = Library()
+        self.conversation = Conversation()          # follow-ups ("bit more", "play it") across tasks
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
@@ -133,8 +135,11 @@ class Backend:
                 await session.send("hello_ack", HelloAck(backend_version=__version__), reply_to=env.id)
                 if self.demo:
                     from . import dev
-                    script = dev.run_control if self.demo == "control" else dev.run
-                    asyncio.create_task(script(session))
+                    if self.demo.startswith("inspect:"):
+                        asyncio.create_task(dev.run_inspect(session, self.demo.removeprefix("inspect:")))
+                    else:
+                        script = dev.run_control if self.demo == "control" else dev.run
+                        asyncio.create_task(script(session))
             case "user_task" if self.teacher.recording and teach.is_done(payload.text):
                 log.info("learning: done")
                 self.teacher.finish()                      # "done" ends the demonstration, it isn't a task
@@ -147,6 +152,16 @@ class Backend:
             case "cancel_task":
                 log.info("cancel requested (all=%s)", bool(payload.all))
                 self.tasks.cancel(all=bool(payload.all))
+            case "settings_action":
+                try:
+                    message = await settings.apply(self, payload)
+                except Exception as e:
+                    log.exception("settings action %s failed", payload.action)
+                    message = f"That didn't work: {e}"[:120]
+                info = await settings.info(self, message)
+                log.info("settings %s: %s (%d skills, models %s)", payload.action.value, message or "ok", len(info.skills),
+                         {m.name: m.size_bytes for m in info.models})
+                await session.send("settings_info", info, reply_to=env.id)
             case "confirm_result" | "ask_result":
                 pass        # answer to a question whose task was already stopped
             case "voice_state" | "permission_status":
@@ -162,7 +177,8 @@ class Backend:
         if self.session is None:
             return
         await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(), decisions=self.decisions,
-                        teacher=self.teacher, skills=self.skills, on_trained=self._trained).run(text, source=source)
+                        teacher=self.teacher, skills=self.skills, on_trained=self._trained,
+                        conversation=self.conversation).run(text, source=source)
 
     async def _trained(self, result: dict) -> None:
         """Background training finished: say so in the notch."""

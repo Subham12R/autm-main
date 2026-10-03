@@ -8,6 +8,7 @@ inside it.
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -59,6 +60,15 @@ def _inner_text(node: AXNode, limit: int = 3) -> str:
     return " — ".join(parts)
 
 
+# Bidi marks and zero-width characters some apps put in labels (WhatsApp: "\u200eCompose message").
+# Invisible, but they break exact label matching, so they never leave the snapshot.
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+
+
+def clean_label(s: str | None) -> str:
+    return _INVISIBLE.sub("", s).strip() if s else ""
+
+
 def _visible(node: AXNode, kind: str) -> bool:
     if kind == "menuitem":
         return True                      # menu items are listed while the menu is closed (zero frame)
@@ -82,7 +92,7 @@ def elements(tree: Tree | list[AXNode], include_text: bool = False, include_disa
                     label = n.value[:40] if n.value else ""
                 context = n.context if n.context is not None else " › ".join(path[-3:])
                 out.append(Element(
-                    id=n.id, kind=kind, label=label, context=context, role=n.role, value=n.value,
+                    id=n.id, kind=kind, label=clean_label(label), context=clean_label(context), role=n.role, value=n.value,
                     identifier=n.identifier, actions=tuple(n.actions or ()), enabled=n.enabled, focused=n.focused,
                     checked=n.checked, selected=n.selected, shortcut=n.shortcut,
                 ))

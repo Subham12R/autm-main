@@ -86,6 +86,9 @@ class GemmaWriter:
                 await self.worker.run(self._unload_sync)
                 log.info("gemma unloaded after %ds idle", self.idle_unload_s)
 
+    async def unload(self) -> None:
+        await self.worker.run(self._unload_sync)
+
     def _unload_sync(self) -> None:
         import mlx.core as mx
         self.model = self.tok = None

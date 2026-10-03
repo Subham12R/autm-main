@@ -50,9 +50,10 @@ class Control:
             raise ControlError(code, message)
 
     async def click(self, node_id: str | None = None, *, x: float | None = None, y: float | None = None,
-                    button: str = "left", count: int = 1, confirm: bool = False) -> None:
+                    button: str = "left", count: int = 1, confirm: bool = False, anchor: str | None = None) -> None:
+        """`anchor="leading"`: a real click near the left edge instead of an AX press at the center."""
         if node_id:
-            await self.act(ActionKind.CLICK, confirm, node_id=node_id, button=button, count=count)
+            await self.act(ActionKind.CLICK, confirm, node_id=node_id, button=button, count=count, anchor=anchor)
         else:
             await self.act(ActionKind.CLICK, confirm, x=x, y=y, button=button, count=count)
 
