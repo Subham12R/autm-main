@@ -70,12 +70,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
         let defaults = UserDefaults.standard
-        // -AUTMTask "<text>": send one typed task once the backend is up (agent end-to-end tests)
+        // -AUTMTask "<text>" (or "a || b || c"): send typed tasks once the backend is up, each after
+        // the previous one finished (agent end-to-end tests)
         if let text = defaults.string(forKey: "AUTMTask") {
             Task { [notch, bridge] in
                 while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
                 try? await Task.sleep(for: .seconds(1.5))
-                bridge.send(.userTask(UserTask(text: text, source: .text)))
+                for task in text.components(separatedBy: "||").map({ $0.trimmingCharacters(in: .whitespaces) })
+                where !task.isEmpty {
+                    bridge.send(.userTask(UserTask(text: task, source: .voice)))
+                    try? await Task.sleep(for: .seconds(1))
+                    while notch.state.isWorking { try? await Task.sleep(for: .milliseconds(200)) }
+                    try? await Task.sleep(for: .seconds(2))
+                }
             }
         }
         // -AUTMVoiceFile <path>: push-to-talk from an audio file; -AUTMWakeFile <path>: same for the wake word

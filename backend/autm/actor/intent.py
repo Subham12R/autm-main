@@ -70,6 +70,7 @@ class Step:
     kind: str | None = None            # element kind wanted, if the step pins it
     combo: str | None = None           # for key steps
     needs_text: bool = False           # text must be written (Gemma via text_need)
+    implied: bool = False              # no verb was said ("bit more"): only act on an exact label
 
     def describe(self) -> str:
         if self.verb == "key":
@@ -163,7 +164,7 @@ def plan_clause(clause: str) -> list[Step]:
         # "type a short note" -> new words into whatever has focus
         return [Step("type", "", needs_text=True)]
     if verb is None:
-        return [Step("press", _clean_target(c), kind=_kind_hint(c))]
+        return [Step("press", _clean_target(c), kind=_kind_hint(c), implied=True)]
 
     steps: list[Step] = []
     if m := _ITEM.search(rest):

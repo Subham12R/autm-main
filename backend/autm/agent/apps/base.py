@@ -21,6 +21,7 @@ class Ctx:
     ask: Callable[[str, list[str] | None], Awaitable[str]]
     confirm: Callable[[str, str | None], Awaitable[bool]]
     progress: Callable[[str], Awaitable[None]]
+    control: Any = None                # autm.control.Control, for intents that finish the job in the UI
 
     def group(self, name: str) -> str | None:
         if self.match and name in self.match.groupdict():
@@ -42,7 +43,7 @@ class Ctx:
 
 _UP = r"up|louder|increase|raise|higher|boost|turn up|crank|pump"
 _DOWN = r"down|quieter|decrease|lower|reduce|softer|turn down|quieten|dim"
-VOLUME_TRIGGER = (rf"\b(?:volume|sound level)\b|\b(?:louder|quieter|softer)\b"
+VOLUME_TRIGGER = (rf"\b(?:volume|sound level)\b|\b(?:louder|quieter|softer)\b|\b(?:full|max(?:imum)?) sound\b"
                   rf"|\bturn (?:it|the (?:sound|music|audio)) (?:up|down)\b|\bturn (?:up|down) the (?:sound|music|audio)\b"
                   rf"|\b(?:sound|audio) (?:up|down)\b")
 
@@ -106,6 +107,10 @@ class AppAdapter:
     intents: list[Intent]
     aliases: tuple[str, ...] = ()
     always: bool = False          # applies regardless of which app is open (e.g. system volume)
+    claims: tuple[str, ...] = ()  # requests that mean this app even when it isn't named or open
+
+    def claimed(self, text: str) -> bool:
+        return any(re.search(p, text, re.I) for p in self.claims)
 
     def mentioned(self, text: str) -> bool:
         t = text.lower()

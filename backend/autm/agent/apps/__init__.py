@@ -6,7 +6,8 @@ from .music import MUSIC
 from .notes import NOTES
 from .spotify import SPOTIFY
 from .system import SYSTEM
+from .whatsapp import WHATSAPP
 
-ADAPTERS: list[AppAdapter] = [SPOTIFY, MUSIC, *BROWSERS, NOTES, SYSTEM]
+ADAPTERS: list[AppAdapter] = [SPOTIFY, MUSIC, *BROWSERS, NOTES, WHATSAPP, SYSTEM]
 
 __all__ = ["ADAPTERS", "AppAdapter", "Ctx", "Intent"]

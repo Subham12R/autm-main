@@ -26,12 +26,27 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, Confirm, ConfirmResult, ConfirmRisk, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
+from .conversation import Conversation
+from ..perception import snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
 from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
 
-GEMMA_SKILLS = {"compose_text", "terminal", "teach"}   # form_fill, ui_action and workflows make no Gemma calls
+GEMMA_SKILLS = {"compose_text", "terminal", "teach"}
+NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
+
+# verbs that change *which kind* of thing happens: if the request says one and Laya's pick among an
+# app's actions doesn't, the pick is wrong ("close Spotify" once became "pause the music")
+_CONTROL_VERBS = {"close", "quit", "exit", "kill", "hide", "minimize", "minimise", "uninstall", "delete",
+                  "remove", "open", "launch", "send", "message", "text", "call", "share", "download", "install"}
+
+
+def _verb_conflict(task: str, intent: Intent) -> str | None:
+    said = set(re.findall(r"[a-z]+", task.lower())) & _CONTROL_VERBS
+    offered = set(re.findall(r"[a-z]+", f"{intent.key} {intent.description}".lower()))
+    missing = said - offered
+    return min(missing) if said and missing == said else None   # form_fill, ui_action and workflows make no Gemma calls
 SKILL_P = 0.70          # Laya yes/no needed to run a taught skill whose trigger wasn't said verbatim
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 
@@ -54,7 +69,7 @@ class AgentFailure(Exception):
 class AgentLoop:
     def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
-                 skills: Library | None = None, on_trained: Any = None):
+                 skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None):
         self.s = session
         self.laya = laya
         self.gemma = gemma
@@ -67,6 +82,9 @@ class AgentLoop:
         self.on_trained = on_trained
         self.task = ""
         self.t = Timings()
+        self.conversation = conversation or Conversation()
+        self.context_app: str | None = None      # set by "open X and …": the rest is about X
+        self.routed: tuple[str, str | None, str | None] = ("", None, None)
 
     def actor(self) -> Actor:
         return Actor(self.control, self.laya, self.text, decisions=self.decisions, ask=self._ask,
@@ -78,6 +96,9 @@ class AgentLoop:
     async def run(self, text: str, source: str = "text") -> None:
         self.task = rules.clean(text) or text
         self.t = Timings()
+        if follow := self.conversation.follow_up(self.task):
+            log.info("follow-up %r -> %r", self.task, follow)
+            self.task = follow
         await self.s.send("task_started", TaskStarted(label=text[:60], activity="Thinking"))
         prefetch = asyncio.create_task(self._tree("frontmost"))       # observe while we route
         ok, summary = False, "Something went wrong"
@@ -86,6 +107,7 @@ class AgentLoop:
                 raise AgentFailure("That sounded like conversation, so I left it")
             with self.t.stage("route"):
                 skill, args = await self._route(prefetch)
+            self._note_route(skill, args)
             log.info("task %r -> %s %s", self.task, skill, {k: v for k, v in args.items() if k != "text"})
             if skill in GEMMA_SKILLS:
                 if not self.gemma.loaded:
@@ -111,6 +133,9 @@ class AgentLoop:
             log.exception("task failed")
         finally:
             prefetch.cancel()
+            skill, adapter, intent = self.routed
+            if skill:
+                self.conversation.record(self.task, skill, adapter, intent, ok)
             log.info("task done ok=%s %r gemma_calls=%d | %s", ok, summary, self.text.calls, self.t.summary())
         await self.s.send("task_finished", TaskFinished(ok=ok, summary=summary[:120]))
 
@@ -141,7 +166,9 @@ class AgentLoop:
     # MARK: adapters (tier 1: the app's own scripting)
 
     async def _adapter_for(self, prefetch: asyncio.Task) -> tuple[AppAdapter, Intent, Any] | None:
-        named = [a for a in ADAPTERS if not a.always and a.mentioned(self.task)]
+        named = [a for a in ADAPTERS if not a.always and (a.mentioned(self.task)
+                                                          or (self.context_app and self.context_app in a.bundle_ids))]
+        named += [a for a in ADAPTERS if not a.always and a not in named and a.claimed(self.task)]
         candidates = list(named)
         if not named:
             try:
@@ -151,8 +178,8 @@ class AgentLoop:
             if tree is not None:
                 candidates = [a for a in ADAPTERS if tree.app in a.bundle_ids]
         candidates += [a for a in ADAPTERS if a.always]
-        for a in candidates:                                  # regex triggers: ~0 ms
-            text = a.strip_mention(self.task.lower())
+        for a in candidates:                                  # regex triggers: ~0 ms (case-insensitive;
+            text = a.strip_mention(self.task)                 # keep the case so names stay "Archie")
             for intent in a.intents:
                 if intent.named_only and a not in named:
                     continue
@@ -172,7 +199,11 @@ class AgentLoop:
                                    prompts.LAYA_WHICH_INTENT, list(options) + ["something else"])
         log.info("adapter choice %r (%.2f)", d.choice, d.confidence)
         if d.choice in options and d.confidence >= 0.5:
-            return (*options[d.choice], None)
+            adapter, intent = options[d.choice]
+            if conflict := _verb_conflict(self.task, intent):
+                log.info("adapter choice rejected: the request says %r, %r doesn't", conflict, intent.description)
+                return None
+            return adapter, intent, None
         return None
 
     async def _taught_skill_for(self) -> workflows.Workflow | None:
@@ -194,7 +225,7 @@ class AgentLoop:
             raise AgentFailure("Okay, I left it")
         ctx = Ctx(task=self.task, match=args.get("match"), gemma=self.gemma, ask=self._ask,
                   confirm=lambda prompt, detail: self._confirm(prompt, detail, ConfirmRisk.WRITE),
-                  progress=self._progress)
+                  progress=lambda activity: self._progress(activity, bundle), control=self.control)
         try:
             with self.t.stage(f"adapter_{adapter.name}_{intent.key}"):
                 return await intent.run(ctx)
@@ -323,10 +354,72 @@ class AgentLoop:
     async def _do_ask_user(self, _args: dict, _prefetch) -> str:
         raise AgentFailure("I'm not sure what you mean. Try saying it another way")
 
+    async def _do_quit_app(self, args: dict, prefetch) -> str:
+        bid, name = args.get("bundle_id"), args.get("name")
+        if not bid:
+            tree = await self._settle(prefetch)
+            bid = tree.app if tree else None
+            name = self._app_name(bid) if bid else None
+        if not bid or bid in NEVER_QUIT:
+            raise AgentFailure("Which app should I close?")
+        name = (name or self._app_name(bid)).title()
+        if bid == "com.apple.finder":
+            await osa.run('tell application id "com.apple.finder" to close every window')
+            return "Closed Finder's windows"
+        if await osa.run(f"application id {osa.quote(bid)} is running") != "true":
+            return f"{name} isn't open"
+        await self._progress(f"Closing {name}", bid)
+        await osa.run(f"tell application id {osa.quote(bid)} to quit", timeout=15)   # the app asks to save, if it needs to
+        return f"Closed {name}"
+
+    async def _do_hide_app(self, args: dict, prefetch) -> str:
+        bid, name = args.get("bundle_id"), args.get("name")
+        if not bid:
+            tree = await self._settle(prefetch)
+            bid = tree.app if tree else None
+        if not bid:
+            raise AgentFailure("Which app should I hide?")
+        await osa.run('tell application "System Events" to set visible of '
+                      f"(first process whose bundle identifier is {osa.quote(bid)}) to false")
+        return f"Hid {(name or self._app_name(bid)).title()}"
+
+    async def _do_compound(self, args: dict, _prefetch) -> str:
+        """"open WhatsApp and message Archie …": open the app, wait until it's in front, then do the
+        rest with that app as the context (its adapter, its screen)."""
+        bid, name, rest = args["bundle_id"], args["name"], args["rest"]
+        await self._progress(f"Opening {name.title()}", bid)
+        await self.control.launch(bid)
+        tree = None
+        for _ in range(15):                                   # up to ~3 s for it to come to the front
+            tree = await self._tree("frontmost")
+            if tree is not None and tree.app == bid:
+                break
+            await asyncio.sleep(0.2)
+        self.task, self.context_app = rules.clean(rest) or rest, bid
+        done = asyncio.get_running_loop().create_future()
+        done.set_result(tree)
+        skill, sub = await self._route(done)
+        self._note_route(skill, sub)
+        log.info("then %r -> %s", self.task, skill)
+        if skill == "compound":
+            raise AgentFailure("That's a lot at once. Try one step at a time")
+        return await getattr(self, f"_do_{skill}")(sub, done)
+
+    def _note_route(self, skill: str, args: dict) -> None:
+        adapter, intent = args.get("adapter"), args.get("intent")
+        self.routed = (skill, getattr(adapter, "name", None), getattr(intent, "key", None))
+
     async def _do_ui_action(self, _args: dict, prefetch) -> str:
         """Laya-first: rules split the request into steps; each is matched, decided and verified."""
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         steps = intents.parse(self.task).steps
+        if steps and all(s.implied for s in steps):
+            # no verb ("bit more", "full sound"): only act if something on screen is named exactly that,
+            # never on a loose match (that clicked a random song once)
+            wanted = {re.sub(r"\W+", " ", s.target).strip().lower() for s in steps}
+            labels = {re.sub(r"\W+", " ", e.label).strip().lower() for e in snapshot.elements(tree)}
+            if not wanted <= labels:
+                raise AgentFailure(f"I'm not sure what “{self.task[:40]}” means. Try saying what to do")
         if len(steps) > policy.MAX_STEPS:
             raise AgentFailure("That needs too many steps; try one part at a time")
         try:

@@ -5,6 +5,7 @@ Order matters: rules first (~0 ms), then Laya (~20 ms), then Gemma (only to writ
 
 from __future__ import annotations
 
+import difflib
 import plistlib
 import re
 from dataclasses import dataclass, field
@@ -61,25 +62,80 @@ class AppIndex:
                 for name in {app.stem, info.get("CFBundleName"), info.get("CFBundleDisplayName")}:
                     if name:
                         apps.setdefault(name.lower(), bid)
+        apps.setdefault("finder", "com.apple.finder")         # lives in CoreServices, outside APP_DIRS
         return apps
 
     def find(self, name: str) -> tuple[str, str] | None:
-        """(display name, bundle id) for an exact or unambiguous prefix match."""
-        key = name.lower().strip().removesuffix(" app").strip()
+        """(display name, bundle id): exact, unambiguous prefix, then fuzzy, because speech gets
+        names slightly wrong ("ghostie terminal" -> Ghostty, "whats app" -> WhatsApp)."""
+        key = re.sub(r"^(?:the|my)\s+", "", name.lower().strip())
+        key = re.sub(r"\s+(?:app|application)$", "", key).strip(" .!?")
+        if not key:
+            return None
         if key in self.apps:
             return key, self.apps[key]
+        squashed = {n.replace(" ", "").replace("'", ""): n for n in self.apps}
+        if (k := key.replace(" ", "").replace("'", "")) in squashed:
+            return squashed[k], self.apps[squashed[k]]
         starts = [n for n in self.apps if n.startswith(key)]
         if len(starts) == 1:
             return starts[0], self.apps[starts[0]]
+        return self._fuzzy(key)
+
+    def _fuzzy(self, key: str) -> tuple[str, str] | None:
+        """Closest app name to the whole phrase or any run of its words (longest first)."""
+        words = key.split()
+        # a run of the words may name the app only if what's left is generic: "ghostie terminal" is
+        # Ghostty, but "the chat with subham on whatsapp" is not "open WhatsApp"
+        spans = [" ".join(words[i:i + n]) for n in range(len(words), 0, -1) for i in range(len(words) - n + 1)
+                 if all(w in GENERIC_APP_WORDS or w in _FILLER_WORDS for w in words[:i] + words[i + n:])]
+        for span in spans:
+            if len(span.replace(" ", "")) < 4 or span in GENERIC_APP_WORDS:
+                continue
+            close = difflib.get_close_matches(span, list(self.apps), n=2, cutoff=0.8)
+            if len(close) == 1 or (len(close) == 2 and difflib.SequenceMatcher(None, span, close[0]).ratio()
+                                   - difflib.SequenceMatcher(None, span, close[1]).ratio() > 0.08):
+                return close[0], self.apps[close[0]]
+        for span in spans:                                   # sounds alike: "ghostie" ~ "ghostty"
+            sk = sound_key(span)
+            if len(sk) < 3 or span in GENERIC_APP_WORDS:
+                continue
+            same = [n for n in self.apps if sound_key(n) == sk]
+            if len({self.apps[n] for n in same}) == 1:
+                return same[0], self.apps[same[0]]
         return None
 
     def names(self) -> list[str]:
         return sorted(self.apps)
 
 
-_FILLER = re.compile(r"^(?:(?:hey|ok|okay)\s+\w+[,.]?\s+)?(?:please\s+|can you\s+|could you\s+|would you\s+)*", re.I)
-_OPEN = re.compile(r"^(?:open|launch|start|switch to|go to|bring up|show)\s+(?:the\s+)?(?P<app>[\w .&'+-]{2,40}?)"
-                   r"(?:\s+app)?[.!]?$", re.I)
+_FILLER = re.compile(r"^(?:(?:hey|hi)\s+autm[,.!]?\s+)?(?:(?:ok(?:ay)?|so|um+|uh+|well|alright|right|hey|now|and)[,.!]?\s+)*"
+                     r"(?:(?:please|can you|could you|would you|will you|can u|i want you to|i'd like you to|"
+                     r"go ahead and|just)\s+)*", re.I)
+_TRAILING = re.compile(r"[,\s]+(?:for me|please|now|right now|thanks|thank you)[.!?]*$", re.I)
+GENERIC_APP_WORDS = {"app", "application", "window", "terminal", "browser", "the app", "this app", "client", "editor"}
+_FILLER_WORDS = {"a", "an", "the", "my", "new", "up"}
+_OPEN = re.compile(r"^(?:open|launch|start|switch to|go to|bring up|show)\s+(?:up\s+)?(?:the\s+|a\s+|an\s+|my\s+)?"
+                   r"(?P<app>[\w .&'+-]{2,40}?)(?:\s+app(?:lication)?)?[.!]?$", re.I)
+# app lifecycle: never let "close Spotify" fall through to an app's own actions (it used to pause)
+_QUIT = re.compile(r"^(?:close|quit|exit|kill|shut down|force quit)\s+(?:up\s+)?(?:the\s+|my\s+)?"
+                   r"(?P<app>[\w .&'+-]{2,40}?)(?:\s+app(?:lication)?)?[.!]?$", re.I)
+_QUIT_FRONT = re.compile(r"^(?:close|quit|exit|kill)\s+(?:the|this|that|current)\s+app(?:lication)?"
+                         r"(?:[, ]+(?P<app>[\w .&'+-]{2,40}))?$", re.I)
+_HIDE = re.compile(r"^(?:hide|minimi[sz]e)\s+(?:the\s+|my\s+)?(?P<app>[\w .&'+-]{2,40}?)(?:\s+app)?$", re.I)
+_WINDOW_KEYS = [
+    (re.compile(r"^(?:close|shut)\s+(?:this|the|that|current)\s+(?:window)$", re.I), "cmd+w"),
+    (re.compile(r"^(?:close|shut)\s+(?:this|the|that|current)\s+tab$", re.I), "cmd+w"),
+    (re.compile(r"^(?:minimi[sz]e)\s+(?:this|the|that|current)?\s*window$", re.I), "cmd+m"),
+    (re.compile(r"^(?:make (?:it|this|the window) )?full ?screen$|^(?:enter|exit|toggle) full ?screen$", re.I), "ctrl+cmd+f"),
+    (re.compile(r"^(?:new|open a new) tab$", re.I), "cmd+t"),
+    (re.compile(r"^(?:new|open a new) window$", re.I), "cmd+n"),
+]
+# "open WhatsApp and message Archie...", "launch Spotify then play Kill Chori"
+_COMPOUND = re.compile(r"^(?:open|launch|start|switch to|go to)\s+(?:the\s+)?(?P<app>[\w .&'+-]{2,30}?)"
+                       r"(?:\s+app)?\s*(?:,\s*)?(?:and(?: then)?|then|,)\s+(?P<rest>.+)$", re.I)
+# requests about the app in front, not a named one
+_FRONT_WORDS = {"it", "this", "that", "the app", "this app", "that app", "current app"}
 _PRESS = re.compile(r"^(?:press|hit|tap)\s+(?P<combo>[\w ⌘⇧⌥⌃+-]{1,40}?)[.!]?$", re.I)
 _TYPE_QUOTED = re.compile(r"^type\s+[\"“'‘](?P<text>.+?)[\"”'’][.!]?$", re.I | re.S)
 _TYPE_PLAIN = re.compile(r"^type\s+(?P<text>.+?)[.!]?$", re.I | re.S)
@@ -92,9 +148,21 @@ _KEYS = {"enter": "return", "return": "return", "escape": "escape", "esc": "esca
          "page up": "pageup", "page down": "pagedown"}
 
 
+def sound_key(s: str) -> str:
+    """Consonant skeleton, for names speech recognition spells its own way: ghostie/ghostty -> ghst."""
+    s = re.sub(r"[^a-z]", "", s.lower())
+    if not s:
+        return ""
+    s = re.sub(r"(.)\1+", r"\1", s.replace("ph", "f").replace("ck", "k").replace("q", "k"))
+    return s[0] + re.sub(r"[aeiouy]", "", s[1:])
+
+
 def clean(text: str) -> str:
-    """Drop wake words and politeness so rules see the command itself."""
-    return _FILLER.sub("", text.strip()).strip()
+    """Drop wake words, fillers and politeness so rules see the command itself:
+    'Okay, so can you open a ghostie terminal for me' -> 'open a ghostie terminal'."""
+    t = _FILLER.sub("", text.strip()).strip()
+    t = _TRAILING.sub("", t).strip()
+    return t.rstrip(".!?").strip() if t.endswith((".", "!", "?")) and not t.endswith("...") else t
 
 
 def parse_combo(text: str) -> str | None:
@@ -129,6 +197,28 @@ def parse_combo(text: str) -> str | None:
 
 def match(text: str, apps: AppIndex) -> RuleMatch | None:
     t = clean(text)
+    if m := _COMPOUND.match(t):
+        if found := apps.find(m["app"]):
+            name, bid = found
+            return RuleMatch("compound", {"bundle_id": bid, "name": name, "rest": m["rest"].strip()})
+    for pattern, combo in _WINDOW_KEYS:
+        if pattern.match(t):
+            return RuleMatch("key", {"combo": combo})
+    if m := _QUIT_FRONT.match(t):
+        found = apps.find(m["app"]) if m["app"] else None
+        return RuleMatch("quit_app", {"bundle_id": found[1], "name": found[0]} if found else {})
+    if m := _QUIT.match(t):
+        if m["app"].lower() in _FRONT_WORDS:
+            return RuleMatch("quit_app", {})
+        if found := apps.find(m["app"]):
+            name, bid = found
+            return RuleMatch("quit_app", {"bundle_id": bid, "name": name})
+    if m := _HIDE.match(t):
+        if m["app"].lower() in _FRONT_WORDS:
+            return RuleMatch("hide_app", {})
+        if found := apps.find(m["app"]):
+            name, bid = found
+            return RuleMatch("hide_app", {"bundle_id": bid, "name": name})
     if m := _OPEN.match(t):
         if found := apps.find(m["app"]):
             name, bid = found

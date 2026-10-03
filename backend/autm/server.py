@@ -16,6 +16,7 @@ from websockets.exceptions import ConnectionClosed
 
 from . import __version__, settings
 from .actor.log import DecisionLog
+from .agent.conversation import Conversation
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
 from .agent.rules import AppIndex
@@ -83,6 +84,7 @@ class Backend:
         self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
         self.teacher = teach.Teacher()
         self.skills = Library()
+        self.conversation = Conversation()          # follow-ups ("bit more", "play it") across tasks
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
@@ -133,8 +135,11 @@ class Backend:
                 await session.send("hello_ack", HelloAck(backend_version=__version__), reply_to=env.id)
                 if self.demo:
                     from . import dev
-                    script = dev.run_control if self.demo == "control" else dev.run
-                    asyncio.create_task(script(session))
+                    if self.demo.startswith("inspect:"):
+                        asyncio.create_task(dev.run_inspect(session, self.demo.removeprefix("inspect:")))
+                    else:
+                        script = dev.run_control if self.demo == "control" else dev.run
+                        asyncio.create_task(script(session))
             case "user_task" if self.teacher.recording and teach.is_done(payload.text):
                 log.info("learning: done")
                 self.teacher.finish()                      # "done" ends the demonstration, it isn't a task
@@ -172,7 +177,8 @@ class Backend:
         if self.session is None:
             return
         await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(), decisions=self.decisions,
-                        teacher=self.teacher, skills=self.skills, on_trained=self._trained).run(text, source=source)
+                        teacher=self.teacher, skills=self.skills, on_trained=self._trained,
+                        conversation=self.conversation).run(text, source=source)
 
     async def _trained(self, result: dict) -> None:
         """Background training finished: say so in the notch."""
