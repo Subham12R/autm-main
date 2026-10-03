@@ -5,7 +5,7 @@ from __future__ import annotations
 from urllib.parse import quote as urlquote
 
 from .. import osa
-from .base import AppAdapter, Ctx, Intent
+from .base import VOLUME_TRIGGER, AppAdapter, Ctx, Intent, volume_change
 
 APP = 'tell application "Spotify"'
 
@@ -46,13 +46,16 @@ async def now_playing(ctx: Ctx) -> str:
 
 
 async def volume(ctx: Ctx) -> str:
-    level = ctx.group("level")
-    if level is None:
-        direction = "+ 15" if ctx.group("dir") in ("up", "louder") else "- 15"
-        await osa.run(f"{APP} to set sound volume to (sound volume {direction})")
-        return "Turned it up" if direction.startswith("+") else "Turned it down"
-    await _tell(f"set sound volume to {max(0, min(100, int(level)))}")
-    return f"Spotify volume {level}%"
+    change = await volume_change(ctx)
+    if change is None:
+        return "Okay, I left Spotify's volume as it was"
+    if change.level is not None:
+        target = change.level
+    else:
+        current = int(await osa.run(f"{APP} to get sound volume") or 50)
+        target = max(0, min(100, current + change.direction * (change.step or 15)))
+    await _tell(f"set sound volume to {target}")
+    return f"Spotify volume {target}%"
 
 
 async def shuffle(ctx: Ctx) -> str:
@@ -81,8 +84,8 @@ SPOTIFY = AppAdapter(
         Intent("next", "skip to the next song", next_track, [r"\b(next|skip)( (song|track))?\b"]),
         Intent("previous", "go back to the previous song", previous_track, [r"\b(previous|last|go back a) (song|track)\b"]),
         Intent("now_playing", "say what song is playing", now_playing, [r"\bwhat('?s| is) (playing|this song)\b"]),
-        Intent("volume", "change the volume", volume,
-               [r"\bvolume (to )?(?P<level>\d{1,3})\b", r"\b(turn it|volume) (?P<dir>up|down)\b", r"\b(?P<dir>louder|quieter)\b"]),
+        # only when you say "Spotify": plain "volume up" is the Mac's volume, even with Spotify in front
+        Intent("volume", "change Spotify's own volume", volume, [VOLUME_TRIGGER], named_only=True),
         Intent("shuffle", "turn shuffle on or off", shuffle, [r"\bshuffle( (?P<state>on|off))?\b"]),
         Intent("search", "play a particular song, artist, album or playlist", search_and_play,
                [r"\bplay (?P<query>(?!my liked|liked|music\b|spotify\b|a song\b|songs?\b|some(?:thing| music)\b).+?)(?: on spotify)?$"]),

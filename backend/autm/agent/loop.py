@@ -154,6 +154,8 @@ class AgentLoop:
         for a in candidates:                                  # regex triggers: ~0 ms
             text = a.strip_mention(self.task.lower())
             for intent in a.intents:
+                if intent.named_only and a not in named:
+                    continue
                 if m := intent.trigger(text):
                     return a, intent, m
         scoped = [a for a in candidates if not a.always]
@@ -162,6 +164,8 @@ class AgentLoop:
         options: dict[str, tuple[AppAdapter, Intent]] = {}
         for a in scoped:                                      # Laya picks within a small, closed set
             for intent in a.intents:
+                if intent.named_only and a not in named:
+                    continue
                 label = intent.description if len(scoped) == 1 else f"{a.name}: {intent.description}"
                 options[label] = (a, intent)
         d = await self.laya.choose({"request": self.task, "app": ", ".join(a.name for a in scoped)},

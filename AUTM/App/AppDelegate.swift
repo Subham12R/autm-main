@@ -98,6 +98,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsWindow.show()
             }
         }
+        // -AUTMDuckTest YES: dim and restore the output volume once, log the levels, quit
+        if UserDefaults.standard.bool(forKey: "AUTMDuckTest") {
+            Task {
+                await AudioDucker().selfTest()
+                NSApp.terminate(nil)
+            }
+        }
         // -AUTMSettingsSnapshot <dir>: render every Settings page to PNGs (no screen capture), then quit
         if let dir = UserDefaults.standard.string(forKey: "AUTMSettingsSnapshot") {
             Task { [notch, settingsModel, voiceSettings] in
@@ -122,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        voice.shutdown()
         bridge.stop()
     }
 }

@@ -246,6 +246,11 @@ private struct VoicePage: View {
                 Toggle("", isOn: $voice.wakeWordEnabled).toggleStyle(GlassToggleStyle())
             }
             RowDivider()
+            GlassRow(title: "Lower other audio while listening",
+                     detail: "Music and videos dim while you talk, then come back") {
+                Toggle("", isOn: $voice.duckAudio).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
             GlassRow(title: "Pause all listening", detail: "No wake word and no ⌥Space until you resume") {
                 Toggle("", isOn: $voice.paused).toggleStyle(GlassToggleStyle())
             }
