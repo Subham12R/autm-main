@@ -25,6 +25,17 @@ nonisolated enum ActionKind: String, Codable, Sendable, CaseIterable {
     case key
     case scroll
     case launchApp = "launch_app"
+    case menu
+    case axAction = "ax_action"
+}
+
+nonisolated enum RecordedKind: String, Codable, Sendable, CaseIterable {
+    case click
+    case type
+    case key
+    case menu
+    case focus
+    case window
 }
 
 nonisolated enum ConfirmRisk: String, Codable, Sendable, CaseIterable {
@@ -75,6 +86,21 @@ nonisolated struct AXNode: Codable, Sendable, Equatable {
     var enabled: Bool
     var focused: Bool
     var children: [AXNode]
+    /// The element's real label: AXTitleUIElement / AXLabelUIElements, else nearest text left or above, else placeholder
+    var label: String?
+    /// Breadcrumb of where it sits, e.g. "Compose › Header", "Sheet: Save"
+    var context: String?
+    /// Normalized type: button, field, search, row, cell, tab, menuitem, checkbox, radio, popup, link, slider, text
+    var kind: String?
+    /// AXIdentifier when the app sets one (stable across launches)
+    var identifier: String?
+    /// Menu items: e.g. "cmd+shift+n"
+    var shortcut: String?
+    /// AX actions without the AX prefix, lowercased: press, increment, showmenu, confirm...
+    var actions: [String]?
+    var checked: Bool?
+    var selected: Bool?
+    var expanded: Bool?
 }
 
 nonisolated struct HelloAck: Codable, Sendable, Equatable {
@@ -121,11 +147,14 @@ nonisolated struct GetTree: Codable, Sendable, Equatable {
     var app: String
     var maxDepth: Int
     var maxNodes: Int
+    /// Also return the flattened menu bar as AXMenuItem nodes whose context is the menu path
+    var includeMenus: Bool?
 
     enum CodingKeys: String, CodingKey {
         case app
         case maxDepth = "max_depth"
         case maxNodes = "max_nodes"
+        case includeMenus = "include_menus"
     }
 }
 
@@ -220,6 +249,39 @@ nonisolated struct AskResult: Codable, Sendable, Equatable {
     var source: TaskSource
 }
 
+/// Start watching the user demonstrate a flow ("learn this"). Reply: act_result.
+nonisolated struct RecordStart: Codable, Sendable, Equatable {
+    /// Also capture a screenshot per step (needs Screen Recording)
+    var screenshots: Bool?
+}
+
+/// Stop recording. Reply: recording.
+nonisolated struct RecordStop: Codable, Sendable, Equatable {
+    /// Throw the recording away (cancelled)
+    var discard: Bool?
+}
+
+nonisolated struct RecordedStep: Codable, Sendable, Equatable {
+    var kind: RecordedKind
+    /// Bundle id
+    var app: String
+    var ts: Double
+    /// The exact element used (no children)
+    var element: AXNode?
+    /// Typed text / key combo / menu path; never from secure fields
+    var value: String?
+    /// Flat snapshot before the step
+    var before: [AXNode]?
+    /// Flat snapshot after the step
+    var after: [AXNode]?
+    /// Temp PNG, deleted once learning finishes
+    var screenshot: String?
+}
+
+nonisolated struct Recording: Codable, Sendable, Equatable {
+    var steps: [RecordedStep]
+}
+
 /// A request is waiting behind the running task.
 nonisolated struct TaskQueued: Codable, Sendable, Equatable {
     var label: String
@@ -246,6 +308,8 @@ nonisolated enum Message: Sendable, Equatable {
     case confirm(Confirm)
     case ask(Ask)
     case taskQueued(TaskQueued)
+    case recordStart(RecordStart)
+    case recordStop(RecordStop)
     case hello(Hello)
     case userTask(UserTask)
     case voiceState(VoiceStatus)
@@ -256,6 +320,7 @@ nonisolated enum Message: Sendable, Equatable {
     case confirmResult(ConfirmResult)
     case cancelTask(CancelTask)
     case askResult(AskResult)
+    case recording(Recording)
     case error(ErrorPayload)
     case unknown(String)
 
@@ -273,6 +338,8 @@ nonisolated enum Message: Sendable, Equatable {
         case .confirm: "confirm"
         case .ask: "ask"
         case .taskQueued: "task_queued"
+        case .recordStart: "record_start"
+        case .recordStop: "record_stop"
         case .hello: "hello"
         case .userTask: "user_task"
         case .voiceState: "voice_state"
@@ -283,6 +350,7 @@ nonisolated enum Message: Sendable, Equatable {
         case .confirmResult: "confirm_result"
         case .cancelTask: "cancel_task"
         case .askResult: "ask_result"
+        case .recording: "recording"
         case .error: "error"
         case .unknown(let type): type
         }
@@ -333,6 +401,8 @@ nonisolated struct Envelope: Codable, Sendable {
         case "confirm": message = .confirm(try c.decode(Confirm.self, forKey: .payload))
         case "ask": message = .ask(try c.decode(Ask.self, forKey: .payload))
         case "task_queued": message = .taskQueued(try c.decode(TaskQueued.self, forKey: .payload))
+        case "record_start": message = .recordStart(try c.decode(RecordStart.self, forKey: .payload))
+        case "record_stop": message = .recordStop(try c.decode(RecordStop.self, forKey: .payload))
         case "hello": message = .hello(try c.decode(Hello.self, forKey: .payload))
         case "user_task": message = .userTask(try c.decode(UserTask.self, forKey: .payload))
         case "voice_state": message = .voiceState(try c.decode(VoiceStatus.self, forKey: .payload))
@@ -343,6 +413,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case "confirm_result": message = .confirmResult(try c.decode(ConfirmResult.self, forKey: .payload))
         case "cancel_task": message = .cancelTask(try c.decode(CancelTask.self, forKey: .payload))
         case "ask_result": message = .askResult(try c.decode(AskResult.self, forKey: .payload))
+        case "recording": message = .recording(try c.decode(Recording.self, forKey: .payload))
         case "error": message = .error(try c.decode(ErrorPayload.self, forKey: .payload))
         default: message = .unknown(type)
         }
@@ -368,6 +439,8 @@ nonisolated struct Envelope: Codable, Sendable {
         case .confirm(let payload): try c.encode(payload, forKey: .payload)
         case .ask(let payload): try c.encode(payload, forKey: .payload)
         case .taskQueued(let payload): try c.encode(payload, forKey: .payload)
+        case .recordStart(let payload): try c.encode(payload, forKey: .payload)
+        case .recordStop(let payload): try c.encode(payload, forKey: .payload)
         case .hello(let payload): try c.encode(payload, forKey: .payload)
         case .userTask(let payload): try c.encode(payload, forKey: .payload)
         case .voiceState(let payload): try c.encode(payload, forKey: .payload)
@@ -378,6 +451,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case .confirmResult(let payload): try c.encode(payload, forKey: .payload)
         case .cancelTask(let payload): try c.encode(payload, forKey: .payload)
         case .askResult(let payload): try c.encode(payload, forKey: .payload)
+        case .recording(let payload): try c.encode(payload, forKey: .payload)
         case .error(let payload): try c.encode(payload, forKey: .payload)
         case .unknown: try c.encode([String: String](), forKey: .payload)
         }

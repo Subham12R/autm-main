@@ -5,6 +5,8 @@
 #   scripts/dev.sh backend   run the backend in this terminal on a fixed port; then launch the app with
 #                            -AUTMBackendPort 8765 -AUTMBackendToken dev   (add AUTM_DEMO=1 for the demo)
 #   scripts/dev.sh logs      stream the app's bridge/backend logs
+#   scripts/dev.sh bench     actor benchmark over snapshot fixtures (add --laya on the Mac for the real double-check)
+#   scripts/dev.sh train     train Laya's head on the decision log + taught skills (keeps it only if better)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -13,5 +15,7 @@ case "${1:-}" in
   test)    (cd backend && uv run pytest -q) ;;
   backend) AUTM_PORT="${AUTM_PORT:-8765}" AUTM_TOKEN="${AUTM_TOKEN:-dev}" uv run --project backend python -m autm ;;
   logs)    /usr/bin/log stream --level info --style compact --predicate 'subsystem == "autm"' ;;
-  *)       sed -n '2,7p' "$0"; exit 1 ;;
+  bench)   shift; (cd backend && uv run python -m autm.actor.bench "$@") ;;
+  train)   shift; (cd backend && uv run python -m autm.learn.train --from-log $(ls "${AUTM_DATA_DIR:-$HOME/Library/Application Support/Autm}"/skills/*.examples.jsonl 2>/dev/null | sed 's/^/--data /') "$@") ;;
+  *)       sed -n '2,9p' "$0"; exit 1 ;;
 esac

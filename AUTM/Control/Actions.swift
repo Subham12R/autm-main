@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-/// Executes `act` requests (spec 9): click, type, key, scroll, launch_app.
+/// Executes `act` requests (spec 9): click, type, key, scroll, launch_app, menu, ax_action.
 /// Input goes through CGEvent / AX from the signed app, which holds the Accessibility grant.
 nonisolated enum Actions {
     struct Failure: Error {
@@ -11,6 +11,7 @@ nonisolated enum Actions {
 
     static func perform(_ act: Act) async throws {
         let args = act.args
+        defer { SnapshotCache.shared.invalidateAll() }     // whatever we did, re-read next time
         switch act.action {
         case .launchApp:
             guard let id = args["bundle_id"]?.text else { throw Failure(code: .invalidArgs, message: "launch_app needs bundle_id") }
@@ -29,6 +30,53 @@ nonisolated enum Actions {
         case .scroll:
             try requireTrust()
             try scroll(args)
+        case .menu:
+            try requireTrust()
+            try menu(args)
+        case .axAction:
+            try requireTrust()
+            try axAction(args)
+        }
+    }
+
+    // MARK: menu / ax_action
+
+    /// `{path: "Format › Font › Bold"}` (or a list), on `bundle_id` or the frontmost app.
+    private static func menu(_ args: [String: JSONValue]) throws {
+        var path: [String] = []
+        switch args["path"] {
+        case .string(let s): path = s.components(separatedBy: CharacterSet(charactersIn: "›>")).map {
+            $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        case .array(let list): path = list.compactMap(\.text)
+        default: break
+        }
+        guard !path.isEmpty else { throw Failure(code: .invalidArgs, message: "menu needs path") }
+        guard let app = AXTree.runningApp(args["bundle_id"]?.text ?? "frontmost") else {
+            throw Failure(code: .appNotFound, message: "that app isn't running")
+        }
+        guard Menus.press(app: AXUIElementCreateApplication(app.processIdentifier), path: path) else {
+            throw Failure(code: .nodeNotFound, message: "no menu item \(path.joined(separator: " › "))")
+        }
+    }
+
+    /// `{node_id, name}`: perform a named AX action ("increment", "showmenu", "AXConfirm"...).
+    private static func axAction(_ args: [String: JSONValue]) throws {
+        guard let id = args["node_id"]?.text, let raw = args["name"]?.text else {
+            throw Failure(code: .invalidArgs, message: "ax_action needs node_id and name")
+        }
+        guard let element = NodeRegistry.shared.element(id) else {
+            throw Failure(code: .nodeNotFound, message: "\(id) isn't in the latest tree")
+        }
+        var names: CFArray?
+        AXUIElementCopyActionNames(element, &names)
+        let available = (names as? [String]) ?? []
+        let want = raw.lowercased().replacingOccurrences(of: "ax", with: "", options: .anchored)
+        guard let name = available.first(where: { $0.lowercased().replacingOccurrences(of: "ax", with: "", options: .anchored) == want }) else {
+            throw Failure(code: .unsupported, message: "\(id) can't \(raw)")
+        }
+        let result = AXUIElementPerformAction(element, name as CFString)
+        guard result == .success else {
+            throw Failure(code: .unsupported, message: "\(raw) failed (\(result.rawValue))")
         }
     }
 
