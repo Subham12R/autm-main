@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://autm.local/protocol/messages.schema.json",
+  "title": "AUTM protocol v1",
+  "description": "Single source of truth for Swift <-> Python messages. Run `python3 protocol/gen.py` after editing.",
+  "x-version": 1,
+
+  "x-messages": [
+    { "type": "hello_ack",         "from": "python", "payload": "HelloAck" },
+    { "type": "ui_state",          "from": "python", "payload": "UiState" },
+    { "type": "task_started",      "from": "python", "payload": "TaskStarted" },
+    { "type": "task_progress",     "from": "python", "payload": "TaskProgress" },
+    { "type": "task_finished",     "from": "python", "payload": "TaskFinished" },
+    { "type": "get_tree",          "from": "python", "payload": "GetTree" },
+    { "type": "get_screenshot",    "from": "python", "payload": "GetScreenshot" },
+    { "type": "act",               "from": "python", "payload": "Act" },
+    { "type": "speak",             "from": "python", "payload": "Speak" },
+
+    { "type": "hello",             "from": "swift",  "payload": "Hello" },
+    { "type": "user_task",         "from": "swift",  "payload": "UserTask" },
+    { "type": "voice_state",       "from": "swift",  "payload": "VoiceStatus" },
+    { "type": "tree",              "from": "swift",  "payload": "Tree" },
+    { "type": "screenshot",        "from": "swift",  "payload": "Screenshot" },
+    { "type": "act_result",        "from": "swift",  "payload": "ActResult" },
+    { "type": "permission_status", "from": "swift",  "payload": "Permissions" },
+
+    { "type": "error",             "from": "both",   "payload": "ErrorPayload" }
+  ],
+
+  "$defs": {
+    "Envelope": {
+      "type": "object",
+      "required": ["v", "id", "type", "ts", "payload"],
+      "properties": {
+        "v":        { "type": "integer", "const": 1 },
+        "id":       { "type": "string" },
+        "reply_to": { "type": ["string", "null"] },
+        "type":     { "type": "string" },
+        "ts":       { "type": "number", "description": "Unix time, seconds (float)" },
+        "payload":  { "type": "object" }
+      }
+    },
+
+    "BlobState": {
+      "type": "string",
+      "enum": ["idle", "listening", "thinking", "wink", "happy", "done", "alert", "sleep"],
+      "x-swift-type": "BlobState"
+    },
+    "VoiceState":       { "type": "string", "enum": ["off", "armed", "listening", "processing"] },
+    "TaskSource":       { "type": "string", "enum": ["voice", "text"] },
+    "ScreenshotTarget": { "type": "string", "enum": ["screen", "window"] },
+    "ActionKind":       { "type": "string", "enum": ["click", "type", "key", "scroll", "launch_app"] },
+    "ErrorCode": {
+      "type": "string",
+      "enum": ["permission_denied", "node_not_found", "app_not_found", "timeout", "invalid_args", "unsupported"]
+    },
+
+    "AppRef": {
+      "type": "object",
+      "required": ["bundle_id"],
+      "properties": { "bundle_id": { "type": "string" } }
+    },
+    "Permissions": {
+      "type": "object",
+      "required": ["accessibility", "screen_recording", "microphone", "speech"],
+      "properties": {
+        "accessibility":    { "type": "boolean" },
+        "screen_recording": { "type": "boolean" },
+        "microphone":       { "type": "boolean" },
+        "speech":           { "type": "boolean" }
+      }
+    },
+    "AXNode": {
+      "type": "object",
+      "required": ["id", "role", "frame", "enabled", "focused", "children"],
+      "properties": {
+        "id":       { "type": "string", "description": "Stable only within one tree response" },
+        "role":     { "type": "string" },
+        "title":    { "type": "string" },
+        "value":    { "type": "string" },
+        "frame":    { "type": "array", "items": { "type": "number" }, "description": "[x, y, w, h], screen points, top-left origin" },
+        "enabled":  { "type": "boolean" },
+        "focused":  { "type": "boolean" },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/AXNode" } }
+      }
+    },
+
+    "HelloAck": {
+      "type": "object",
+      "required": ["backend_version"],
+      "properties": { "backend_version": { "type": "string" } }
+    },
+    "UiState": {
+      "type": "object",
+      "required": ["agent_id", "state"],
+      "properties": {
+        "agent_id": { "type": "string" },
+        "state":    { "$ref": "#/$defs/BlobState" },
+        "label":    { "type": "string" },
+        "expand":   { "type": "boolean" }
+      }
+    },
+    "TaskStarted": {
+      "type": "object",
+      "required": ["label"],
+      "properties": {
+        "label":    { "type": "string" },
+        "app":      { "$ref": "#/$defs/AppRef" },
+        "activity": { "type": "string" }
+      }
+    },
+    "TaskProgress": {
+      "type": "object",
+      "required": ["activity"],
+      "properties": {
+        "activity": { "type": "string", "description": "Present tense, verb first, <= 40 chars" },
+        "app":      { "$ref": "#/$defs/AppRef" }
+      }
+    },
+    "TaskFinished": {
+      "type": "object",
+      "required": ["ok"],
+      "properties": {
+        "ok":      { "type": "boolean" },
+        "summary": { "type": "string" }
+      }
+    },
+    "GetTree": {
+      "type": "object",
+      "required": ["app", "max_depth", "max_nodes"],
+      "properties": {
+        "app":       { "type": "string", "description": "\"frontmost\" or a bundle id" },
+        "max_depth": { "type": "integer" },
+        "max_nodes": { "type": "integer" }
+      }
+    },
+    "GetScreenshot": {
+      "type": "object",
+      "required": ["target", "scale"],
+      "properties": {
+        "target": { "$ref": "#/$defs/ScreenshotTarget" },
+        "scale":  { "type": "number" }
+      }
+    },
+    "Act": {
+      "type": "object",
+      "required": ["action", "args"],
+      "properties": {
+        "action":           { "$ref": "#/$defs/ActionKind" },
+        "args":             { "type": "object", "description": "Per action, see spec section 9" },
+        "requires_confirm": { "type": "boolean" }
+      }
+    },
+    "Speak": {
+      "type": "object",
+      "required": ["text"],
+      "properties": { "text": { "type": "string" } }
+    },
+
+    "Hello": {
+      "type": "object",
+      "required": ["app_version", "protocol", "permissions"],
+      "properties": {
+        "app_version": { "type": "string" },
+        "protocol":    { "type": "integer" },
+        "permissions": { "$ref": "#/$defs/Permissions" }
+      }
+    },
+    "UserTask": {
+      "type": "object",
+      "required": ["text", "source"],
+      "properties": {
+        "text":       { "type": "string" },
+        "source":     { "$ref": "#/$defs/TaskSource" },
+        "confidence": { "type": "number" }
+      }
+    },
+    "VoiceStatus": {
+      "type": "object",
+      "required": ["state"],
+      "properties": {
+        "state":   { "$ref": "#/$defs/VoiceState" },
+        "partial": { "type": "string" }
+      }
+    },
+    "Tree": {
+      "type": "object",
+      "required": ["app", "nodes"],
+      "properties": {
+        "app":   { "type": "string" },
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/AXNode" } }
+      }
+    },
+    "Screenshot": {
+      "type": "object",
+      "required": ["path"],
+      "properties": { "path": { "type": "string", "description": "Temp PNG, deleted after the step" } }
+    },
+    "ActResult": {
+      "type": "object",
+      "required": ["ok"],
+      "properties": {
+        "ok":    { "type": "boolean" },
+        "error": { "type": "string" }
+      }
+    },
+    "ErrorPayload": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code":    { "$ref": "#/$defs/ErrorCode" },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}

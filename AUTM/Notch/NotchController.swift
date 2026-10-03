@@ -1,0 +1,106 @@
+import AppKit
+import SwiftUI
+
+extension NSScreen {
+    /// Hardware notch size, or nil on Macs without one.
+    var notchSize: CGSize? {
+        guard safeAreaInsets.top > 0,
+              let l = auxiliaryTopLeftArea,
+              let r = auxiliaryTopRightArea else { return nil }
+        return CGSize(width: frame.width - l.width - r.width, height: safeAreaInsets.top)
+    }
+}
+
+@MainActor
+final class NotchController {
+    let state = NotchState()
+    lazy var feed = TaskFeed(state: state)
+    private var panel: NotchPanel?
+    private var monitors: [Any] = []
+    private var demo: Task<Void, Never>?
+
+    func start() {
+        let p = NotchPanel(contentRect: .zero,
+                           styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        p.isFloatingPanel = true
+        p.level = .mainMenu + 1
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.hidesOnDeactivate = false
+        p.ignoresMouseEvents = true      // transparent area must never eat clicks
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+
+        let host = NSHostingView(rootView: NotchView(state: state))
+        host.sizingOptions = []          // don't let SwiftUI resize the window
+        p.contentView = host
+        panel = p
+
+        placePanel()
+        p.orderFrontRegardless()
+
+        // Hover is driven from mouse position, not SwiftUI .onHover,
+        // because the panel ignores mouse events while collapsed.
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
+            Task { @MainActor in self?.updateHover() }
+        }) { monitors.append(g) }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
+            Task { @MainActor in self?.updateHover() }
+            return event
+        }) { monitors.append(l) }
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.placePanel() }   // delivered on .main
+        }
+
+        #if DEBUG
+        if DemoTimeline.isEnabled {
+            demo = Task { [feed] in await DemoTimeline.run(feed) }
+        }
+        #endif
+    }
+
+    private func placePanel() {
+        guard let panel else { return }
+        let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 }
+            ?? NSScreen.main ?? NSScreen.screens[0]
+        let notch = screen.notchSize ?? Theme.fallbackNotch
+        state.hasHardwareNotch = screen.notchSize != nil
+        state.collapsedSize = CGSize(width: notch.width + 2 * Theme.wing, height: notch.height)
+
+        panel.setFrame(CGRect(x: screen.frame.midX - Theme.panelSize.width / 2,
+                              y: screen.frame.maxY - Theme.panelSize.height,
+                              width: Theme.panelSize.width,
+                              height: Theme.panelSize.height),
+                       display: true)
+    }
+
+    /// Bring the notch to life (after onboarding). A short beat first so it reads as an entrance.
+    func reveal() {
+        guard !state.revealed else { return }
+        Task { [state] in
+            try? await Task.sleep(for: .milliseconds(350))
+            state.revealed = true
+        }
+    }
+
+    private func updateHover() {
+        guard let panel, state.revealed else { return }
+        let m = NSEvent.mouseLocation
+        let f = panel.frame
+        let size = state.expanded ? Theme.expandedSize : state.collapsedSize
+        let rect = CGRect(x: f.midX - size.width / 2,
+                          y: f.maxY - size.height,
+                          width: size.width, height: size.height)
+            .insetBy(dx: -Theme.hoverTolerance, dy: -Theme.hoverTolerance)   // also covers the top pixel row
+
+        let inside = rect.contains(m)
+        guard inside != state.hovering else { return }
+        state.hovering = inside
+        panel.ignoresMouseEvents = !inside   // a peek alone never eats clicks
+    }
+}

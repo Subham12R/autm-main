@@ -1,0 +1,32 @@
+import SwiftUI
+
+enum Theme {
+    static let expandedSize = CGSize(width: 420, height: 120)   // notch clearance + one icon row
+    static let iconTile: CGFloat = 52                           // glass app-icon tile in the expanded row
+    static let panelSize    = CGSize(width: 460, height: 190)   // fixed; only SwiftUI content animates
+    static let wing: CGFloat = 56                               // visible black beside the notch, each side
+    static let fallbackNotch = CGSize(width: 160, height: 32)   // fake notch on screens without one
+    static let hoverTolerance: CGFloat = 6
+
+    static let collapsedRadii: (top: CGFloat, bottom: CGFloat) = (6, 12)
+    static let expandedRadii:  (top: CGFloat, bottom: CGFloat) = (18, 28)
+
+    static let notchBlack  = Color.black
+    static let textPrimary = Color.white
+    static let textMuted   = Color.white.opacity(0.55)
+    static let granted     = Color(red: 0.36, green: 0.86, blue: 0.52)
+
+    static let open     = Animation.spring(response: 0.42, dampingFraction: 0.78)
+    static let close    = Animation.spring(response: 0.38, dampingFraction: 0.92)
+    static let textSwap = Animation.easeInOut(duration: 0.2)
+    static let reveal   = Animation.spring(response: 0.6, dampingFraction: 0.8)   // first appearance
+
+    /// How long the notch peeks open for each lifecycle event (seconds).
+    enum Peek {
+        static let start: TimeInterval     = 2.5
+        static let appChange: TimeInterval = 1.5
+        static let done: TimeInterval      = 1.8
+        static let failed: TimeInterval    = 3.0
+        static let grace: TimeInterval     = 0.5   // after collapse, before clearing the task
+    }
+}

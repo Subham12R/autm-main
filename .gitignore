@@ -1,0 +1,13 @@
+# Python backend
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Xcode
+DerivedData/
+*.xcuserstate
+
+# tool scratch
+.playwright-mcp/
+.DS_Store
