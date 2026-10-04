@@ -18,10 +18,15 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from .. import prompts
 from .data import Example, load, split
+
+NOTCH_FLOOR, NOTCH_MARGIN = 0.5, 0.15        # the pipeline's YES_FLOOR / MARGIN
 
 
 def kind_of(e: Example) -> str:
+    if e.group.startswith(("notch", "tool:")):
+        return "notch gate" if e.question["instructions"] == prompts.LAYA_IS_NOTCH else "tool pick"
     if e.group.startswith("route:"):
         return "routing"
     if e.group.startswith("guard:"):
@@ -33,6 +38,7 @@ async def score(laya, examples: list[Example]) -> dict:
     by_kind: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     by_app: dict[str, list[int]] = defaultdict(lambda: [0, 0])
     route_groups: dict[str, dict] = {}
+    notch_groups: dict[str, list] = {}           # request -> [(p, instructions, target)]
     t = time.perf_counter()
     for e in examples:
         if e.target < 0:
@@ -44,6 +50,9 @@ async def score(laya, examples: list[Example]) -> dict:
         else:
             ok = (a["noul"] >= 0.5) == bool(e.target)
         k = kind_of(e)
+        if k == "tool pick":                       # judged per request, like the selector decides
+            notch_groups.setdefault(json.dumps(e.state, sort_keys=True), []).append((a["noul"], e.target))
+            continue
         if k == "routing":                         # routing is judged per request: did the right skill win?
             g = route_groups.setdefault(json.dumps(e.state, sort_keys=True), {"best": (-1.0, None), "right": None})
             if a["noul"] > g["best"][0]:
@@ -56,6 +65,13 @@ async def score(laya, examples: list[Example]) -> dict:
         app = e.state.get("app", "-") if isinstance(e.state, dict) else "-"
         by_app[app][0] += ok
         by_app[app][1] += 1
+    for answers in notch_groups.values():
+        ranked = sorted(answers, reverse=True)
+        best, second = ranked[0][0], ranked[1][0] if len(ranked) > 1 else 0.0
+        picked = best >= NOTCH_FLOOR and best - second >= NOTCH_MARGIN
+        right = any(t == 1 for _, t in answers)
+        by_kind["tool pick"][0] += (picked and ranked[0][1] == 1) if right else not picked
+        by_kind["tool pick"][1] += 1
     for g in route_groups.values():
         by_kind["routing"][0] += g["best"][1] == g["right"]
         by_kind["routing"][1] += 1

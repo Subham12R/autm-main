@@ -6,16 +6,18 @@ import SwiftUI
 final class SettingsWindow: NSObject, NSWindowDelegate {
     private let model: SettingsModel
     private let voice: VoiceSettings
+    private let hub: HubSettings
     private var window: NSWindow?
 
-    init(model: SettingsModel, voice: VoiceSettings) {
+    init(model: SettingsModel, voice: VoiceSettings, hub: HubSettings) {
         self.model = model
         self.voice = voice
+        self.hub = hub
     }
 
     func show() {
         if window == nil {
-            let host = NSHostingController(rootView: SettingsView(model: model, voice: voice))
+            let host = NSHostingController(rootView: SettingsView(model: model, voice: voice, hub: hub))
             host.sizingOptions = []                         // the window sets the size, not the content
             let w = NSWindow(contentViewController: host)
             w.title = "Autm Settings"
@@ -26,8 +28,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             w.isOpaque = false
             w.backgroundColor = .clear
             w.appearance = NSAppearance(named: .darkAqua)
-            w.setContentSize(NSSize(width: 800, height: 560))
-            w.contentMinSize = NSSize(width: 760, height: 520)
+            w.setContentSize(NSSize(width: 820, height: 640))
+            w.contentMinSize = NSSize(width: 780, height: 600)
             w.isReleasedWhenClosed = false
             w.delegate = self
             w.center()

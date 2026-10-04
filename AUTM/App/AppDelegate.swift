@@ -12,8 +12,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                              feed: notch.feed,
                                              send: { [bridge] in bridge.send($0) })
     private let settingsModel = SettingsModel()
-    private lazy var settingsWindow = SettingsWindow(model: settingsModel, voice: voiceSettings)
+    private lazy var settingsWindow = SettingsWindow(model: settingsModel, voice: voiceSettings, hub: notch.hubSettings)
     private var statusMenu: StatusMenu?
+    private let speaker = Speaker()
     private var devBoard: NSWindow?
 
     /// The Swift demo drives the notch without Python (debug builds only).
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.start()
         permissions.startPolling()
         ScreenCapture.clearAll()           // stale captures from a previous run
+        Task.detached(priority: .utility) { ScreenCapture.warmUpOCR() }   // eyes ready before they're needed
 
         let uiOnly = Self.uiOnlyDemo
         if uiOnly {
@@ -38,6 +40,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bridge.start()
         }
         settingsModel.send = { [bridge] in bridge.send($0) }
+        notch.hub.send = uiOnly ? nil : { [bridge] in bridge.send($0) }
+        notch.hub.openSettings = { [settingsWindow] in settingsWindow.show() }
+        bridge.onWidget = { [hub = notch.hub] in await hub.handle($0) }
+        notch.hub.onPrompterMic = { [weak self] held in self?.voice.holdMic(held) }
+        bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
+        bridge.onSpeak = { [speaker, notch] text in
+            // never over your own voice, and only if you want spoken answers
+            guard notch.hubSettings.speakAnswers, !notch.state.isVoiceActive else { return }
+            speaker.say(text)
+        }
+        notch.state.onListening = { [speaker] in speaker.stop() }
         bridge.onSettingsInfo = { [settingsModel] in settingsModel.received($0) }
         let menu = StatusMenu(state: notch.state, voice: voiceSettings)
         menu.onStop = { [bridge] all in bridge.stopTask(all: all) }
@@ -115,12 +128,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // -AUTMSettingsSnapshot <dir>: render every Settings page to PNGs (no screen capture), then quit
         if let dir = UserDefaults.standard.string(forKey: "AUTMSettingsSnapshot") {
             Task { [notch, settingsModel, voiceSettings] in
+                let hubSettings = notch.hubSettings
                 while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
                 settingsModel.refresh()
                 while settingsModel.info == nil { try? await Task.sleep(for: .milliseconds(100)) }
-                SettingsSnapshot.render(model: settingsModel, voice: voiceSettings, to: URL(fileURLWithPath: dir))
+                SettingsSnapshot.render(model: settingsModel, voice: voiceSettings, hub: hubSettings, to: URL(fileURLWithPath: dir))
                 NSApp.terminate(nil)
             }
+        }
+        // -AUTMHubTab <tab>: open the notch pinned on a widget tab (UI checks)
+        if let tab = UserDefaults.standard.string(forKey: "AUTMHubTab").flatMap(WidgetID.init(rawValue:)) {
+            Task { [notch] in
+                while !notch.state.revealed { try? await Task.sleep(for: .milliseconds(100)) }
+                notch.state.tab = tab
+                notch.hub.activate(tab)
+                notch.state.hubPinned = true
+            }
+        }
+        // -AUTMHubSnapshot <dir>: render every notch hub tab to PNGs, then quit
+        if let dir = UserDefaults.standard.string(forKey: "AUTMHubSnapshot") {
+            Task { await HubSnapshot.render(to: URL(fileURLWithPath: dir)) }
         }
         // launch with -AUTMDevBoard YES to see every mascot state in a window
         if UserDefaults.standard.bool(forKey: "AUTMDevBoard") {

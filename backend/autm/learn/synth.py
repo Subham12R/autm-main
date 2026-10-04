@@ -1,4 +1,4 @@
-"""Synthetic training data for Laya: in-app navigation, routing and the dictation guard.
+"""Synthetic training data for Laya: in-app navigation, routing, the dictation guard and notch widgets.
 
 `python -m autm.learn.synth [--out DIR] [--seed N]` writes:
   synth-train.jsonl     element choice + yes/no + routing + dictation examples (training apps)
@@ -277,6 +277,21 @@ def screens(rng: random.Random) -> dict[str, tuple[Screen, list[Task]]]:
         Task(["mark it up", "annotate", "draw on it"], "Markup"),
     ])
 
+    # a web view: nothing in the accessibility tree, only what Autm's eyes read off the screen
+    seen = "seen on screen"
+    out["Notion"] = (Screen("Notion", [
+        ("text", "Getting Started", seen), ("text", "Quick Note", seen), ("text", "Personal Home", seen),
+        ("text", "Share", seen), ("text", "Updates", seen), ("text", "Settings & members", seen),
+        ("text", "New page", seen), ("text", "Search", seen), ("text", "Templates", seen), ("text", "Trash", seen),
+        ("text", "Add a comment", seen), ("text", "Publish", seen)]), [
+        Task(["share this page", "click share", "open the share menu"], "Share"),
+        Task(["make a new page", "add a page", "create a page"], "New page"),
+        Task(["open my quick note", "go to quick note"], "Quick Note"),
+        Task(["open settings", "go to settings and members"], "Settings & members"),
+        Task(["show templates", "browse templates"], "Templates"),
+        Task(["open the trash", "see deleted pages"], "Trash"),
+    ])
+
     out["Music"] = (Screen("Music", [
         ("row", "Listen Now", "Sidebar"), ("row", "Browse", "Sidebar"), ("row", "Recently Added", "Sidebar"),
         ("row", "Songs", "Sidebar"), ("search", "Search", "Sidebar"), ("button", "Play", "Player"),
@@ -396,7 +411,9 @@ def routing_examples(rng: random.Random) -> list[Example]:
 
 def generate(seed: int = 7) -> tuple[list[Example], list[Example]]:
     rng = random.Random(seed)
-    all_ex = element_examples(rng) + routing_examples(rng)
+    from .tool_data import examples as tool_examples       # the widgets are tools now (notch_data's phrasings)
+
+    all_ex = element_examples(rng) + routing_examples(rng) + tool_examples(rng)
     train = [e for e in all_ex if e.source == "synth-train"]
     heldout = [e for e in all_ex if e.source == "synth-heldout"]
     return train, heldout

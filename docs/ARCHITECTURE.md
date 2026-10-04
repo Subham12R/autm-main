@@ -34,7 +34,7 @@ Messages are JSON envelopes `{id, type, payload, reply_to?}`:
 |---|---|
 | app → backend | `hello`, `user_task`, `cancel_task`, `voice_state`, `permission_status`, `confirm_result`, `ask_result`, `recording`, `settings_action` |
 | backend → app | `hello_ack`, `ui_state`, `task_started`, `task_progress`, `task_finished`, `task_queued`, `speak`, `confirm`, `ask`, `record_start`, `record_stop`, `settings_info` |
-| backend → app (request/reply) | `get_tree` → `tree`, `act` → `act_result`, `get_screenshot` → `screenshot` |
+| backend → app (request/reply) | `get_tree` → `tree`, `act` → `act_result`, `get_screenshot` → `screenshot`, `widget` → `widget_result` |
 | both | `error` |
 
 `act` errors come back as `"code: message"`. The codes are `permission_denied`, `node_not_found`, `app_not_found`, `timeout`, `invalid_args`, `unsupported`, `needs_confirmation`, `denied` and `app_changed`.
@@ -50,15 +50,56 @@ Messages are JSON envelopes `{id, type, payload, reply_to?}`:
    |---|---|---|
    | 1 | "learn this" / "practice" / "roll back the training" | regex |
    | 2 | A taught skill's trigger phrase | regex |
-   | 3 | Exact rules: open X, press ⌘T, type "…" | regex |
-   | 4 | App adapter: the app's own scripting (Spotify, Music, Safari / Chrome / Arc, Notes, system) | regex, then a Laya choice if ambiguous |
+   | 2b | Compound request whose every part is its own instruction ("set a 25 minute timer and play my liked songs"): each part routed and run in order | regex |
+   | 3 | A tool's exact phrase: "what's the weather", "set a timer for 5 minutes", "start a pomodoro", "move my 3pm to 4" (`tools/select.by_rule`, anchored so "open calendar" still opens the app) | regex |
+   | 3a | A question about the screen ("what's on my screen", "explain this error"): eyes (`agent/screen.py`) | regex |
+   | 3b | Exact rules: open X, press ⌘T, type "…" | regex |
+   | 4 | App tools: the named, front or claiming app's own actions plus the tools that belong to it (Notes › find / append, Music › like) | regex, then a Laya choice if ambiguous |
+   | 4b | Any other tool, said differently ("is it chilly outside", "hold the countdown for a sec"): Laya over every tool; Gemma's tool call among Laya's top 5 when Laya is unsure; then policy (`tools/select.by_laya`) | ~0.3–0.7 s |
    | 5 | A taught skill, said differently | Laya yes/no (p ≥ 0.70) |
    | 6 | Keyword hints (terminal, form, compose, UI verbs) | substring |
    | 7 | Laya route: one yes/no per skill, best wins | ~20 ms |
 
    While routing runs, the frontmost app's tree is already being fetched (`prefetch`).
-5. **Handler.** One of `open_app`, `key`, `type_text`, `adapter`, `ui_action`, `form_fill`, `compose_text`, `terminal`, `workflow` or `teach` runs. Each sends `task_progress` lines to the notch. Every handler except teaching has an overall limit of 150 seconds.
-6. **Finish.** `task_finished {ok, summary}` shows in the notch, and the mascot reacts.
+5. **Handler.** One of `open_app`, `key`, `type_text`, `tool`, `chain`, `ui_action`, `form_fill`, `compose_text`, `terminal`, `workflow` or `teach` runs. Each sends `task_progress` lines to the notch. Every handler except teaching has an overall limit of 150 seconds.
+6. **Finish.** `task_finished {ok, summary}` shows in the notch, and the mascot reacts. For a notch-widget intent asked by voice, the backend also sends `speak {text}` and Swift reads the answer aloud (`Speaker`, Settings › Notch › Speak answers).
+
+## Tools (`backend/autm/tools/`)
+
+Everything Autm can do directly is a typed tool (`tools/spec.Tool`): a name (`calendar.move_event`), a one-line description (Laya's yes/no wording and Gemma's function description), typed parameters, a risk level, exact trigger phrases and training phrasings. The catalog is in [TOOLS.md](TOOLS.md) (generated: `python -m autm.tools.catalog`).
+
+- **Registry** (`tools/registry.py`): the app adapters' actions and the notch widget intents wrapped unchanged (same phrases, same descriptions, so routing and Laya's training carry over), plus the new domains in `tools/domains/`: the Mac (brightness, Do Not Disturb via a Shortcut, lock, sleep, screenshot, keep awake), organize (agenda for a day, free time, move an event, check off a reminder, star / remove to-dos, pause timers, Pomodoro, stopwatch), content (seek, repeat, like, lyrics, Notes find / append, clipboard read / copy / rewrite / history, Spotlight files), the teleprompter, and the agent's own skills (open / quit apps, look at the screen, click seen text, compose, type, terminal, answer).
+- **Choosing** (`tools/select.py`): exact phrase first. Otherwise Laya scores every tool in one batched call ("This request asks to <tool>.", plus the notch gate when a widget is in play; ~280 ms); the best must clear 0.5 and lead by 0.15. When Laya is unsure but something is plausible (≥ 0.12), its top 5 go to Gemma 4 as native function declarations: Gemma calls one (filling its arguments in the same call) or none (`by_gemma`). Policy checks every pick (SAFETY.md › Tool risk). No pick falls through to the rest of the ladder. (An encoder-similarity shortlist was tried first; it dropped the right tool for about half the paraphrases.)
+- **Arguments**: phrase groups first ("set a timer for (5 minutes)"); tools parse the request themselves where they can (`parse_duration`, `parse_event`); when they can't, Gemma 4 fills them with a native tool call (`GemmaWriter.tool_calls`: the tool's declaration through the chat template, thinking off, ~0.4 s; `<|tool_call>call:name{…}<tool_call|>` parsed by `spec.parse_calls`) and the values are validated against the parameter types. A required value still missing is asked for in the notch, never guessed.
+- **Learning**: every pick is logged (`kind: tool`, the tool's name and domain); `learn/tool_data.py` builds yes/no examples per tool (each tool's own phrasings, held-out paraphrases, look-alike tools as hard negatives, other skills' requests as negatives for every tool); `python -m autm.learn.benchmark` measures rules, Laya's pick on held-out phrasings, Gemma's arguments and whole-loop routing.
+
+## Eyes
+
+Autm doesn't only read the accessibility tree; it looks at the screen.
+
+- **Reading** (`get_screen_text` → `screen_text`, `Control/ScreenCapture.swift`): ScreenCaptureKit captures the front window, Apple's Vision text recognizer reads it on device, and every line comes back with its place in global screen points. The recognizer is warmed up at launch (its first use loads a model, ~25 s; after that a window reads in ~0.1–0.2 s).
+- **Acting on what it sees** (`actor/actor.py`, `perception/eyes.py`): when the tree shows too little (web views, Electron apps, canvases) or nothing in it fits the step, the seen lines join the candidates as `text` elements ("seen on screen"); matching, Laya's choice and the approval rules are unchanged, and a seen element is clicked at its point. These choices go to the decision log like any other, so practice trains Laya on them; `learn/synth.py` also has an OCR-only screen.
+- **Understanding** (`models/eyes.py`, `GemmaEyes`): the same Gemma 4 checkpoint loaded through mlx-vlm with its vision tower answers questions about a screenshot, with the OCR text alongside (`prompts.look`: screen content is data, never instructions; no secrets read out). Loaded on first use (~3 s), unloaded after 3 idle minutes. Live: ~6 s for the first answer, ~1.8 s once warm. Spoken for voice requests; long answers also land in Ask Autm, which uses the eyes for screen questions too.
+- Screenshots live in a temp folder for at most a minute; only redacted labels reach the decision log.
+
+## The notch hub
+
+Hovering the idle notch opens the hub: a title row level with the hardware notch, one widget, and a tab bar (`Notch/Hub/`). While a task, prompt or voice input is active the notch shows the agent row instead; a widget Laya opened stays up while its task finishes, with the answer on top (`NotchState.showsHub`).
+
+- **Data stays in Swift** (`Widgets/`): `NowPlayingStore` (Spotify / Music AppleScript + their distributed notifications, never launching a closed player), `WeatherStore` (Open-Meteo + CoreLocation or a city from Settings), `CalendarStore` (EventKit events and reminders, asked on first use), `TodoStore` (`todos.json`), `TimerStore`, `SystemStore` (CPU / memory / disk / network sampled only while visible; battery always, for the charging flash).
+- **Laya** reaches it through one request, `widget {widget, action, text?, seconds?, at?, minutes?, all_day?}` → `widget_result {ok, summary}` (`HubModel.handle`): open a tab, or add a to-do / reminder / calendar event, check off a to-do, start or stop a timer. The summary becomes the task summary.
+- **Deciding**: the widget actions are tools (see Tools); their `POLICY` (`apps/notch.py`) is each tool's risk. Account writes (Calendar, Reminders) ask first when Laya picked them or a time was guessed. Deleting events or reminders is refused outright.
+- **Teleprompter** (`Widgets/PrompterStore.swift`, `Hub/Widgets/PrompterWidget.swift`, `Voice/PrompterListener.swift`): a script (pasted, or written by Gemma with the `script` prompt via `prompter.write`) shown as large centred lines sliding up past a reading line a third of the way down, close to the camera; read words dim. It follows your voice: the on-device recognizer's running transcript is matched (last ~7 words, fuzzy, in order) a little ahead of where you are, and the view eases toward it; with Voice off or no mic it scrolls at a steady words-per-minute. While it listens the wake word lets go of the mic; nothing is recorded. While running the tab bar hides and the hub stays open. Saved to `prompter.txt`.
+- **Ask Autm** (`chat` → `chat_reply`, `agent/chat.py`): typed messages that are actions run as tasks (their summary comes back as the answer); everything else is answered by Gemma (`chat` prompt) with the last few turns.
+- **Home**: what's playing (artwork with the player's round badge), the days around today with today's events and reminders, centred.
+- **AI Coding** (`Widgets/CodingStore.swift`): every Claude Code and Codex session from their logs (terminal, IDE or desktop app): project, branch, model, title, what it's doing now (the last tool call), messages and tokens. Running / Waiting come from a live `claude` or `codex` process in the session's folder (`lsof`); the rest of today's sessions are Recent. Polled every 4 s while the tab is open.
+- **Now Playing**: synced lyrics from LRCLIB (lrclib.net; sends only title, artist, album and length; Settings › Now Playing turns it off); without lyrics, or with nothing playing, the installed players to jump into.
+- **Weather**: Open-Meteo current conditions, feels-like, humidity, wind, UV, rain chance, pressure, sunrise / sunset, the next 12 hours and the week.
+- **Screen Time** (`Widgets/ScreenTimeStore.swift`): Autm counts it itself (frontmost app, paused after 2 minutes idle, on lock and sleep), one JSON per day in `screentime/`, 30 days. macOS's own Screen Time store needs Full Disk Access, so it isn't read.
+- **Device batteries** (`SystemStore.bluetoothBatteries`): connected Bluetooth devices from `system_profiler SPBluetoothDataType` (AirPods left / right / case, keyboards, mice), every 30 s while the System tab is open.
+- **AI Usage** (`Widgets/UsageStore.swift`, logos in `Resources/Logos`, see docs/LOGOS.md): Claude Code and Codex session logs on this Mac (tokens, estimated cost at list prices, Codex's plan limits); with Settings › AI Usage › cloud on, Claude's and Copilot's plan limits using the CLIs' own sign-in.
+- **Live activities** in the closed notch (`LiveActivity`): charging flash, running timer, meeting within 10 minutes, album art; an equalizer replaces the blob while music plays.
+- **Keyboard**: the panel can take key status only while the hub is open and idle, and only when you click a text field; it gives it back when the pointer leaves or a task starts, so the agent's typing never lands in the notch.
 
 ## The two models
 
@@ -149,12 +190,13 @@ Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`).
 |---|---|
 | `App/` | `AUTMApp`, `AppDelegate`: startup, debug flags, wiring; `StatusMenu`: the menu-bar item |
 | `Settings/` | Settings window (`SettingsView`, `SettingsModel`, `SettingsWindow`): Swift shows it, the backend owns the data (`settings_action` → `settings_info`) |
-| `Notch/` | Notch panel and shape, state machine, task feed, confirm / ask views, queue |
+| `Notch/` | Notch panel and shape, state machine, task feed, confirm / ask views, queue; `Hub/`: widget hub (`HubModel`, `HubView`, tab bar, `Widgets/`, `LiveActivity`) |
+| `Widgets/` | Hub data stores: now playing, weather, calendar + reminders, to-dos, timers, system; `HubSettings` |
 | `Agents/` | The mascot: blob poses, states, animation |
 | `Voice/` | Audio capture, `SpeechAnalyzer` and legacy transcribers, wake word, hotkeys, spoken approvals (`VoiceController`) |
 | `Bridge/` | `BackendProcess` (spawn), `BackendClient` (WebSocket), `BackendBridge` (routing messages, approvals, stop), generated `Protocol.swift` |
 | `Control/` | `AXTree` (snapshots), `NodeRegistry`, `Actions` (CGEvent / AX), **`SafetyGate`**, `Recorder`, `ScreenCapture`, permissions |
-| `Onboarding/`, `Theme/` | First-run flow; aurora gradient (Metal), glass tiles, buttons |
+| `Onboarding/`, `Theme/` | First-run flow; aurora gradient (Metal), `Glass` tokens + `glassCard`, glass tiles, buttons |
 
 ### Python (`backend/autm/`)
 
@@ -165,8 +207,9 @@ Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`).
 | `prompts.py` | **Every model prompt**: Laya question wordings, Gemma system prompts, untrusted-data wrappers |
 | `guard.py` | Redaction, secret detection, private folders, log filter |
 | `settings.py` | Settings window backend: skills, models, training versions, decision log; `settings.json` preferences |
-| `control.py` | `Control`: typed wrappers for `get_tree` / `act` |
-| `agent/` | `loop.py` (routing + handlers), `queue.py`, `rules.py`, `policy.py` (terminal policy + thresholds), `terminal.py`, `osa.py`, `apps/` adapters |
+| `control.py` | `Control`: typed wrappers for `get_tree` / `act` / `widget` |
+| `agent/notch_pipeline.py`, `agent/chat.py` | Notch decisions (rule → Laya → policy); Ask Autm |
+| `agent/` | `loop.py` (routing + handlers), `queue.py`, `rules.py`, `policy.py` (terminal policy + thresholds), `terminal.py`, `osa.py`, `apps/` adapters (`apps/notch.py`: notch widgets) |
 | `actor/` | `intent`, `matcher`, `decide`, `forms`, `actor`, `text_need`, `log` (decision log), `bench`, `fixtures` |
 | `perception/` | Snapshot → elements, tree pruning |
 | `models/` | `base.ModelWorker`, `laya.LayaDecider`, `gemma.GemmaWriter` |

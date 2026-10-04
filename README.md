@@ -148,6 +148,8 @@ Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.de
 | `-AUTMDevBoard YES` | Window with every mascot state |
 | `-AUTMOpenSettings YES` | Open Settings once the backend is up |
 | `-AUTMSettingsSnapshot <dir>` | Render every Settings page to PNGs off-screen, then quit (design review) |
+| `-AUTMHubSnapshot <dir>` | Render the closed notch and every hub tab to PNGs off-screen, then quit |
+| `-AUTMHubTab <tab>` | Open the notch pinned on a hub tab (`home`, `weather`, `calendar`, `todos`, …) |
 | `-AUTMBackendEnv "K=V,K2=V2"` | Extra environment for the spawned backend (e.g. `AUTM_DEMO=control`) |
 | `-AUTMBackendPort 8765 -AUTMBackendToken dev` | Connect to a backend you started with `scripts/dev.sh backend` |
 | `-AUTMBackendDir <path>` | Use a different backend folder |

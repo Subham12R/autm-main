@@ -23,13 +23,18 @@ from ..learn import workflow as workflows
 from ..learn.workflow import Library
 from ..models.base import Timings
 from ..perception.tree_prune import Item, prune
-from ..protocol import (AppRef, Ask, AskResult, Confirm, ConfirmResult, ConfirmRisk, TaskFinished, TaskProgress,
+from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
 from . import planner
 from .conversation import Conversation
-from ..perception import snapshot
+from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
+from .screen import screen_question
+from .apps import notch
+from ..tools import registry as tool_registry
+from ..tools import select as tool_select
+from ..tools.spec import ArgError, Tool
 from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
@@ -72,9 +77,10 @@ def _past(st) -> str:
     return f"clicked {st.target}"
 
 
-def _verb_conflict(task: str, intent: Intent) -> str | None:
+def _verb_conflict(task: str, action: Tool | Intent) -> str | None:
     said = set(re.findall(r"[a-z]+", task.lower())) & _CONTROL_VERBS
-    offered = set(re.findall(r"[a-z]+", f"{intent.key} {intent.description}".lower()))
+    key = action.name.split(".", 1)[-1] if isinstance(action, Tool) else action.key
+    offered = set(re.findall(r"[a-z]+", f"{key} {action.description}".lower()))
     missing = said - offered
     return min(missing) if said and missing == said else None   # form_fill, ui_action and workflows make no Gemma calls
 SKILL_P = 0.70          # Laya yes/no needed to run a taught skill whose trigger wasn't said verbatim
@@ -92,6 +98,13 @@ FRIENDLY = {
 }
 
 
+# Tools Laya may pick for a request no exact phrase covered: global ones (widgets, the Mac, the new
+# domains). App actions get their own app-aware choice (_adapter_for); the agent's skills (apps,
+# clicking, typing, the terminal, answers) keep their own rungs of the ladder.
+LAYA_TOOLS = [t for t in tool_registry.TOOLS
+              if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer")]
+
+
 class AgentFailure(Exception):
     """Stop the task with a message for the notch."""
 
@@ -99,7 +112,8 @@ class AgentFailure(Exception):
 class AgentLoop:
     def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
-                 skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None):
+                 skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None,
+                 eyes: Any = None):
         self.s = session
         self.laya = laya
         self.gemma = gemma
@@ -113,8 +127,12 @@ class AgentLoop:
         self.task = ""
         self.t = Timings()
         self.conversation = conversation or Conversation()
+        self.eyes = eyes                          # models.eyes.GemmaEyes: answers questions about the screen
         self.context_app: str | None = None      # set by "open X and …": the rest is about X
         self.routed: tuple[str, str | None, str | None] = ("", None, None)
+        self.spoken = False                       # the summary is an answer to read aloud
+        self.notch_ref: str | None = None         # decision-log id of this task's notch pick
+        self.denied = False                       # you said no to an approval in this task
 
     def actor(self) -> Actor:
         return Actor(self.control, self.laya, self.text, decisions=self.decisions, ask=self._ask,
@@ -126,6 +144,8 @@ class AgentLoop:
     async def run(self, text: str, source: str = "text") -> None:
         self.task = rules.clean(text) or text
         self.t = Timings()
+        self.spoken = False
+        self.notch_ref, self.denied = None, False
         if follow := self.conversation.follow_up(self.task):
             log.info("follow-up %r -> %r", self.task, follow)
             self.task = follow
@@ -166,8 +186,12 @@ class AgentLoop:
             skill, adapter, intent = self.routed
             if skill:
                 self.conversation.record(self.task, skill, adapter, intent, ok)
+            if self.notch_ref:
+                self.decisions.outcome(self.notch_ref, "ok" if ok else "denied" if self.denied else "failed")
             log.info("task done ok=%s %r gemma_calls=%d | %s", ok, summary, self.text.calls, self.t.summary())
         await self.s.send("task_finished", TaskFinished(ok=ok, summary=summary[:120]))
+        if ok and self.spoken and source == "voice":           # asked out loud: answer out loud
+            await self.s.send("speak", Speak(text=summary))
 
     async def _route(self, prefetch: asyncio.Task) -> tuple[str, dict]:
         if (hint := teach.is_teach(self.task)) is not None:  # "learn this" / "learn how to X"
@@ -178,11 +202,18 @@ class AgentLoop:
             return "rollback", {}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
+        if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
+            return "chain", {"parts": parts}
+        if pick := tool_select.by_rule(self.task):          # a tool's exact phrase ("show my calendar")
+            return "tool", self._tool_args(pick)
+        if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
+            return "look", {}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
             return m.skill, m.args
-        if found := await self._adapter_for(prefetch):       # the app's own scripting beats clicking
-            adapter, intent, match = found
-            return "adapter", {"adapter": adapter, "intent": intent, "match": match}
+        if pick := await self._adapter_for(prefetch):        # the app's own scripting beats clicking
+            return "tool", self._tool_args(pick)
+        if pick := await tool_select.by_laya(self.laya, self.task, LAYA_TOOLS, gemma=self.gemma):   # said differently
+            return "tool", self._tool_args(pick)
         if wf := await self._taught_skill_for():             # said differently than the trigger
             return "workflow", {"workflow": wf, "params": {}}
         if h := rules.hint(self.task):                        # strong keywords
@@ -195,7 +226,7 @@ class AgentLoop:
 
     # MARK: adapters (tier 1: the app's own scripting)
 
-    async def _adapter_for(self, prefetch: asyncio.Task) -> tuple[AppAdapter, Intent, Any] | None:
+    async def _adapter_for(self, prefetch: asyncio.Task) -> tool_select.Pick | None:
         named = [a for a in ADAPTERS if not a.always and (a.mentioned(self.task)
                                                           or (self.context_app and self.context_app in a.bundle_ids))]
         candidates = list(named)
@@ -218,27 +249,155 @@ class AgentLoop:
                 if intent.named_only and a not in named:
                     continue
                 if m := intent.trigger(text):
-                    return a, intent, m
+                    return tool_select.Pick(tool_registry.for_intent(intent), m, "rule", 1.0,
+                                            args={k: v for k, v in m.groupdict().items() if v})
         scoped = [a for a in candidates if not a.always]
         if not scoped or not self.laya.ready.is_set():
             return None
-        options: dict[str, tuple[AppAdapter, Intent]] = {}
-        for a in scoped:                                      # Laya picks within a small, closed set
-            for intent in a.intents:
-                if intent.named_only and a not in named:
+        options: dict[str, Tool] = {}
+        for a in scoped:                                      # Laya picks within a small, closed set:
+            for t in tool_registry.for_app(a):                # the app's actions and the tools for it
+                if t.named_only and a not in named:
                     continue
-                label = intent.description if len(scoped) == 1 else f"{a.name}: {intent.description}"
-                options[label] = (a, intent)
+                label = t.description.split(": ", 1)[-1]
+                options.setdefault(label if len(scoped) == 1 else f"{a.name}: {label}", t)
         d = await self.laya.choose({"request": self.task, "app": ", ".join(a.name for a in scoped)},
                                    prompts.LAYA_WHICH_INTENT, list(options) + ["something else"])
         log.info("adapter choice %r (%.2f)", d.choice, d.confidence)
         if d.choice in options and d.confidence >= 0.5:
-            adapter, intent = options[d.choice]
-            if conflict := _verb_conflict(self.task, intent):
-                log.info("adapter choice rejected: the request says %r, %r doesn't", conflict, intent.description)
+            t = options[d.choice]
+            if conflict := _verb_conflict(self.task, t):
+                log.info("adapter choice rejected: the request says %r, %r doesn't", conflict, t.description)
                 return None
-            return adapter, intent, None
+            return tool_select.Pick(t, None, "laya", d.confidence, options=list(options))
         return None
+
+    def _tool_args(self, pick: tool_select.Pick) -> dict:
+        options = [o for o in pick.options if o != pick.tool.description] + [pick.tool.description] \
+            if pick.how in ("laya", "gemma") and pick.options else [pick.tool.description]
+        self.notch_ref = self.decisions.route(kind="tool", task=self.task, options=options,
+                                              choice=options.index(pick.tool.description), how=pick.how,
+                                              confidence=pick.confidence, tool=pick.tool.name, domain=pick.tool.domain)
+        return {"pick": pick}
+
+    def _chain_parts(self) -> list[str]:
+        """A compound request whose every part is its own instruction (an exact tool phrase, an app
+        rule, an app action): run them one after another. "message mom that I'm late and tired"
+        isn't one ("tired" isn't an instruction); "open X and …" keeps its own handling."""
+        if (m := rules.match(self.task, self.apps)) and m.skill == "compound":
+            return []
+        parts = tool_select.clauses(self.task)
+        if not parts:
+            return []
+
+        def actionable(c: str) -> bool:
+            c = rules.clean(c) or c
+            if tool_select.by_rule(c) or rules.match(c, self.apps) or screen_question(c):
+                return True
+            return any(i.trigger(a.strip_mention(c)) for a in ADAPTERS for i in a.intents
+                       if not i.named_only or a.mentioned(c))
+        return parts if all(actionable(p) for p in parts) else []
+
+    async def _do_chain(self, args: dict, prefetch) -> str:
+        """Each part routed and run in order, as if asked one by one; summaries joined."""
+        whole, done = self.task, []
+        try:
+            for part in args["parts"]:
+                self.task = rules.clean(part) or part
+                skill, sub = await self._route(prefetch)
+                if skill == "chain":
+                    raise AgentFailure("That's a lot at once. Try one step at a time")
+                log.info("chain %r -> %s", self.task, skill)
+                done.append(await getattr(self, f"_do_{skill}")(sub, prefetch))
+        finally:
+            self.task = whole
+        return ". ".join(s.rstrip(".") for s in done if s)[:240]
+
+    async def _do_tool(self, args: dict, prefetch) -> str:
+        """Run a tool: typed arguments from the phrase, else Gemma's tool call, else ask; policy
+        confirms what needs confirming; the tool's own code does the work."""
+        pick: tool_select.Pick = args["pick"]
+        t = pick.tool
+        bundle = t.app.bundle_ids[0] if t.app and t.app.bundle_ids else None
+        await self._progress(t.description[:1].upper() + t.description[1:40], bundle)
+        if t.confirm == "always" and not await self._confirm(f"{t.description[:1].upper()}{t.description[1:]}?", None,
+                                                             ConfirmRisk.WRITE):
+            raise AgentFailure("Okay, I left it")
+
+        async def confirm(prompt: str, detail: str | None) -> bool:
+            ok = await self._confirm(prompt, detail, ConfirmRisk.WRITE)
+            self.denied = self.denied or not ok
+            return ok
+
+        async def fill() -> dict:
+            """Gemma 4's native tool call for this tool's arguments (validated, unknown keys dropped)."""
+            if self.gemma is None or not hasattr(self.gemma, "tool_calls"):
+                return {}
+            await self._progress("Reading your request", bundle)
+            with self.t.stage("tool_args"):
+                calls = await self.gemma.tool_calls(self.task, [t.declaration()])
+            for fn, a in calls:
+                if fn == t.fn:
+                    try:
+                        return t.validate(a, require=False)
+                    except ArgError as e:
+                        log.info("tool args %s rejected: %s", t.name, e)
+            return {}
+
+        ctx = Ctx(task=self.task, match=pick.match, gemma=self.gemma, ask=self._ask, confirm=confirm,
+                  progress=lambda activity: self._progress(activity, bundle), control=self.control,
+                  how=pick.how, args=dict(pick.args), fill=fill if t.params else None,
+                  skill=lambda name, a: self._skill(name, a, prefetch))
+        required = [p for p in t.params if p.required]
+        # most tools parse the request themselves and ask Gemma (ctx.param -> fill) only when they must;
+        # the ones that can't get their arguments filled here, and asked for when still missing
+        if t.prefill and required and any(not ctx.args.get(p.name) for p in required):
+            ctx.args.update({k: v for k, v in (await fill()).items() if v not in (None, "")})
+            ctx.fill = None
+            for p in required:                          # still missing: ask rather than guess
+                if not ctx.args.get(p.name):
+                    answer = await self._ask(f"{p.description[:1].upper()}{p.description[1:]}?", p.enum)
+                    if not answer:
+                        raise AgentFailure("Okay, never mind")
+                    ctx.args[p.name] = answer
+        self.spoken = t.spoken
+        try:
+            with self.t.stage(f"tool_{t.name}"):
+                summary = await t.run(ctx)
+        except notch.WidgetFailure as e:
+            raise AgentFailure(str(e))
+        except osa.OsaError as e:
+            app = t.app.name if t.app else t.domain.capitalize()
+            log.warning("%s failed: %s", t.name, e)
+            if e.not_allowed:
+                raise AgentFailure(f"Allow Autm to control {app} in Privacy › Automation")
+            raise AgentFailure(f"{app} didn't do it: {str(e)[:60]}")
+        self.spoken = self.spoken or ctx.speak
+        return summary
+
+    async def _skill(self, name: str, a: dict, prefetch) -> str:
+        """The agent's own handlers, for tools built on them."""
+        if name in ("open_app", "quit_app", "hide_app") and a.get("name") and not a.get("bundle_id"):
+            if found := self.apps.find(str(a["name"])):
+                a = {**a, "name": found[0], "bundle_id": found[1]}
+        if name == "click_seen":
+            return await self._click_seen(str(a.get("text", "")), prefetch)
+        return await getattr(self, f"_do_{name}")(a, prefetch)
+
+    async def _click_seen(self, text: str, prefetch) -> str:
+        """Click words seen on screen (OCR), the closest match to what was said."""
+        import difflib
+        tree = await self._settle(prefetch)
+        seen = await self.actor().look(tree.app if tree else None)
+        if not seen:
+            raise AgentFailure("I couldn't see the screen. Allow Screen Recording in Privacy & Security")
+        best = max(seen, key=lambda e: difflib.SequenceMatcher(None, e.label.lower(), text.lower()).ratio())
+        if difflib.SequenceMatcher(None, best.label.lower(), text.lower()).ratio() < 0.55:
+            raise AgentFailure(f"I don't see “{text}” on screen")
+        x, y = eyes.point(best)
+        await self._progress(f"Clicking {best.label}"[:40])
+        await self.control.click(x=x, y=y, confirm=rules.is_risky_label(best.label))
+        return f"Clicked {best.label}"
 
     async def _taught_skill_for(self) -> workflows.Workflow | None:
         skills = self.skills.all()
@@ -257,12 +416,20 @@ class AgentLoop:
         await self._progress(intent.description.capitalize(), bundle)
         if intent.risky and not await self._confirm(f"{intent.description.capitalize()}?", None, ConfirmRisk.WRITE):
             raise AgentFailure("Okay, I left it")
-        ctx = Ctx(task=self.task, match=args.get("match"), gemma=self.gemma, ask=self._ask,
-                  confirm=lambda prompt, detail: self._confirm(prompt, detail, ConfirmRisk.WRITE),
-                  progress=lambda activity: self._progress(activity, bundle), control=self.control)
+        async def confirm(prompt: str, detail: str | None) -> bool:
+            ok = await self._confirm(prompt, detail, ConfirmRisk.WRITE)
+            self.denied = self.denied or not ok
+            return ok
+
+        ctx = Ctx(task=self.task, match=args.get("match"), gemma=self.gemma, ask=self._ask, confirm=confirm,
+                  progress=lambda activity: self._progress(activity, bundle), control=self.control,
+                  how=args.get("how", "rule"))
+        self.spoken = intent.spoken
         try:
             with self.t.stage(f"adapter_{adapter.name}_{intent.key}"):
                 return await intent.run(ctx)
+        except notch.WidgetFailure as e:
+            raise AgentFailure(str(e))
         except osa.OsaError as e:
             log.warning("%s %s failed: %s", adapter.name, intent.key, e)
             if e.not_allowed:
@@ -421,9 +588,28 @@ class AgentLoop:
         await self._progress("Practicing on your corrections")
         from ..actor.log import data_dir
         data = sorted((data_dir() / "skills").glob("*.examples.jsonl"))
+        # keep what synthetic data taught (notch widgets, in-app navigation) while learning from you
+        data += [p for p in (data_dir() / "synth" / "synth-train.jsonl",) if p.exists()]
         with self.t.stage("train"):
             result = await jobs.train_and_swap(self.laya, data, from_log=True)
         return jobs.summary(result)
+
+    async def _do_look(self, _args: dict, _prefetch) -> str:
+        """Eyes: screenshot the front window, read it (OCR), and let Gemma's vision answer."""
+        await self._progress("Looking at your screen")
+        with self.t.stage("look"):
+            st = await self.control.screen_text("window", keep_image=True)
+        if not st.path:
+            raise AgentFailure("I couldn't see the screen. Allow Screen Recording in Privacy & Security")
+        await self._progress("Reading it", st.app or None)
+        with self.t.stage("see"):
+            answer = await self.eyes.look(st.path, self.task, eyes.as_text(st))
+        if not answer:
+            raise AgentFailure("I looked, but couldn't make sense of it")
+        self.spoken = True
+        if len(answer) > 120:                          # the whole answer goes to Ask Autm; the notch gets the start
+            await self.s.send("chat_reply", ChatReply(text=answer, task=False))
+        return answer
 
     async def _do_rollback(self, _args: dict, _prefetch) -> str:
         name = await jobs.rollback(self.laya)
@@ -490,6 +676,11 @@ class AgentLoop:
         return await getattr(self, f"_do_{skill}")(sub, done)
 
     def _note_route(self, skill: str, args: dict) -> None:
+        if pick := args.get("pick"):
+            t = pick.tool
+            self.routed = (skill, t.app.name if t.app else {"mac": "Mac", "notch": "Notch"}.get(t.domain, t.domain),
+                           t.name.split(".", 1)[1])
+            return
         adapter, intent = args.get("adapter"), args.get("intent")
         self.routed = (skill, getattr(adapter, "name", None), getattr(intent, "key", None))
 

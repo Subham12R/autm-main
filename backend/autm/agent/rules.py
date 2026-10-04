@@ -157,11 +157,16 @@ def sound_key(s: str) -> str:
     return s[0] + re.sub(r"[aeiouy]", "", s[1:])
 
 
+# "a to do", "my to do list", "new to do": speech writes the noun as two words ("I have to do X" stays)
+_TODO_SPOKEN = re.compile(r"\b(an?|my|the|new|your|this|that|first|next)\s+to\s+do\b", re.I)
+
+
 def clean(text: str) -> str:
     """Drop wake words, fillers and politeness so rules see the command itself:
     'Okay, so can you open a ghostie terminal for me' -> 'open a ghostie terminal'."""
     t = _FILLER.sub("", text.strip()).strip()
     t = _TRAILING.sub("", t).strip()
+    t = _TODO_SPOKEN.sub(lambda m: m.group(1) + " to-do", t)       # dictation writes "to do"
     return t.rstrip(".!?").strip() if t.endswith((".", "!", "?")) and not t.endswith("...") else t
 
 

@@ -23,6 +23,7 @@ from .agent.rules import AppIndex
 from .learn import jobs, teach
 from .learn.workflow import Library
 from .models.base import ModelWorker
+from .models.eyes import GemmaEyes
 from .models.gemma import GemmaWriter
 from .models.laya import LayaDecider
 from .protocol import (
@@ -80,6 +81,7 @@ class Backend:
         self.worker = ModelWorker()
         self.laya = LayaDecider(self.worker)
         self.gemma = GemmaWriter(self.worker)
+        self.eyes = GemmaEyes(self.worker)
         self.apps: AppIndex | None = None
         self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
         self.teacher = teach.Teacher()
@@ -162,6 +164,8 @@ class Backend:
                 log.info("settings %s: %s (%d skills, models %s)", payload.action.value, message or "ok", len(info.skills),
                          {m.name: m.size_bytes for m in info.models})
                 await session.send("settings_info", info, reply_to=env.id)
+            case "chat":
+                asyncio.create_task(self._chat(session, env.id, payload))
             case "confirm_result" | "ask_result":
                 pass        # answer to a question whose task was already stopped
             case "voice_state" | "permission_status":
@@ -178,7 +182,28 @@ class Backend:
             return
         await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(), decisions=self.decisions,
                         teacher=self.teacher, skills=self.skills, on_trained=self._trained,
-                        conversation=self.conversation).run(text, source=source)
+                        conversation=self.conversation, eyes=self.eyes).run(text, source=source)
+
+    async def _chat(self, session: Session, reply_to: str, payload) -> None:
+        from .agent import chat
+        from .protocol import ChatReply
+        try:
+            r = await chat.reply(payload.text, payload.history, self.gemma, self.apps,
+                                 lambda text, source: self.tasks.submit(text, source),
+                                 look=lambda q: self._look(session, q))
+        except Exception:
+            log.exception("chat failed")
+            r = ChatReply(text="Something went wrong answering that", task=False)
+        await session.send("chat_reply", r, reply_to=reply_to)
+
+    async def _look(self, session: Session, question: str) -> str:
+        """Ask Autm, about the screen: OCR + Gemma's vision on the front window."""
+        from .control import Control
+        from .perception import eyes
+        st = await Control(session).screen_text("window", keep_image=True)
+        if not st.path:
+            return "I couldn't see the screen. Allow Screen Recording for Autm in Privacy & Security"
+        return await self.eyes.look(st.path, question, eyes.as_text(st)) or "I looked, but couldn't make sense of it"
 
     async def _trained(self, result: dict) -> None:
         """Background training finished: say so in the notch."""

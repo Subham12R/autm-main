@@ -296,7 +296,10 @@ def main(argv: list[str] | None = None) -> None:
     adapters = Adapters()
     if current := adapters.current_weights():                 # continue from the weights in use
         import mlx.core as mx
-        agent.model.load_weights(list(mx.load(str(current)).items()), strict=False)
+        # adapters are saved as float16; training them in float16 underflows AdamW's epsilon and
+        # the first update turns every weight into NaN, so train in the model's float32
+        agent.model.load_weights([(k, v.astype(mx.float32)) for k, v in mx.load(str(current)).items()],
+                                 strict=False)
     log.info("training on %d examples (%d replay)", len(examples), sum(e.source == "replay" for e in examples))
     result = train(agent.model, examples, agent_prepare(agent), agent.tok.pad_token_id, adapters=adapters,
                    epochs=args.epochs, lr=args.lr, max_length=agent.cfg.get("max_len", 512),

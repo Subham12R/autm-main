@@ -1,19 +1,41 @@
+import EventKit
 import SwiftUI
 
 /// Autm's control panel: dark glass, sidebar on the left, one page of glass cards on the right.
 struct SettingsView: View {
     @Bindable var model: SettingsModel
     @Bindable var voice: VoiceSettings
+    @Bindable var hub: HubSettings
     @AppStorage("AUTMSettingsPage") private var page: Page = .general
     @Environment(\.settingsSnapshot) private var snapshot
 
     enum Page: String, CaseIterable, Identifiable {
-        case general, voice, models, skills, privacy, shortcuts, about
+        case general
+        case nowPlaying, calendar, weather                 // live activities
+        case notch, usage                                  // the notch
+        case voice, skills, shortcuts, models              // assistant
+        case privacy, about                                // system
         var id: String { rawValue }
+
+        /// Sidebar group heading (nil: top, no heading).
+        var section: String? {
+            switch self {
+            case .general: nil
+            case .nowPlaying, .calendar, .weather: "Live Activities"
+            case .notch, .usage: "Notch"
+            case .voice, .skills, .shortcuts, .models: "Assistant"
+            case .privacy, .about: "System"
+            }
+        }
 
         var title: String {
             switch self {
             case .general: "General"
+            case .nowPlaying: "Now Playing"
+            case .calendar: "Calendar"
+            case .weather: "Weather"
+            case .notch: "Widgets"
+            case .usage: "AI Usage"
             case .voice: "Voice"
             case .models: "Models"
             case .skills: "Skills"
@@ -26,6 +48,11 @@ struct SettingsView: View {
         var subtitle: String {
             switch self {
             case .general: "How Autm starts and runs"
+            case .nowPlaying: "Spotify and Music, in the notch"
+            case .calendar: "Your day, and meetings about to start"
+            case .weather: "Where, and in which units"
+            case .notch: "What the open notch shows, and how Autm answers"
+            case .usage: "Claude, Codex and Copilot, read on this Mac"
             case .voice: "Talking to Autm"
             case .models: "Laya decides, Gemma writes. Both run on this Mac"
             case .skills: "Things you taught Autm by showing it once"
@@ -38,6 +65,11 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .general: "gearshape.fill"
+            case .nowPlaying: "waveform"
+            case .calendar: "calendar"
+            case .weather: "cloud.sun.fill"
+            case .notch: "rectangle.topthird.inset.filled"
+            case .usage: "chart.bar.fill"
             case .voice: "waveform"
             case .models: "cpu.fill"
             case .skills: "graduationcap.fill"
@@ -50,11 +82,16 @@ struct SettingsView: View {
         var color: Color {
             switch self {
             case .general: Color(red: 0.45, green: 0.47, blue: 0.52)
-            case .voice: Color(red: 0.93, green: 0.30, blue: 0.45)
+            case .nowPlaying: Color(red: 0.96, green: 0.30, blue: 0.45)
+            case .calendar: Color(red: 0.94, green: 0.33, blue: 0.27)
+            case .weather: Color(red: 0.25, green: 0.60, blue: 0.96)
+            case .notch: Color(red: 0.20, green: 0.20, blue: 0.23)
+            case .usage: Color(red: 0.06, green: 0.70, blue: 0.50)
+            case .voice: Color(red: 0.56, green: 0.40, blue: 0.93)
             case .models: Color(red: 0.36, green: 0.42, blue: 0.95)
             case .skills: Color(red: 0.96, green: 0.58, blue: 0.16)
             case .privacy: Color(red: 0.16, green: 0.62, blue: 0.95)
-            case .shortcuts: Color(red: 0.56, green: 0.40, blue: 0.93)
+            case .shortcuts: Color(red: 0.40, green: 0.42, blue: 0.95)
             case .about: Color(red: 0.06, green: 0.70, blue: 0.50)
             }
         }
@@ -65,7 +102,7 @@ struct SettingsView: View {
             Sidebar(page: $page, model: model, voice: voice)
                 .frame(width: 216)
             Rectangle().fill(.black.opacity(0.45)).frame(width: 1)
-            Detail(page: page, model: model, voice: voice)
+            Detail(page: page, model: model, voice: voice, hub: hub)
         }
         .background {
             ZStack {
@@ -109,8 +146,16 @@ private struct Sidebar: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 18)
 
-            VStack(spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 ForEach(SettingsView.Page.allCases) { p in
+                    if let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
+                        Text(section)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Glass.faint)
+                            .padding(.leading, 10)
+                            .padding(.top, 10)
+                            .padding(.bottom, 2)
+                    }
                     SidebarItem(title: p.title, symbol: p.symbol, color: p.color, selected: page == p) {
                         page = p
                     }
@@ -153,6 +198,7 @@ private struct Detail: View {
     let page: SettingsView.Page
     @Bindable var model: SettingsModel
     @Bindable var voice: VoiceSettings
+    @Bindable var hub: HubSettings
     @Environment(\.settingsSnapshot) private var snapshot
 
     var body: some View {
@@ -180,6 +226,11 @@ private struct Detail: View {
                 VStack(alignment: .leading, spacing: 24) {
                     switch page {
                     case .general: GeneralPage(model: model)
+                    case .notch: NotchPage(hub: hub)
+                    case .nowPlaying: NowPlayingPage(hub: hub)
+                    case .calendar: CalendarPage(hub: hub)
+                    case .weather: WeatherPage(hub: hub)
+                    case .usage: UsagePage(hub: hub)
                     case .voice: VoicePage(voice: voice)
                     case .models: ModelsPage(model: model)
                     case .skills: SkillsPage(model: model)
@@ -231,6 +282,139 @@ private struct GeneralPage: View {
                      detail: (model.info?.dataDir).map { ($0 as NSString).abbreviatingWithTildeInPath }
                          ?? "~/Library/Application Support/Autm") {
                 Button("Open") { model.openDataFolder() }.buttonStyle(.rich(.zinc, size: .small))
+            }
+        }
+    }
+}
+
+private struct NotchPage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        GlassSection(title: "Tabs", footer: "Hover the notch to open it. Home is always there; Tasks holds to-dos and reminders.") {
+            ForEach(Array(WidgetID.tabs.filter { $0 != .home }.enumerated()), id: \.element) { i, tab in
+                if i > 0 { RowDivider() }
+                GlassRow(title: tab.title, symbol: tab.symbol) {
+                    Toggle("", isOn: Binding(get: { !hub.hiddenTabs.contains(tab) },
+                                             set: { on in
+                                                 if on { hub.hiddenTabs.remove(tab) } else { hub.hiddenTabs.insert(tab) }
+                                             }))
+                        .toggleStyle(GlassToggleStyle())
+                }
+            }
+        }
+        GlassSection(title: "Closed notch") {
+            GlassRow(title: "Live activities",
+                     detail: "Album art and an equalizer while music plays, running timers, meetings about to start, charging") {
+                Toggle("", isOn: $hub.liveActivities).toggleStyle(GlassToggleStyle())
+            }
+        }
+        GlassSection(title: "Answers", footer: "Questions you type in Ask Autm are answered by Gemma on this Mac.") {
+            GlassRow(title: "Speak answers",
+                     detail: "Ask out loud (“what’s the weather”) and Autm opens the widget and says the answer") {
+                Toggle("", isOn: $hub.speakAnswers).toggleStyle(GlassToggleStyle())
+            }
+        }
+    }
+}
+
+private struct NowPlayingPage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        GlassSection(title: "Player", footer: "Works with Spotify and Music. Autm never opens a player that's closed.") {
+            GlassRow(title: "Color the player with the album art", symbol: "paintpalette") {
+                Toggle("", isOn: $hub.artworkTint).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Album art and equalizer in the closed notch", symbol: "waveform") {
+                Toggle("", isOn: $hub.liveActivities).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Synced lyrics", detail: "From LRCLIB, an open lyrics library. Sends only the song's title, artist and length",
+                     symbol: "quote.bubble") {
+                Toggle("", isOn: $hub.lyrics).toggleStyle(GlassToggleStyle())
+            }
+        }
+    }
+}
+
+private struct CalendarPage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Show a meeting in the closed notch")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Glass.muted)
+                .padding(.leading, 4)
+            OptionCards(selection: $hub.meetingLead, options: [
+                .init(value: 5, title: "5 min before", symbol: "clock"),
+                .init(value: 10, title: "10 min before", symbol: "clock.badge"),
+                .init(value: 15, title: "15 min before", symbol: "clock.arrow.circlepath"),
+            ])
+        }
+        GlassSection(title: "Access", footer: "Autm adds events only when you ask, and asks first if it had to guess the time. It never deletes them.") {
+            GlassRow(title: "Calendar", detail: Self.status(.event), symbol: "calendar")
+            RowDivider()
+            GlassRow(title: "Reminders", detail: Self.status(.reminder), symbol: "checklist")
+        }
+    }
+
+    static func status(_ type: EKEntityType) -> String {
+        switch EKEventStore.authorizationStatus(for: type) {
+        case .fullAccess: "Allowed"
+        case .notDetermined: "Asked the first time you open it in the notch"
+        default: "Off. Turn it on in System Settings › Privacy & Security"
+        }
+    }
+}
+
+private struct WeatherPage: View {
+    @Bindable var hub: HubSettings
+    @Environment(\.settingsSnapshot) private var snapshot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Units")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Glass.muted)
+                .padding(.leading, 4)
+            OptionCards(selection: $hub.fahrenheit, options: [
+                .init(value: false, title: "Celsius", symbol: "thermometer.medium", glyph: "°C"),
+                .init(value: true, title: "Fahrenheit", symbol: "thermometer.medium", glyph: "°F"),
+            ])
+        }
+        GlassSection(title: "Place", footer: "Forecasts come from Open-Meteo. Only the city or rough location is sent.") {
+            GlassRow(title: "City", detail: "Leave empty to use this Mac’s location", symbol: "mappin.and.ellipse") {
+                if snapshot {
+                    RowValue(text: hub.weatherCity.isEmpty ? "My location" : hub.weatherCity)
+                } else {
+                    TextField("My location", text: $hub.weatherCity)
+                        .textFieldStyle(.plain)
+                        .multilineTextAlignment(.trailing)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Glass.text)
+                        .frame(width: 160)
+                }
+            }
+        }
+    }
+}
+
+private struct UsagePage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        GlassSection(title: "On this Mac", footer: "Tokens come from Claude Code's and Codex's own session logs. Dollar amounts are estimates at API list prices; subscription plans aren't billed per token.") {
+            GlassRow(title: "Claude Code", detail: "~/.claude/projects", symbol: "asterisk")
+            RowDivider()
+            GlassRow(title: "Codex", detail: "~/.codex/sessions, including its plan limits", symbol: "chevron.left.forwardslash.chevron.right")
+        }
+        GlassSection(title: "Cloud", footer: "Uses the sign-in Claude Code (keychain) and the GitHub CLI already saved, only to read your own plan limits. macOS asks before Autm can read the keychain item. Off by default.") {
+            GlassRow(title: "Plan limits from the cloud",
+                     detail: "Claude’s 5-hour and weekly limits, Copilot’s premium requests", symbol: "icloud") {
+                Toggle("", isOn: $hub.cloudUsage).toggleStyle(GlassToggleStyle())
             }
         }
     }
