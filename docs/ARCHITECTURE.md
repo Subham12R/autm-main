@@ -73,6 +73,16 @@ Everything Autm can do directly is a typed tool (`tools/spec.Tool`): a name (`ca
 - **Arguments**: phrase groups first ("set a timer for (5 minutes)"); tools parse the request themselves where they can (`parse_duration`, `parse_event`); when they can't, Gemma 4 fills them with a native tool call (`GemmaWriter.tool_calls`: the tool's declaration through the chat template, thinking off, ~0.4 s; `<|tool_call>call:name{…}<tool_call|>` parsed by `spec.parse_calls`) and the values are validated against the parameter types. A required value still missing is asked for in the notch, never guessed.
 - **Learning**: every pick is logged (`kind: tool`, the tool's name and domain); `learn/tool_data.py` builds yes/no examples per tool (each tool's own phrasings, held-out paraphrases, look-alike tools as hard negatives, other skills' requests as negatives for every tool); `python -m autm.learn.benchmark` measures rules, Laya's pick on held-out phrasings, Gemma's arguments and whole-loop routing.
 
+## Companion flows and datasets
+
+A request can be a whole flow: "open YouTube and play the first song", "make a Google Sheet of my expenses: rent 20000, food 8000", "set a 25 minute timer and play my liked songs".
+
+- **Chains** (`AgentLoop._chain_parts`, `tools/select.clauses`): a request whose parts each start like a command, with at least one a known tool or app command, runs part by part; each part is routed on its own against a fresh look at the screen (what the step before opened). Message text is never split ("message mom that I'm late and tired"). On-screen-only steps ("search for RG and send him hi") go to the planner instead, which plans against the screen.
+- **On the page in front** (`tools/domains/page.py`): with a browser in front, "play the first song", "open the second result" click that result (content links in reading order, without navigation); on YouTube that plays it.
+- **Code where code works** (from cua's "Computer-Use 2.0"): new Sheets and Docs open by URL (sheets.new, docs.new) and Gemma's table or text goes in with one paste (a grid for Sheets; the clipboard is restored); Gmail opens a filled-in draft you send yourself; web pages, searches and YouTube open in the browser you named, else the one in front, else your default (Dia included).
+- **Datasets** (`learn/flows.py`): 26 flows, each with train and held-out phrasings, the tools it should run and the arguments that must come through. `flows labels` writes clause-level labels; `learn/augment.py` adds Gemma paraphrases (meaning-checked); `flows bench` runs every held-out phrasing through the whole loop with real Laya and Gemma on a simulated Mac and browser, checks the tools run in order, and appends every run's trajectory to `<data>/flows/trajectories.jsonl`.
+- **Test sessions** (`learn/review.py`): every request logs one `review {…}` line; the review script turns a captured log into a table of what was said, where it went, arguments, questions, results and timings, and flags what to label. Your own sentences stay held out as the benchmark's "your session" set; their paraphrases train.
+
 ## Eyes
 
 Autm doesn't only read the accessibility tree; it looks at the screen.

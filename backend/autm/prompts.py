@@ -115,6 +115,18 @@ _GEMMA_SKILLS: dict[str, str] = {
         "dates and times as the user said them (\"next tuesday at 11\"). Call one tool per action, in order. "
         "If no tool fits, reply with no tool call."
     ),
+    "table": (
+        "Job: turn the request into a spreadsheet table.\n"
+        'Reply with JSON only: {"title": "<short title>", "rows": [["Header 1", "Header 2"], ["value", "value"]]}. '
+        "The first row is the column headers. Use exactly the values the user gave, in their order; numbers "
+        "without currency symbols or commas. If they only describe the table (a template, a plan, a list of "
+        "well-known facts), fill it with sensible rows. Never more than 60 rows."
+    ),
+    "document": (
+        "Job: write the document the user asked for, ready to paste into Google Docs.\n"
+        "Output only the document: a title on the first line, then short paragraphs or simple lists with "
+        "\"- \". No markdown symbols like # or **. Clear and useful, as long as the topic needs (about 150-400 words)."
+    ),
     "script": (
         "Job: write a script the user will read aloud from a teleprompter.\n"
         "Output only the words to say: no title, no headings, no stage directions, no brackets, no "

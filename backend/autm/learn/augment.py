@@ -49,7 +49,7 @@ async def run(n: int) -> None:
         rows = []
         for line in src.read_text().splitlines():
             d = json.loads(line)
-            if d.get("source") != "session" or not d.get("expect"):
+            if d.get("source") not in ("session", "flow") or not d.get("expect"):
                 continue
             said = d["request"]
             for p in (await paraphrases(gemma, said, n))[1:]:          # [0] is the original

@@ -289,7 +289,11 @@ async def delete_item(ctx: Ctx) -> str:
                                         r"saturday|sunday|next|\d{1,2}(?:st|nd|rd|th)|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", t, re.I):
         ev = parse_event(f"x {t}")
         day = ev.start.timestamp() if ev.start else None
-    found = json.loads(await _widget(ctx, kind, "remove", text=title or None, at=day, value="find") or "[]")
+    reply = await _widget(ctx, kind, "remove", text=title or None, at=day, value="find") or "[]"
+    try:
+        found = json.loads(reply)
+    except json.JSONDecodeError:
+        raise WidgetFailure(reply)
     if not found:
         what = f"“{title}”" if title else ("that reminder" if kind == "reminders" else "an event there")
         raise WidgetFailure(f"I couldn't find {what}")

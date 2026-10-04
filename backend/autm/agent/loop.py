@@ -36,6 +36,8 @@ from .apps import notch
 from ..tools import registry as tool_registry
 from ..tools import select as tool_select
 from ..tools.spec import ArgError, Tool
+from ..tools.domains import page as page_tools
+from ..tools.domains import web as web_tools
 from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
@@ -222,6 +224,13 @@ class AgentLoop:
             return "workflow", {"workflow": found[0], "params": found[1]}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
             return "chain", {"parts": parts}
+        if page_tools.PAGE_REF.search(self.task) and len(self.task.split()) <= 10:
+            try:
+                front = await asyncio.wait_for(asyncio.shield(prefetch), 1.5)
+            except Exception:
+                front = None
+            if front is not None and front.app.lower() in web_tools.BROWSERS:   # "play the first song" on that page
+                return "tool", self._tool_args(tool_select.Pick(tool_registry.BY_NAME["page.pick"], None, "rule", 1.0))
         if pick := tool_select.by_rule(self.task):          # a tool's exact phrase ("show my calendar")
             return "tool", self._tool_args(pick)
         if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
@@ -302,35 +311,51 @@ class AgentLoop:
                                               confidence=pick.confidence, tool=pick.tool.name, domain=pick.tool.domain)
         return {"pick": pick}
 
-    def _chain_parts(self) -> list[str]:
-        """A compound request whose every part is its own instruction (an exact tool phrase, an app
-        rule, an app action): run them one after another. "message mom that I'm late and tired"
-        isn't one ("tired" isn't an instruction); "open X and …" keeps its own handling."""
-        if (m := rules.match(self.task, self.apps)) and m.skill == "compound":
+    def _chain_parts(self, task: str | None = None) -> list[str]:
+        """A compound request whose parts are each their own instruction ("open YouTube and play the
+        first song"): run them one after another. Message text is never split ("message mom that
+        I'm late and tired"); "open <app> and …" keeps its own handling (it runs the rest as a chain)."""
+        task = task or self.task
+        if task is self.task and (m := rules.match(task, self.apps)) and m.skill == "compound":
             return []
-        parts = tool_select.clauses(self.task)
+        parts = tool_select.clauses(task)
         if not parts:
             return []
 
-        def actionable(c: str) -> bool:
+        def known(c: str) -> bool:                            # a tool, an app rule or an app action
             c = rules.clean(c) or c
             if tool_select.by_rule(c) or rules.match(c, self.apps) or screen_question(c):
                 return True
             return any(i.trigger(a.strip_mention(c)) for a in ADAPTERS for i in a.intents
-                       if not i.named_only or a.mentioned(c))
-        return parts if all(actionable(p) for p in parts) else []
+                       if a.always or a.mentioned(c))                  # an app's action counts when it's named
+
+        # at least one part is a known command; the others at least start like commands. Steps that
+        # are all on-screen ("search for RG and send him hi") go to the planner, which sees the screen
+        flags = [known(p) for p in parts]
+        if any(flags) and all(f or tool_select.instruction(rules.clean(p) or p) or page_tools.PAGE_REF.search(p)
+                              for f, p in zip(flags, parts)):
+            return parts
+        return []
 
     async def _do_chain(self, args: dict, prefetch) -> str:
-        """Each part routed and run in order, as if asked one by one; summaries joined."""
+        """Each part routed and run in order, as if asked one by one, each against a fresh look at the
+        screen (what the step before opened); summaries joined. A step that fails stops the chain."""
         whole, done = self.task, []
         try:
-            for part in args["parts"]:
+            for i, part in enumerate(args["parts"]):
                 self.task = rules.clean(part) or part
+                if i > 0:
+                    await asyncio.sleep(0.8)                      # let the last step's window / page settle
+                    prefetch = asyncio.create_task(self._tree("frontmost"))
+                await self._progress(f"Step {i + 1} of {len(args['parts'])}: {self.task[:40]}")
                 skill, sub = await self._route(prefetch)
                 if skill == "chain":
                     raise AgentFailure("That's a lot at once. Try one step at a time")
                 log.info("chain %r -> %s", self.task, skill)
-                done.append(await getattr(self, f"_do_{skill}")(sub, prefetch))
+                try:
+                    done.append(await getattr(self, f"_do_{skill}")(sub, prefetch))
+                except (AgentFailure, ActorFailure) as e:
+                    raise AgentFailure(". ".join([*done, f"Then: {e}"])[:240] if done else str(e))
         finally:
             self.task = whole
         return ". ".join(s.rstrip(".") for s in done if s)[:240]

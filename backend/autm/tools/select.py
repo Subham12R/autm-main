@@ -176,7 +176,26 @@ async def by_gemma(gemma: Any, task: str, candidates: list[Tool], options: list[
 CONJ = re.compile(r"\s*(?:,\s*)?\b(?:and then|and also|then|and|after that|also)\b\s*", re.I)
 
 
+# where a message or text starts, nothing after it is split ("message mom that I'm late and tired")
+_PAYLOAD = re.compile(r"\b(?:that|saying|to say|which says|says)\b|[:“\"]", re.I)
+VERBS = re.compile(
+    r"^(?:please |can you |could you |also |then |and |now |just )*(?:open|play|search|find|look|go|click|tap|press|"
+    r"type|write|send|message|text|email|set|start|stop|turn|make|create|add|remove|delete|show|close|quit|hide|"
+    r"move|take|copy|paste|fill|scroll|select|pause|resume|skip|call|tell|remind|put|read|summari[sz]e|translate|"
+    r"save|download|launch|switch|check|google|navigate|get|book|order|draft|reply|mute|unmute|lock|dim|"
+    r"increase|decrease|raise|lower|like|share|pin|star)\b", re.I)
+
+
 def clauses(task: str) -> list[str]:
-    """The parts of a compound request, when each part starts like its own instruction."""
-    parts = [p.strip(" ,.") for p in CONJ.split(task) if p and p.strip(" ,.")]
+    """The parts of a compound request: split on and / then, but never inside a message's text."""
+    cut = _PAYLOAD.search(task)
+    head, tail = (task[:cut.start()], task[cut.start():]) if cut else (task, "")
+    parts = [p.strip(" ,.") for p in CONJ.split(head) if p and p.strip(" ,.")]
+    if tail and parts:
+        parts[-1] = (parts[-1] + " " + tail).strip()
     return parts if len(parts) >= 2 else []
+
+
+def instruction(part: str) -> bool:
+    """Starts like its own command ("play the first song"), not a fragment ("tired")."""
+    return bool(VERBS.match(part.strip()))

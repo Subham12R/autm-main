@@ -12,7 +12,8 @@ from ...agent.rules import AppIndex, default_browser
 from ..spec import Param, Tool
 from .common import Ctx, WidgetFailure, arg
 
-SITES = {"youtube": "youtube.com", "google": "google.com", "gmail": "mail.google.com", "github": "github.com",
+SITES = {"google sheets": "sheets.google.com", "sheets": "sheets.google.com", "google docs": "docs.google.com",
+         "docs": "docs.google.com", "youtube": "youtube.com", "google": "google.com", "gmail": "mail.google.com", "github": "github.com",
          "twitter": "x.com", "x": "x.com", "reddit": "reddit.com", "linkedin": "linkedin.com", "instagram": "instagram.com",
          "netflix": "netflix.com", "amazon": "amazon.in", "chatgpt": "chatgpt.com", "claude": "claude.ai",
          "notion": "notion.so", "figma": "figma.com", "spotify web": "open.spotify.com", "wikipedia": "wikipedia.org",
@@ -124,14 +125,18 @@ TOOLS = [
     Tool("web.open", "open a website in the browser", web_open,
          [Param("site", description="the site or address, e.g. youtube, github.com", required=True),
           Param("browser", description="the browser, if named")], risk="local", needs=r"\b(?:open|go to|load|visit|take me to|pull up)",
-         triggers=[rf"^(?:open|go to|load|visit|take me to|pull up) (?:the )?(?P<site>{SITE_NAMES}|[\w-]+\.[a-z]{{2,}}(?:/\S*)?)"
+         triggers=[rf"^(?:open|go to|load|visit|take me to|pull up) (?:the |my )?(?P<site>{SITE_NAMES}|[\w-]+\.[a-z]{{2,}}(?:/\S*)?)"
                    rf"(?: (?:website|site|page))?(?: (?:in|on|with) (?:my |the )?(?P<browser>[\w ]+?))?$"],
          examples=(["open youtube in safari", "go to github.com", "open gmail", "take me to reddit", "open youtube in my browser",
                     "visit wikipedia", "load hacker news", "open chatgpt in dia"], ["pull up my inbox on the web"]), spoken=False),
     Tool("web.search", "search the web for something", web_search,
          [Param("query", description="what to search for", required=True), Param("browser", description="the browser, if named")],
          risk="read", needs=r"\b(?:search|google|look up|find)",
-         triggers=[r"^(?:google|search (?:the web|google|online|the internet) for|look up) (?P<query>.+?)(?: (?:on|in) (?:my |the )?(?P<browser>google|the web|\w+ browser))?$"],
+         triggers=[r"^(?:google|search (?:the web|google|online|the internet) for|look up) (?P<query>.+?)(?: (?:on|in) (?:my |the )?(?P<browser>google|the web|\w+ browser))?$",
+                   r"^(?:open|go to) google(?: and| then|,)? (?:search|look up|find)(?: for)? (?P<query>.+)$",
+                   r"^(?:search|look up|find) (?P<query>.+?) on (?:google|the web|the internet)$",
+                   r"^(?:open|go to) (?:my |the )?(?P<browser>safari|chrome|google chrome|dia|arc|brave|edge|firefox|browser)"
+                   r"(?: browser)?(?: and| then|,)? (?:search|google|look up)(?: for)? (?P<query>.+)$"],
          examples=(["google best pizza near me", "search the web for flights to goa", "look up the weather in tokyo",
                     "search google for swift concurrency", "search online for cheap laptops", "google how tall is everest",
                     "look up python decorators", "search the internet for hackathons"], ["find out online when the store opens"])),

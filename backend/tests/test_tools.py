@@ -275,3 +275,43 @@ def test_paraphrases_that_change_meaning_are_dropped():
     assert not keeps_meaning("show me the notch agents", "Show me the 8 notch agents")
     assert not keeps_meaning("Minimise all the apps", "Close all my current applications")
     assert keeps_meaning("Minimise all the apps", "Hide every app I have open")
+
+
+def test_clauses_never_split_message_text():
+    assert select.clauses("open youtube and play the first song") == ["open youtube", "play the first song"]
+    assert select.clauses("message mom that I'm late and tired") == []
+    assert select.clauses("search lofi on youtube then play the second one") == ["search lofi on youtube", "play the second one"]
+
+
+def _yt_tree():
+    from autm.protocol import AXNode
+    def link(i, label, y, x=300):
+        return AXNode(id=f"l{i}", role="AXLink", kind="link", label=label, frame=[x, y, 360, 40], enabled=True,
+                      focused=False, children=[])
+    nav = [link(0, "Home", 120, 10), link(1, "Subscriptions", 160, 10)]
+    top = [link(2, "YouTube Home", 20, 10)]
+    results = [link(3, "Lo-fi beats to study and relax", 200), link(4, "Lo-fi beats to study and relax", 200, 40),
+               link(5, "Rainy night jazz for focus", 420), link(6, "Chill hip hop mix 2026", 640)]
+    from tests.test_loop import Tree
+    return Tree(app="company.thebrowser.dia", nodes=top + nav + results)
+
+
+class PageControl(ToolControl):
+    def __init__(self):
+        super().__init__()
+        self.trees = [_yt_tree()] * 20
+
+    async def get_tree(self, app="frontmost", **_):
+        return _yt_tree()
+
+    async def click(self, node_id=None, **kw):
+        self.calls.append(("click", node_id))
+
+
+async def test_play_the_first_song_on_the_open_page():
+    s, c = FakeSession(), PageControl()
+    laya = FakeLaya()
+    laya.route = None
+    await AgentLoop(s, laya, FakeGemma(), APPS, control=c, decisions=NullLog()).run("play the second song")
+    assert ("click", "l5") in c.calls                       # second distinct result, not a new search
+    assert s.finished().ok and "Rainy night jazz" in s.finished().summary
