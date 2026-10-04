@@ -8,6 +8,7 @@ Every task narrates itself in the notch and logs per-stage timings.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Any
@@ -143,12 +144,15 @@ class AgentLoop:
 
     async def run(self, text: str, source: str = "text") -> None:
         self.task = rules.clean(text) or text
+        # one structured line per request (`review {...}`), for reviewing test sessions
+        self.trace: dict[str, Any] = {"said": text, "source": source, "task": self.task, "asks": [], "confirms": []}
         self.t = Timings()
         self.spoken = False
         self.notch_ref, self.denied = None, False
         if follow := self.conversation.follow_up(self.task):
             log.info("follow-up %r -> %r", self.task, follow)
             self.task = follow
+            self.trace["follow_up"] = follow
         await self.s.send("task_started", TaskStarted(label=text[:60], activity="Thinking"))
         prefetch = asyncio.create_task(self._tree("frontmost"))       # observe while we route
         ok, summary = False, "Something went wrong"
@@ -189,6 +193,12 @@ class AgentLoop:
             if self.notch_ref:
                 self.decisions.outcome(self.notch_ref, "ok" if ok else "denied" if self.denied else "failed")
             log.info("task done ok=%s %r gemma_calls=%d | %s", ok, summary, self.text.calls, self.t.summary())
+            self.trace.update(route=skill, ok=ok, summary=summary[:160], denied=self.denied,
+                              gemma_calls=self.text.calls, ms=self.t.summary())
+            try:
+                log.info("review %s", json.dumps(self.trace, default=str, ensure_ascii=False))
+            except Exception:
+                pass
         await self.s.send("task_finished", TaskFinished(ok=ok, summary=summary[:120]))
         if ok and self.spoken and source == "voice":           # asked out loud: answer out loud
             await self.s.send("speak", Speak(text=summary))
@@ -222,6 +232,7 @@ class AgentLoop:
             await self._progress("Getting ready…")
         d = await self.laya.route(self.task)                  # yes/no per skill, ~20 ms
         log.info("laya route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
+        self.trace["laya_route"] = {"choice": d.choice, "confidence": round(d.confidence, 3)}
         return d.choice, {}
 
     # MARK: adapters (tier 1: the app's own scripting)
@@ -273,6 +284,9 @@ class AgentLoop:
         return None
 
     def _tool_args(self, pick: tool_select.Pick) -> dict:
+        if hasattr(self, "trace"):
+            self.trace.setdefault("picks", []).append({"tool": pick.tool.name, "how": pick.how,
+                                                       "confidence": round(pick.confidence, 3), "args": dict(pick.args)})
         options = [o for o in pick.options if o != pick.tool.description] + [pick.tool.description] \
             if pick.how in ("laya", "gemma") and pick.options else [pick.tool.description]
         self.notch_ref = self.decisions.route(kind="tool", task=self.task, options=options,
@@ -361,6 +375,8 @@ class AgentLoop:
                         raise AgentFailure("Okay, never mind")
                     ctx.args[p.name] = answer
         self.spoken = t.spoken
+        if hasattr(self, "trace"):
+            self.trace.setdefault("ran", []).append({"tool": t.name, "args": dict(ctx.args)})
         try:
             with self.t.stage(f"tool_{t.name}"):
                 summary = await t.run(ctx)
@@ -781,15 +797,21 @@ class AgentLoop:
         try:
             _, reply = await self.s.request("ask", Ask(question=question[:80], suggestions=suggestions), timeout=30)
         except TimeoutError:
+            self.trace["asks"].append({"q": question, "a": None})
             return ""
-        return reply.text.strip() if isinstance(reply, AskResult) else ""
+        answer = reply.text.strip() if isinstance(reply, AskResult) else ""
+        self.trace["asks"].append({"q": question, "a": answer})
+        return answer
 
     async def _confirm(self, prompt: str, detail: str | None, risk: ConfirmRisk) -> bool:
         try:
             _, reply = await self.s.request("confirm", Confirm(prompt=prompt[:80], detail=detail, risk=risk), timeout=120)
         except TimeoutError:
+            self.trace["confirms"].append({"q": prompt, "approved": None})
             return False
-        return isinstance(reply, ConfirmResult) and reply.approved
+        approved = isinstance(reply, ConfirmResult) and reply.approved
+        self.trace["confirms"].append({"q": prompt, "detail": detail, "approved": approved})
+        return approved
 
     def _app_name(self, bundle_id: str | None) -> str:
         if not bundle_id:

@@ -33,6 +33,23 @@ RELATED: dict[str, set[str]] = {
 }
 
 
+def labeled() -> list[tuple[str, str]]:
+    """(request, tool name or "none") from <data>/labels/*.jsonl."""
+    import json
+
+    from ..actor.log import data_dir
+    out = []
+    for f in sorted((data_dir() / "labels").glob("*.jsonl")):
+        for line in f.read_text().splitlines():
+            try:
+                d = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if d.get("request") and d.get("expect"):
+                out.append((d["request"], d["expect"]))
+    return out
+
+
 def laya_tools():
     from ..agent.loop import LAYA_TOOLS
     return LAYA_TOOLS
@@ -112,6 +129,14 @@ def examples(rng: random.Random, rounds: int = 3, others: int = 8) -> list[Examp
                 for _ in range(rounds if "{" in p else 1):
                     group = f"{'notch:' + t.name.split('.', 1)[1] if t.domain == 'notch' else 'tool:' + t.name}:{split}:{pi}"
                     add(_fill(p, rng), t, split, group)
+
+    # requests from test sessions, labeled after review (learn/review.py): what they should have done
+    for i, (req, want) in enumerate(labeled()):
+        tool = by_name.get(want)
+        if tool is not None:
+            add(req, tool, "train", f"label:{want}:{i}")
+        elif want == "none":
+            add(req, None, "train", f"label:none:{i}")
 
     # not a tool Laya picks: the agent's own skills, app actions, chatting
     other = [*NEGATIVES[0]]
