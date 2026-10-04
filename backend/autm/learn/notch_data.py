@@ -178,9 +178,9 @@ NEGATIVES = ([
     "how big is my downloads folder", "send the meeting notes to Priya", "draft a reply saying I'll join the meeting",
     "click the join meeting button", "mute my mic in the meeting", "open the reminders app", "next song",
     "text Arjun I'm running 10 minutes late", "find the calendar invite email", "close this tab",
-    "open whatsapp and message Kabir", "search for flights to tokyo", "fill in this form", "go back a page",
+    "open whatsapp and message Kabir", "fill in this form", "go back a page",
 ], [
-    "open google calendar in chrome", "reply to the thread about the battery issue", "pause the music",
+    "reply to the thread about the battery issue", "pause the music",
     "message zoya that the gym is closed today", "write a todo app in python",
 ])
 

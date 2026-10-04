@@ -99,6 +99,12 @@ FRIENDLY = {
 }
 
 
+# a long voice request that asks something of Autm ("so maybe you can remove the event…") is a request
+_ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i want you to|i need you to|for me|"
+                        r"maybe you can|you can|help me|let'?s)\b|^(?:write|open|turn|set|add|remove|delete|play|"
+                        r"show|find|start|stop|move|make|create|search|send|message|close|put|take)\b", re.I)
+
+
 # Tools Laya may pick for a request no exact phrase covered: global ones (widgets, the Mac, the new
 # domains). App actions get their own app-aware choice (_adapter_for); the agent's skills (apps,
 # clicking, typing, the terminal, answers) keep their own rungs of the ladder.
@@ -182,6 +188,8 @@ class AgentLoop:
             summary = str(e)
         except ControlError as e:
             summary = FRIENDLY.get(e.code, e.message)
+            if "Screen Recording" in (e.message or ""):          # not the Accessibility message
+                summary = "Allow Screen Recording for Autm in Privacy & Security, then try again"
             log.warning("control error: %s", e)
         except Exception:
             log.exception("task failed")
@@ -454,6 +462,8 @@ class AgentLoop:
 
     async def _sounds_like_a_request(self) -> bool:
         """Dictation guard: long voice input that isn't an instruction (e.g. you talking about Autm)."""
+        if _ADDRESSED.search(self.task) or tool_select.by_rule(self.task):
+            return True
         if len(self.task.split()) <= 12 or not self.laya.ready.is_set():
             return True
         p = await self.laya.check({"request": self.task}, prompts.LAYA_IS_INSTRUCTION)

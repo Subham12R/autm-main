@@ -217,7 +217,9 @@ class Backend:
             await self.session.send("task_queued", TaskQueued(label=label, position=position))
 
     async def run(self, port: int, parent_pid: int | None = None) -> None:
-        async with serve(self.handler, "127.0.0.1", port, process_request=self.process_request) as server:
+        # a recording carries a before / after snapshot per step: far over the 1 MB default
+        async with serve(self.handler, "127.0.0.1", port, process_request=self.process_request,
+                         max_size=64 * 1024 * 1024) as server:
             log.info("listening on 127.0.0.1:%d", port)
             if self.load_models:
                 asyncio.create_task(self.start_models())

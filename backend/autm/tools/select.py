@@ -36,7 +36,7 @@ ASK_GEMMA_TOP = 5
 FORBIDDEN = re.compile(r"^(?:(?:hey )?autm,? |please |can you |could you |and |then )*(?:send|email|e-mail|message|text|"
                        r"whatsapp|post|tweet|buy|pay|order|delete|remove|erase|uninstall|open|launch|search|google|"
                        r"write|draft|reply)\b", re.I)
-QUIET_DOMAINS = {"notch", "timer", "calendar", "reminders", "todos", "mac", "prompter", "clipboard", "music"}
+QUIET_DOMAINS = {"notch", "timer", "calendar", "reminders", "todos", "mac", "prompter", "clipboard", "music"}   # web/youtube may "search" and "open"
 QUESTION = re.compile(r"^(?:what|when|where|which|who|how|do|does|did|am|is|are|any|can i)\b|\?$", re.I)
 SHOW_ONLY = re.compile(r"\b(?:add|put|schedule|book|create|set|start|stop|cancel|remind|delete|remove)\b", re.I)
 GATE_WORDS = re.compile(
@@ -45,6 +45,10 @@ GATE_WORDS = re.compile(
     r"battery|charge|cpu|memory|ram|disk|storage|space|playing|song|track|music|usage|tokens?|limits?|"
     r"claude|codex|copilot|credits?|minutes?|hours?|today|tomorrow|tonight|screen ?time|apps?|spent|mac|laptop|"
     r"agents?|sessions?|airpods|headphones|mouse|keyboard|trackpad|earbuds|bluetooth)\b", re.I)
+
+
+_NUMBERISH = re.compile(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|"
+                        r"fifty|sixty|hundred|half|quarter|an? (?:hour|minute|second))\b", re.I)
 
 
 @dataclass
@@ -78,7 +82,7 @@ def allowed(t: Tool, task: str) -> str | None:
     m = FORBIDDEN.search(task)
     if m and t.domain in QUIET_DOMAINS and not (t.needs and re.search(t.needs, m.group(0), re.I)):   # its own verb is fine
         return "the request asks for something this tool doesn't do"
-    if t.needs and t.risk != "read" and not re.search(t.needs, task, re.I):    # a look can't do harm
+    if t.needs and not re.search(t.needs, task, re.I):
         return f"“{t.description}” needs the request to say so"
     if t.risk == "read" and t.domain in QUIET_DOMAINS and SHOW_ONLY.search(task):
         return "the request asks for a change, not a look"
@@ -161,6 +165,8 @@ async def by_gemma(gemma: Any, task: str, candidates: list[Tool], options: list[
             args = t.validate(args, require=False)
         except Exception:
             args = {}
+        if not _NUMBERISH.search(task):                    # "decrease the brightness" has no level in it
+            args = {k: v for k, v in args.items() if not isinstance(v, (int, float)) or isinstance(v, bool)}
         return Pick(t, None, "gemma", laya_probs.get(t.name, 0.0), options=options, args=args)
     return None
 

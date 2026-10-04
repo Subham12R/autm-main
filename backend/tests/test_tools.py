@@ -212,3 +212,66 @@ def test_not_teach(said):
 def test_deletes_route_to_delete(said):
     pick = select.by_rule(rules.clean(said))
     assert pick and pick.tool.name == "notch.delete"
+
+
+# from the 2026-10-05 test session
+
+@pytest.mark.parametrize("said, tool", [
+    ("can you open YT in my Safari", "web.open"), ("find me a good music in YT that I have open in Safari", "youtube.search"),
+    ("search youtube for lo-fi", "youtube.search"), ("google pizza near me", "web.search"),
+    ("can you turn off my Wi-Fi", "mac.wifi"), ("turn on my Wi-Fi", "mac.wifi"),
+    ("Minimise all the apps that I have open currently", "mac.hide_all"), ("show the desktop", "mac.hide_all"),
+])
+def test_session_requests_have_tools(said, tool):
+    pick = select.by_rule(rules.clean(said))
+    assert pick and pick.tool.name == tool
+
+
+@pytest.mark.parametrize("said", ["Move the brightness to full", "open calendar", "open notion", "open figma",
+                                  "open safari", "search for RG", "how it's going"])
+def test_session_near_misses(said):
+    pick = select.by_rule(rules.clean(said))
+    assert pick is None or pick.tool.name not in ("calendar.move_event", "web.open", "files.find")
+
+
+def test_whatsapp_text_drops_who_it_is_for():
+    from autm.agent.apps.whatsapp import message_text
+    assert message_text("hi to whoever is open") == "Hi"
+    assert message_text("see you soon in the open chat") == "See you soon"
+
+
+def test_volume_to_full_is_max():
+    from autm.agent.apps.base import parse_volume
+    assert parse_volume("can you increase my mac volume to a full").level == 100
+
+
+@pytest.mark.parametrize("said", ["it's done", "Done", "okay done", "that's all", "finish recording"])
+def test_done_phrases(said):
+    from autm.learn import teach
+    assert teach.is_done(said)
+
+
+def test_laya_pick_needs_its_words():
+    t = registry.BY_NAME["mac.mute"]
+    assert select.allowed(t, "minimise all the apps that I have open") is not None
+    assert select.allowed(registry.BY_NAME["timer.pause"], "pause the music") is not None
+    assert select.allowed(registry.BY_NAME["files.find"], "how it's going") is not None
+
+
+def test_gemma_cant_invent_numbers():
+    import re as _re
+    assert not select._NUMBERISH.search("can you decrease the brightness")
+    assert select._NUMBERISH.search("set the brightness to 40") and select._NUMBERISH.search("give me half an hour")
+
+
+def test_default_browser_aliases():
+    a = rules.AppIndex({"dia": "company.thebrowser.dia", "safari": "com.apple.Safari"})
+    assert a.find("dia browser") == ("dia", "company.thebrowser.dia")
+    assert a.find("my browser")[1] == rules.default_browser()
+
+
+def test_paraphrases_that_change_meaning_are_dropped():
+    from autm.learn.augment import keeps_meaning
+    assert not keeps_meaning("show me the notch agents", "Show me the 8 notch agents")
+    assert not keeps_meaning("Minimise all the apps", "Close all my current applications")
+    assert keeps_meaning("Minimise all the apps", "Hide every app I have open")

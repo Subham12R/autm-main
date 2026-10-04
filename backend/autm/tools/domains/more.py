@@ -95,7 +95,7 @@ TOOLS = [
     Tool("calendar.free_time", "find when I'm free on a day", free_time,
          [Param("day", description="the day as said, today if not said"),
           Param("minutes", "integer", "how long a gap is needed, if said")], risk="read",
-         needs=r"\b(?:free|open|available|gap|slot)",
+         needs=r"\b(?:free|open|available|gap|slot|squeeze|fit in|busy|room)",
          triggers=[r"^when (?:am i|are we) (?:free|available)\b.*$", r"^(?:do i have|find(?: me)?) (?:any )?(?:free time|a free slot|an? (?:\d+ minute |hour )?(?:gap|slot))\b.*$",
                    r"^(?:am i|are we) free (?:today|tomorrow|on \w+|at .+)$"],
          examples=(["when am I free today", "do I have free time tomorrow", "find me a 30 minute slot on friday",

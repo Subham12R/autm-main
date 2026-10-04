@@ -99,7 +99,7 @@ def heldout_requests(rng: random.Random) -> list[tuple[str, str | None]]:
             out.append((_fill(p, rng), t.name))
     out += [(p, None) for p in NEGATIVES[1]]
     out += [(p, None) for p in ["draft a reply to the landlord", "click the blue button", "what is a black hole",
-                                "message zoya that I'm late", "open youtube", "tell me a joke"]]
+                                "message zoya that I'm late", "tell me a joke", "skip this song"]]
     return out
 
 
@@ -156,6 +156,33 @@ async def bench_laya(laya, rng: random.Random, gemma=None) -> dict:
     return {"requests": len(cases), "tool_requests": pos, "right": pct(right, pos), "wrong_tool": pct(wrong, pos),
             "no_pick": pct(none, pos), "left_alone": pct(neg_ok, negs), "latency": lat(times),
             "wrong_examples": wrongs[:12], "missed_examples": misses[:12]}
+
+
+async def bench_session(laya, gemma) -> dict:
+    """Your own sentences from test sessions (labels with source "session", never trained on):
+    exact phrase, else Laya (+ Gemma when unsure), against what they should have done."""
+    import json as _json
+
+    from ..actor.log import data_dir
+    from ..agent import rules
+    from ..agent.loop import LAYA_TOOLS
+    from ..tools import select
+
+    cases = []
+    for f in sorted((data_dir() / "labels").glob("*.jsonl")):
+        for line in f.read_text().splitlines():
+            d = _json.loads(line)
+            if d.get("source") == "session" and d.get("expect"):
+                cases.append((d["request"], d["expect"]))
+    right, rows = 0, []
+    for said, want in cases:
+        task = rules.clean(said) or said
+        pick = select.by_rule(task) or await select.by_laya(laya, task, LAYA_TOOLS, gemma=gemma)
+        got = pick.tool.name if pick else "none"
+        ok = got == want
+        right += ok
+        rows.append({"said": said, "want": want, "got": got, "how": pick.how if pick else "-", "ok": ok})
+    return {"requests": len(cases), "right": pct(right, len(cases)), "wrong": [r for r in rows if not r["ok"]]}
 
 
 async def bench_gemma(gemma) -> dict:
@@ -268,6 +295,7 @@ async def run(adapter: str, skip_gemma: bool, seed: int) -> dict:
     if gemma:
         out["gemma"] = await bench_gemma(gemma)
     out["e2e"] = await bench_e2e(laya, gemma)
+    out["session"] = await bench_session(laya, gemma)
     return out
 
 

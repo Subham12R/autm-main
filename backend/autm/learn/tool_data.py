@@ -45,7 +45,8 @@ def labeled() -> list[tuple[str, str]]:
                 d = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if d.get("request") and d.get("expect"):
+            # what you actually said stays held out (benchmark "your session"); its paraphrases train
+            if d.get("request") and d.get("expect") and d.get("source") != "session":
                 out.append((d["request"], d["expect"]))
     return out
 
@@ -143,7 +144,7 @@ def examples(rng: random.Random, rounds: int = 3, others: int = 8) -> list[Examp
     for t in agent_tools.TOOLS:
         other += list(t.examples[0])
     other += ["message mom that I'm on my way", "play arijit singh on spotify", "next song", "pause spotify",
-              "open youtube in safari", "search google for flights to goa", "send this to priya on whatsapp",
+              "send this to priya on whatsapp",
               "thanks!", "you're awesome", "good morning", "tell me a joke", "who are you"]
     held_other = [*NEGATIVES[1], "draft a reply to the landlord", "click the blue button", "what is a black hole"]
     for split, phrases in (("train", other), ("heldout", held_other)):

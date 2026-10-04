@@ -20,18 +20,24 @@ async def _key(code: int, times: int) -> None:
 
 async def brightness(ctx: Ctx) -> str:
     """macOS has no public brightness API for other apps; the brightness keys work everywhere."""
-    level = ctx.args.get("level")
+    level = ctx.args.get("level") if re.search(r"\d", ctx.task) else None    # a number Gemma made up isn't one
     if level is None and (m := re.search(r"\b(\d{1,3})\s*(?:%|percent)", ctx.task)):
         level = int(m.group(1))
+    if re.search(r"\b(?:full|max(?:imum)?|all the way up|completely)\b", ctx.task, re.I) and not _DOWN.search(ctx.task):
+        await _key(144, 16)
+        return "Brightness full"
+    if re.search(r"\b(?:min(?:imum)?|lowest|all the way down)\b", ctx.task, re.I):
+        await _key(145, 16)
+        return "Brightness lowest"
     if level is not None:
         steps = round(max(0, min(100, int(level))) / 6.25)        # 16 steps on the keys
         await _key(145, 16)
         await _key(144, steps) if steps else None
         return f"Brightness about {int(level)}%"
     if _DOWN.search(ctx.task) and not _UP.search(ctx.task):
-        await _key(145, 16 if re.search(r"\bmin", ctx.task, re.I) else 3)
+        await _key(145, 3)
         return "Dimmer"
-    await _key(144, 16 if re.search(r"\b(?:max|full)", ctx.task, re.I) else 3)
+    await _key(144, 3)
     return "Brighter"
 
 

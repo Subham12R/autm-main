@@ -379,7 +379,12 @@ APPS = ["Safari", "Spotify", "WhatsApp", "Notes", "Ghostty", "Slack", "Finder", 
 INSTRUCTIONS = ["open spotify and play kill chori", "message archie that I'll be a bit late",
                 "close the app", "turn the volume up a bit", "search for rg in whatsapp and say hi",
                 "how big is my downloads folder", "go to the random channel in slack",
-                "can you please open safari and go to github", "skip this song", "fill in this form for me"]
+                "can you please open safari and go to github", "skip this song", "fill in this form for me",
+                "this event is done so maybe you can remove the event from calendar",
+                "write me a script that I have to say for my speech and turn the teleprompter on with that",
+                "so I have a chat window open in whatsapp just write hi there",
+                "can you see the screen my youtube is opened so find me a music there",
+                "can you open mongodb and set up a database for me"]
 CONVERSATION = ["okay so what's the main issue is that it can open apps but it cannot navigate through them",
                 "I was telling my friend about this app yesterday and she thought it was cool",
                 "yeah the meeting went fine I think we'll ship it next week",

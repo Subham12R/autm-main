@@ -80,7 +80,9 @@ TOOLS = [
          [Param("title", description="the event to move, as named", required=True),
           Param("new_time", description="the new date and time as said", required=True)],
          risk="account", needs=r"\b(?:move|reschedule|push|shift|change)",     # asks itself, with the new time
-         triggers=[r"^(?:move|reschedule|push|shift) (?:my |the )?(?P<title>.+?) (?:to|until) (?P<new_time>.+)$"],
+         triggers=[r"^(?:move|reschedule|push|shift) (?:my |the )?(?!(?:brightness|volume|window|app|file|mouse)\b)(?P<title>.+?) "
+                   r"(?:to|until) (?P<new_time>(?:.*\d.*|.*\b(?:today|tonight|tomorrow|morning|afternoon|evening|noon|"
+                   r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|later)\b.*))$"],
          examples=(["move my 3pm to 4", "reschedule the dentist to friday", "push standup to 10:30",
                     "move design review to tomorrow at 2", "shift lunch with Rahul to 1pm", "reschedule gym to tonight",
                     "move the call with mom to sunday", "push my 1:1 with Kabir to 4"],
@@ -110,7 +112,8 @@ TOOLS = [
                     "clear the plants to-do", "remove book flights from my to-do list"],
                    ["I don't need the landlord one anymore"]), spoken=True),
     Tool("timer.pause", "pause or resume a timer", pause_timer,
-         [Param("label", description="which timer, if named")], risk="local", needs=r"\b(?:pause|hold|resume|continue|unpause)",
+         [Param("label", description="which timer, if named")], risk="local",
+         needs=r"\b(?:timer|timers|countdown|clock|pomodoro|focus)\b",            # "pause the music" isn't a timer
          triggers=[r"^(?:pause|hold|resume|continue|unpause) (?:the |my )?(?:(?P<label>\w+) )?timers?$"],
          examples=(["pause the timer", "resume the timer", "pause the pasta timer", "hold my timer", "continue the timer",
                     "unpause the timer", "pause my focus timer", "resume pasta timer"], ["freeze the countdown for a sec"]),

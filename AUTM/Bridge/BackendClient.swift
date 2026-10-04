@@ -64,6 +64,7 @@ final class BackendClient {
         url.path = "/ws"
         url.queryItems = [URLQueryItem(name: "token", value: endpoint.token)]
         let t = session.webSocketTask(with: url.url!)
+        t.maximumMessageSize = 64 * 1024 * 1024          // recordings and screen text can be large
         task = t
         t.resume()
 

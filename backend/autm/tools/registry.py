@@ -12,7 +12,7 @@ import re
 from ..agent.apps import ADAPTERS
 from ..agent.apps.base import AppAdapter, Intent
 from ..agent.apps.notch import NOTCH, POLICY
-from .domains import agent, content, mac, more, organize, prompter
+from .domains import agent, content, mac, more, organize, prompter, web
 from .spec import Param, Tool
 
 P = Param
@@ -51,6 +51,12 @@ RISK: dict[str, tuple[str, str]] = {
     "mac.shortcut": ("external", "always"),
 }
 READ_KEYS = {"now_playing", "current"}
+NEEDS: dict[str, str] = {
+    "mac.volume": r"\b(?:volume|louder|quieter|loud|quiet|sound|hear|audio)",
+    "mac.mute": r"\b(?:mute|unmute|silence|sound off|sound on|kill the sound)",
+    "mac.dark_mode": r"\b(?:dark|light) ?(?:mode|theme|appearance)|\btheme\b|\bappearance\b",
+    "mac.shortcut": r"\bshortcut",
+}
 # actions that only read their regex groups (they can't parse a paraphrase themselves): when Laya
 # picked them, Gemma fills the arguments first and anything still missing is asked for
 PREFILL = {"whatsapp.message", "whatsapp.open_chat", "whatsapp.message_open"}
@@ -81,7 +87,7 @@ def _wrap(a: AppAdapter, i: Intent) -> Tool:
             _join_args(i, ("text", "when")) if i.key == "add_reminder" else i.run
     else:
         risk, confirm = RISK.get(name, ("read" if i.key in READ_KEYS else "local", "always" if i.risky else "never"))
-        needs, run = None, i.run
+        needs, run = NEEDS.get(name), i.run
     desc = i.description if a is NOTCH or a.always else f"{a.name}: {i.description}"
     return Tool(name, desc, run, PARAMS.get(name, []), risk=risk, confirm=confirm, needs=needs,
                 triggers=list(i.triggers), app=None if a.always else a, named_only=i.named_only, spoken=i.spoken,
@@ -89,7 +95,7 @@ def _wrap(a: AppAdapter, i: Intent) -> Tool:
 
 
 WRAPPED: list[Tool] = [_wrap(a, i) for a in [*ADAPTERS] for i in a.intents]
-NEW: list[Tool] = [*mac.TOOLS, *organize.TOOLS, *content.TOOLS, *more.TOOLS, *prompter.TOOLS, *agent.TOOLS]
+NEW: list[Tool] = [*mac.TOOLS, *organize.TOOLS, *content.TOOLS, *more.TOOLS, *web.TOOLS, *prompter.TOOLS, *agent.TOOLS]
 TOOLS: list[Tool] = WRAPPED + NEW
 BY_NAME: dict[str, Tool] = {t.name: t for t in TOOLS}
 BY_FN: dict[str, Tool] = {t.fn: t for t in TOOLS}

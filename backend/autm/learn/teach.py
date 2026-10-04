@@ -28,12 +28,14 @@ log = logging.getLogger("autm.teach")
 
 _TEACH = re.compile(
     r"^(?:(?:(?:turn on|enable|start|enter|begin|open|go into|switch to) )?(?:the )?(?:teach|teaching|learning|learn) mode"
-    r"|learn this|watch me|watch this|learn (?:how )?to (?P<a>.+?)|let me show you(?: how to (?P<b>.+?))?"
+    r"|learn this(?: (?:how|what) i do(?: it| this)?)?|watch (?:me|this|how i do (?:it|this))|learn (?:how )?to (?P<a>.+?)"
+    r"|let me show you(?: how to (?P<b>.+?))?"
     r"|i'?ll show you(?: how to (?P<c>.+?))?|record (?:this|a (?:new )?skill)|learn (?:a )?new skill"
     r"|(?:i want to |let me |can i |i'?ll )?teach you(?: something| a (?:new )?skill| how to (?P<d>.+?))?"
     r"|(?:start )?(?:teaching|recording) (?:a )?(?:new )?skill)[.!?]?$", re.I)
-_DONE = re.compile(r"^(?:done|i'?m done|all done|that'?s it|finished|i'?m finished|stop learning|done learning|"
-                   r"stop recording)[.!]?$", re.I)
+_DONE = re.compile(r"^(?:(?:ok(?:ay)?|so|yeah|alright),? )?(?:done|i'?m done|it'?s done|it is done|we'?re done|all done|"
+                   r"that'?s it|that'?s all|finished|i'?m finished|i'?ve finished|stop learning|done learning|stop recording|"
+                   r"finish(?: recording| learning)?|end recording)[.!]?$", re.I)
 _TRAIN = re.compile(r"^(?:practi[cs]e|train(?: yourself)?|learn from (?:my )?corrections|get better(?: at clicking)?|"
                     r"improve(?: yourself)?)[.!]?$", re.I)
 _ROLLBACK = re.compile(r"^(?:undo (?:the )?(?:last )?(?:training|learning)|roll ?back(?: (?:the )?training)?|"

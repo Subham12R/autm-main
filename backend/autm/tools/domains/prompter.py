@@ -26,6 +26,9 @@ async def write(ctx: Ctx) -> str:
     if not text:
         raise WidgetFailure("I couldn't write that script")
     await widget(ctx, "prompter", "load", text=text)
+    if re.search(r"\b(?:start|roll|run|turn (?:it |the (?:tele)?prompter )?on|on with (?:it|that))\b", ctx.task, re.I):
+        await widget(ctx, "prompter", "start")              # "…and turn the teleprompter on with that"
+        return f"Your script is ready and rolling: {len(text.split())} words"
     return f"Your script is ready: {len(text.split())} words, about {max(1, round(len(text.split()) / 140))} min"
 
 

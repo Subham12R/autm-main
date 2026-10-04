@@ -38,6 +38,19 @@ class RuleMatch:
     args: dict = field(default_factory=dict)
 
 
+def default_browser() -> str:
+    """The bundle id that opens https links (System Settings › Desktop & Dock › Default web browser)."""
+    p = Path.home() / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
+    try:
+        with open(p, "rb") as f:
+            for h in plistlib.load(f).get("LSHandlers", []):
+                if h.get("LSHandlerURLScheme") == "https" and h.get("LSHandlerRoleAll"):
+                    return h["LSHandlerRoleAll"]
+    except Exception:
+        pass
+    return "com.apple.safari"
+
+
 class AppIndex:
     """Installed apps: lowercase name -> bundle id. Built once at startup (~100 ms)."""
 
@@ -72,6 +85,12 @@ class AppIndex:
         key = re.sub(r"\s+(?:app|application)$", "", key).strip(" .!?")
         if not key:
             return None
+        if key in ("browser", "web browser", "internet", "default browser"):     # "open my browser"
+            bid = default_browser()
+            name = next((n for n, b in self.apps.items() if b == bid), "browser")
+            return name, bid
+        if key.endswith(" browser") and (found := self.find(key[: -len(" browser")])):   # "dia browser"
+            return found
         if key in self.apps:
             return key, self.apps[key]
         squashed = {n.replace(" ", "").replace("'", ""): n for n in self.apps}
@@ -165,6 +184,7 @@ def clean(text: str) -> str:
     """Drop wake words, fillers and politeness so rules see the command itself:
     'Okay, so can you open a ghostie terminal for me' -> 'open a ghostie terminal'."""
     t = _FILLER.sub("", text.strip()).strip()
+    t = re.sub(r"\byt\b", "YouTube", t, flags=re.I)             # people say "YT"
     t = _TRAILING.sub("", t).strip()
     t = _TODO_SPOKEN.sub(lambda m: m.group(1) + " to-do", t)       # dictation writes "to do"
     return t.rstrip(".!?").strip() if t.endswith((".", "!", "?")) and not t.endswith("...") else t

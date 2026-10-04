@@ -39,6 +39,7 @@ OPEN_CHAT = [r"^(?:open|go to|show)\s+(?:my\s+|the\s+)?(?:chat|conversation|mess
              r"^(?:open|go to)\s+(?!(?:him|her|them|me|it|this person)\b)(?P<name>[\w .'-]{1,40}?)(?:'s)?\s+chat$"]
 # to whoever's chat is open: "message him that …", "send see you at 6", "type hi and send it"
 MESSAGE_OPEN = [r"^(?:message|text|tell)\s+(?:him|her|them)\s+(?:that\s+|saying\s+)?(?P<text>.+)$",
+                r"^(?:.*\bchat\b.*\bopen\b.*?,\s*)?(?:just\s+)?(?:write|type|send|say)\s+(?P<text>.+?)\s+(?:there|in (?:that|the|this) chat|to (?:them|him|her))$",
                 r"^type\s+(?P<text>.+?)\s+and\s+send(?:\s+it)?$",
                 r"^(?:send|say|reply|write back)\s+(?:him\s+|her\s+|them\s+)?(?:a message\s+)?(?:saying\s+|that\s+)?(?P<text>.+)$"]
 
@@ -68,8 +69,14 @@ def name_score(wanted: str, label: str) -> float:
     return max(difflib.SequenceMatcher(None, w, l).ratio(), difflib.SequenceMatcher(None, w, words[0]).ratio()) * 0.9
 
 
+_TO_OPEN_CHAT = re.compile(
+    r"\s+(?:to\s+(?:whoever|whomever|the person|the chat|the one)(?:'s|\s+is|\s+that's)?\s*(?:open|opened)?|"
+    r"(?:in|to)\s+(?:the\s+)?(?:open|opened|current)\s+chat|in\s+(?:this|that|the)\s+chat|there|here)\s*$", re.I)
+
+
 def message_text(raw: str) -> str:
-    t = re.sub(r"\s+on\s+whatsapp$", "", raw.strip(), flags=re.I).strip(" \"“”'")
+    t = re.sub(r"\s+(?:on|in)\s+whatsapp$", "", raw.strip(), flags=re.I)
+    t = _TO_OPEN_CHAT.sub("", t).strip(" \"“”'")            # "hi to whoever is open" -> "hi"
     return t[:1].upper() + t[1:] if t else t
 
 
