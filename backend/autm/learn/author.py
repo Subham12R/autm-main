@@ -152,12 +152,19 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
 
 
 async def paraphrases(gemma: Any, text: str, n: int = PARAPHRASES) -> list[str]:
+    out: list[str] = []
     try:
-        d = await gemma.generate_json("paraphrase", f"Instruction: {text}\nHow many: {n}", max_tokens=300)
-        out = [str(p).strip() for p in d.get("phrases", []) if str(p).strip()]
+        raw = (await gemma.generate("paraphrase", f"Instruction: {text}\nHow many: {n}", max_tokens=700)).text
+        try:
+            from ..models.gemma import parse_json
+            out = [str(p).strip() for p in parse_json(raw).get("phrases", []) if str(p).strip()]
+        except ValueError:
+            # cut off mid-list (or fenced): keep the complete quoted sentences
+            out = [q.strip() for q in re.findall(r'"([^"\n]{4,240})"', raw) if q.strip().lower() != "phrases"]
+            if not out:
+                log.warning("paraphrase failed: %r", raw[:120])
     except Exception as e:
         log.warning("paraphrase failed: %s", e)
-        out = []
     seen, uniq = set(), []
     for p in [text] + out:
         if p.lower() not in seen:
