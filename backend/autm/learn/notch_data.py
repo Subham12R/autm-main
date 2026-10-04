@@ -180,7 +180,7 @@ NEGATIVES = ([
     "text Arjun I'm running 10 minutes late", "find the calendar invite email", "close this tab",
     "open whatsapp and message Kabir", "fill in this form", "go back a page",
 ], [
-    "reply to the thread about the battery issue", "pause the music",
+    "reply to the thread about the battery issue", "go to the next slide",
     "message zoya that the gym is closed today", "write a todo app in python",
 ])
 

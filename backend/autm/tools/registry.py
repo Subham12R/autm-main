@@ -12,7 +12,7 @@ import re
 from ..agent.apps import ADAPTERS
 from ..agent.apps.base import AppAdapter, Intent
 from ..agent.apps.notch import NOTCH, POLICY
-from .domains import agent, content, google, mac, more, organize, page, prompter, web
+from .domains import agent, content, google, mac, media, more, organize, page, prompter, web
 from .spec import Param, Tool
 
 P = Param
@@ -56,6 +56,13 @@ NEEDS: dict[str, str] = {
     "mac.mute": r"\b(?:mute|unmute|silence|sound off|sound on|kill the sound)",
     "mac.dark_mode": r"\b(?:dark|light) ?(?:mode|theme|appearance)|\btheme\b|\bappearance\b",
     "mac.shortcut": r"\bshortcut",
+    # app actions Laya picks inside an app must say what they do ("create a playlist" isn't "play")
+    "spotify.play": r"\b(?:play|resume|start|continue|unpause)\b", "music.play": r"\b(?:play|resume|start|continue|unpause)\b",
+    "spotify.pause": r"\b(?:pause|stop|halt)\b", "music.pause": r"\b(?:pause|stop|halt)\b",
+    "spotify.next": r"\b(?:next|skip)\b", "music.next": r"\b(?:next|skip)\b",
+    "spotify.previous": r"\b(?:previous|back|last|before)\b", "spotify.shuffle": r"\bshuffle\b",
+    "spotify.liked": r"\b(?:liked|likes|saved|favou?rite)", "music.favourites": r"\b(?:liked|loved|favou?rite)",
+    "spotify.search": r"\b(?:play|put on|listen|search)\b", "spotify.volume": r"\b(?:volume|louder|quieter|turn)",
 }
 # actions that only read their regex groups (they can't parse a paraphrase themselves): when Laya
 # picked them, Gemma fills the arguments first and anything still missing is asked for
@@ -95,7 +102,7 @@ def _wrap(a: AppAdapter, i: Intent) -> Tool:
 
 
 WRAPPED: list[Tool] = [_wrap(a, i) for a in [*ADAPTERS] for i in a.intents]
-NEW: list[Tool] = [*mac.TOOLS, *organize.TOOLS, *content.TOOLS, *more.TOOLS, *web.TOOLS, *google.TOOLS, *page.TOOLS, *prompter.TOOLS, *agent.TOOLS]
+NEW: list[Tool] = [*media.TOOLS, *mac.TOOLS, *organize.TOOLS, *content.TOOLS, *more.TOOLS, *web.TOOLS, *google.TOOLS, *page.TOOLS, *prompter.TOOLS, *agent.TOOLS]
 TOOLS: list[Tool] = WRAPPED + NEW
 BY_NAME: dict[str, Tool] = {t.name: t for t in TOOLS}
 BY_FN: dict[str, Tool] = {t.fn: t for t in TOOLS}

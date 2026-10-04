@@ -17,14 +17,38 @@ async def agenda(ctx: Ctx) -> str:
     return await widget(ctx, "calendar", "show", at=at)
 
 
+_VAGUE = re.compile(r"^(?:the |my |this |that )?(?:event|meeting|appointment|it|thing|call|one)s?$", re.I)
+
+
 async def move_event(ctx: Ctx) -> str:
-    title = await arg(ctx, "title", "the event to move, as named")
-    when = await arg(ctx, "new_time", "the new date and time as said")
-    if not title or not when:
-        raise WidgetFailure("Which event, and when should it move to?")
-    ev = parse_event(f"x {when}")
-    if ev.start is None:
-        raise WidgetFailure(f"When should “{title}” move to?")
+    import json
+    title = (ctx.args.get("title") or "").strip()
+    if not title or _VAGUE.match(title):                    # "move the event from today's calendar": which one?
+        day_ev = parse_event(f"x {ctx.task}")
+        reply = await widget(ctx, "calendar", "remove", at=day_ev.start.timestamp() if day_ev.start else None, value="find")
+        try:
+            found = json.loads(reply)
+        except json.JSONDecodeError:
+            raise WidgetFailure(reply)
+        if not found:
+            raise WidgetFailure("I don't see an event to move")
+        labels = [f"{f['title']} · {f['when']}" if f.get("when") else f["title"] for f in found[:4]]
+        pick = found[0] if len(found) == 1 else None
+        if pick is None:
+            answer = await ctx.ask("Which event?", labels)
+            if answer not in labels:
+                raise WidgetFailure("Okay, I left your calendar as it was")
+            pick = found[labels.index(answer)]
+        title = pick["title"]
+    # the new time has to be said ("… to friday at 3"); "from today's" is where it is, not where it goes
+    m = re.search(r"\b(?:to|until|till)\s+(?P<when>.+)$", ctx.task, re.I)
+    when = ctx.args.get("new_time") if m else None
+    when = when or (m.group("when") if m else None)
+    if not when or (ev := parse_event(f"x {when}")).start is None:
+        answer = await ctx.ask(f"When should “{title}” move to?", ["Tomorrow", "Next week"])
+        ev = parse_event(f"x {answer}") if answer else None
+        if ev is None or ev.start is None:
+            raise WidgetFailure("Okay, I left it where it was")
     detail = ev.start.strftime("%a %-d %b") + ("" if ev.all_day else ev.start.strftime(", %-I:%M %p"))
     if not await ctx.confirm(f"Move “{title}”?", detail):          # moving touches your synced calendar
         raise WidgetFailure("Okay, I left it where it was")

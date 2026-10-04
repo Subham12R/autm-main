@@ -76,6 +76,9 @@ TOOLS = [
                     "what's my ip address", "run git status", "how many files are on my desktop", "largest files in documents",
                     "show the last five commits"], ["is my downloads folder getting huge"])),
     Tool("answer.chat", "answer a general question in words (no action)", answer, risk="read",
+         triggers=[r"^(?:so |hey |hi |hello |yo |oh |ok(?:ay)? )*(?:how(?:'s| is| are)? (?:it going|you(?: doing)?|things|everything|"
+                   r"your day|life)|how it'?s going|what'?s up|who are you|what (?:can|do) you do|what are you|"
+                   r"thank(?:s| you)(?: so much)?|good (?:morning|night|evening|afternoon)|hi|hello|hey)(?: autm| autumn| there)?[.!?]*$"],
          needs=r"^(?:what|who|why|how|when|where|which|explain|tell me|define|is|are|can|does|do)\b",
          examples=(["what is the capital of france", "explain how a notch works", "why is the sky blue",
                     "who wrote hamlet", "define entropy", "how do magnets work", "tell me a fun fact", "what's 15% of 80"],

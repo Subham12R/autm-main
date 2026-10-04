@@ -73,8 +73,37 @@ def _tsv(rows: list[list[str]]) -> str:
     return "\n".join("\t".join(c.replace("\t", " ").replace("\n", " ") for c in r) for r in rows)
 
 
+_BLANK = re.compile(r"\b(?:blank|empty|new)\b", re.I)
+_CONTENT = re.compile(r"[:\d]|\b(?:of|for|with|tracking|track|listing|list|about|budget|expense|expanse|plan)\b", re.I)
+
+
+async def _rename(ctx: Ctx, name: str) -> bool:
+    """Click the file's title ("Untitled spreadsheet" / "Untitled document") and type the new one."""
+    tree = await ctx.control.get_tree("frontmost", max_depth=40, max_nodes=900)
+    found = []
+
+    def walk(nodes):
+        for n in nodes:
+            label = " ".join(x for x in (n.label, n.title, n.value) if x)
+            if re.search(r"untitled (?:spreadsheet|document)|^rename$", label, re.I) and n.kind in ("field", "text", "button", None):
+                found.append(n)
+            walk(n.children)
+    walk(tree.nodes)
+    if not found:
+        return False
+    await ctx.control.click(found[0].id)
+    await asyncio.sleep(0.4)
+    await ctx.control.key("cmd+a")
+    await ctx.control.type_text(name)
+    await ctx.control.key("return")
+    return True
+
+
 async def sheets_create(ctx: Ctx) -> str:
     what = ctx.args.get("contents") or ctx.task
+    if _BLANK.search(ctx.task) and not _CONTENT.search(re.sub(r"\b(?:blank|empty|new|google|sheets?|spreadsheet)\b", "", ctx.task, flags=re.I)):
+        await _open("https://sheets.new", await _browser(ctx.args.get("browser")))
+        return "Opened a blank spreadsheet"
     await ctx.progress("Working out the table")
     title, rows = await _table(ctx, what)
     await ctx.progress("Opening a new sheet")
@@ -84,9 +113,21 @@ async def sheets_create(ctx: Ctx) -> str:
     await asyncio.sleep(1.5)                                   # the grid takes a moment after the title
     await ctx.progress("Filling it in")
     await _paste(ctx, _tsv(rows))
-    if title:
-        await ctx.control.key("escape")
+    await ctx.control.key("escape")
+    if title and await _rename(ctx, title):
+        return f"Made “{title}” with {len(rows)} rows"
     return f"Made a sheet with {len(rows)} rows" + (f": {title}" if title else "")
+
+
+async def rename_file(ctx: Ctx) -> str:
+    name = await arg(ctx, "name", "the new name")
+    if not name:
+        raise WidgetFailure("What should it be called?")
+    if not re.search(r"sheets|docs|spreadsheet|document", await _front_title(), re.I):
+        raise WidgetFailure("Open the sheet or doc first")
+    if not await _rename(ctx, name.strip(" .\"'")):
+        raise WidgetFailure("I couldn't find its title to rename")
+    return f"Renamed it {name}"
 
 
 async def sheets_fill(ctx: Ctx) -> str:
@@ -151,7 +192,10 @@ TOOLS = [
          [Param("contents", description="what goes in the sheet, as said (columns, rows, values)", required=True),
           Param("browser", description="the browser, if named")], risk="local",
          needs=r"\b(?:sheet|sheets|spreadsheet|table|excel)",
-         triggers=[r"^(?:make|create|start|open|build|set up)(?: me)? (?:a |an )?(?:new )?(?:google )?(?:sheet|sheets|spreadsheet|excel sheet|table)\b.+$"],
+         triggers=[r"^(?:make|create|start|open|build|set up)(?: me)? (?:a |an )?(?:new )?(?:google )?(?:sheet|sheets|spreadsheet|excel sheet|table)\b.+$",
+                   r"^(?:make|create|start|build|set up)(?: me)? (?:a |an )?(?:new |blank |empty )?(?P<contents>[\w' -]{2,40}?) (?:google )?(?:sheet|spreadsheet|tracker)(?: in google sheets)?$",
+                   r"^(?:open|go to) (?:google )?sheets? (?:and|then|,) (?:just )?(?:make|create|start|build) .+$",
+                   r"^(?:make|create|open) (?:a |an )?(?:new |blank |empty )(?:google )?(?:sheet|spreadsheet)$"],
          examples=(["make a google sheet of my expenses: rent 20000, food 8000, travel 3000",
                     "create a spreadsheet with the 12 months and a column for savings",
                     "make a sheet tracking my workouts this week", "create a google sheet for the team's tasks with owner and due date",
@@ -163,12 +207,20 @@ TOOLS = [
          [Param("contents", description="what to fill in, as said", required=True)], risk="local",
          needs=r"\b(?:fill|put|add|enter|type|write)\b.*\b(?:sheet|spreadsheet|cells?|column|rows?)",
          triggers=[r"^(?:fill|populate) (?:this|the|my) (?:sheet|spreadsheet|table|column|cells?)\b.+$",
+                   r"^.*\b(?:in|into|on) (?:the |this |my )?(?:current |open |opened |untitled |new )+(?:google )?(?:sheet|spreadsheet)\b.*$",
                    r"^(?:put|enter|add|type) .+ (?:in|into) (?:this|the) (?:sheet|spreadsheet|column|cells?)$"],
          examples=(["fill this sheet with the 12 months", "populate the column with the days of the week",
                     "fill the sheet with my expenses: rent 20000, food 8000", "put the numbers 1 to 10 in this column",
                     "fill this table with five sample customers", "enter the planets in this column",
                     "add the team names into this sheet", "fill this spreadsheet with a weekly schedule"],
                    ["drop the quarter totals into the cells I selected"]), spoken=True),
+    Tool("files.rename", "rename the Google Sheet or Doc that's open", rename_file,
+         [Param("name", description="the new name", required=True)], risk="local", needs=r"\b(?:name|rename|call|title)",
+         triggers=[r"^(?:name|rename|call|title|retitle) (?:the |this |my )?(?:spread)?(?:sheet|doc|document|file)(?: to| as)? (?P<name>.+)$",
+                   r"^(?:change|set) (?:the |this )?(?:spread)?(?:sheet|doc|document|file)(?:'s)? (?:name|title) to (?P<name>.+)$"],
+         examples=(["name the spreadsheet expenses", "rename this sheet to october budget", "call the doc launch plan",
+                    "rename the document to meeting notes", "title the sheet job tracker", "change the sheet name to expenses",
+                    "rename the file to q4 report", "name this doc trip plan"], ["the sheet should be called groceries"])),
     Tool("docs.write", "write a new Google Doc about something", docs_write,
          [Param("about", description="what the document is about, as said", required=True),
           Param("browser", description="the browser, if named")], risk="local", needs=r"\b(?:doc|docs|document)",

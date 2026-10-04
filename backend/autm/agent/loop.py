@@ -101,6 +101,10 @@ FRIENDLY = {
 }
 
 
+# tools whose phrases cover a whole multi-part request themselves ("open dia and search …")
+WHOLE_FLOW_TOOLS = {"sheets.create", "sheets.fill", "docs.write", "gmail.draft", "web.search", "web.open",
+                    "media.new_playlist", "prompter.write", "youtube.search"}
+
 # a long voice request that asks something of Autm ("so maybe you can remove the event…") is a request
 _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i want you to|i need you to|for me|"
                         r"maybe you can|you can|help me|let'?s)\b|^(?:write|open|turn|set|add|remove|delete|play|"
@@ -110,8 +114,9 @@ _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i wan
 # Tools Laya may pick for a request no exact phrase covered: global ones (widgets, the Mac, the new
 # domains). App actions get their own app-aware choice (_adapter_for); the agent's skills (apps,
 # clicking, typing, the terminal, answers) keep their own rungs of the ladder.
+# Browser keys (back, close tab...) only make sense with a browser in front: _in_browser picks them.
 LAYA_TOOLS = [t for t in tool_registry.TOOLS
-              if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer")]
+              if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer", "browser")]
 
 
 class AgentFailure(Exception):
@@ -224,13 +229,9 @@ class AgentLoop:
             return "workflow", {"workflow": found[0], "params": found[1]}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
             return "chain", {"parts": parts}
-        if page_tools.PAGE_REF.search(self.task) and len(self.task.split()) <= 10:
-            try:
-                front = await asyncio.wait_for(asyncio.shield(prefetch), 1.5)
-            except Exception:
-                front = None
-            if front is not None and front.app.lower() in web_tools.BROWSERS:   # "play the first song" on that page
-                return "tool", self._tool_args(tool_select.Pick(tool_registry.BY_NAME["page.pick"], None, "rule", 1.0))
+        self._prefetch = prefetch
+        if pick := await self._in_browser():                  # "play the first song", "go back", "close this tab"
+            return "tool", self._tool_args(pick)
         if pick := tool_select.by_rule(self.task):          # a tool's exact phrase ("show my calendar")
             return "tool", self._tool_args(pick)
         if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
@@ -297,8 +298,44 @@ class AgentLoop:
             if conflict := _verb_conflict(self.task, t):
                 log.info("adapter choice rejected: the request says %r, %r doesn't", conflict, t.description)
                 return None
+            if why := tool_select.allowed(t, self.task):
+                log.info("adapter choice %s refused by policy: %s", t.name, why)
+                return None
             return tool_select.Pick(t, None, "laya", d.confidence, options=list(options))
         return None
+
+    async def _in_browser(self) -> tool_select.Pick | None:
+        """With a browser in front, short requests about the page act on it: a result ("play the first
+        song", "play it"), a browser key (back, reload, close tab, scroll), or a search in that browser."""
+        t = self.task
+        words = len(t.split())
+        cmd = page_tools.browser_command(t) if words <= 6 else None
+        ref = words <= 10 and (page_tools.PAGE_REF.search(t) or page_tools.PLAY_IT.match(t))
+        here = (page_tools.SEARCH_HERE.match(t) if words <= 12 and not tool_select.by_rule(t)
+                and not tool_select.CONJ.search(t) else None)
+        if not (cmd or ref or here):
+            return None
+        front = ""
+        try:                                                  # the tree already on its way, if it's quick
+            tree = await asyncio.wait_for(asyncio.shield(self._prefetch), 0.4) if self._prefetch else None
+            front = (tree.app or "").lower() if tree is not None else ""
+        except Exception:
+            pass
+        if not front:
+            try:                                              # else ask macOS: ~50 ms, not the whole tree
+                front = (await osa.run('tell application "System Events" to get bundle identifier of first process '
+                                       'whose frontmost is true')).lower()
+            except Exception:
+                return None
+        if front not in web_tools.BROWSERS:
+            return None
+        if cmd:
+            return tool_select.Pick(tool_registry.BY_NAME[cmd[0]], None, "rule", 1.0)
+        if ref:
+            return tool_select.Pick(tool_registry.BY_NAME["page.pick"], None, "rule", 1.0)
+        query = here.group("query")
+        name = "youtube.search" if re.search(r"\b(?:video|videos|song|music|youtube|yt)\b", query, re.I) else "web.search"
+        return tool_select.Pick(tool_registry.BY_NAME[name], None, "rule", 1.0, args={"query": query})
 
     def _tool_args(self, pick: tool_select.Pick) -> dict:
         if hasattr(self, "trace"):
@@ -319,7 +356,12 @@ class AgentLoop:
         if task is self.task and (m := rules.match(task, self.apps)) and m.skill == "compound":
             return []
         parts = tool_select.clauses(task)
-        if not parts:
+        whole = tool_select.by_rule(rules.clean(task) or task)
+        # a flow tool's phrase covering the whole request wins ("open google sheets and make a budget sheet"),
+        # unless what it caught still has a next step in it ("… and then play the second one")
+        if not parts or (whole and whole.tool.name in WHOLE_FLOW_TOOLS
+                         and not any(re.search(r"\b(?:and then|then|and (?:play|open|click))\b", str(v), re.I)
+                                     for v in whole.args.values())):
             return []
 
         def known(c: str) -> bool:                            # a tool, an app rule or an app action

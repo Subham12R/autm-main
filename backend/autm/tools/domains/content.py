@@ -169,7 +169,7 @@ KINDS = list(_KINDS)
 TOOLS = [
     Tool("music.seek", "jump to a point in the song, or skip forward or back", seek,
          [Param("position", description="a time like 1:30, or 'forward 30 seconds' / 'back 10 seconds'")],
-         risk="local", needs=r"\b(?:skip|jump|forward|back|rewind|seek|go to|\d:\d)",
+         risk="local", needs=r"\b(?:second|seconds|sec|secs|minute|minutes|min|mins|\d:\d\d)\b",   # a time, not "skip this song"
          # a real amount of time, so "go back a page" stays a click
          triggers=[r"^(?:skip|jump|go|fast) (?:forward|ahead|back) (?P<position>(?:\d+|a|an|one|five|ten|fifteen|twenty|thirty) ?(?:seconds?|secs?|minutes?|mins?))$",
                    r"^rewind (?P<position>(?:\d+|a|an|ten|fifteen|twenty|thirty) ?(?:seconds?|secs?|minutes?|mins?))$",

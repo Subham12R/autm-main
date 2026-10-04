@@ -73,7 +73,8 @@ def parse_volume(text: str) -> VolumeChange:
     """'increase the volume' / 'turn it down a bit' / 'volume to 40%' / 'max volume'."""
     t = text.lower()
     if re.search(r"\b(?:max(?:imum)?|full) (?:volume|sound)\b|\bvolume (?:to )?(?:the )?max(?:imum)?\b|"
-                 r"\b(?:to|at) (?:a |the )?(?:full|max(?:imum)?|100)\b|\ball the way up\b|\bcompletely (?:up|full)\b", t):
+                 r"\b(?:to|at) (?:a |the )?(?:full|max(?:imum)?|100)\b|\ball the way up\b|\bcompletely (?:up|full)\b|"
+                 r"\bvolume (?:all the way |completely )?(?:full|max(?:imum)?)\b", t):
         return VolumeChange(level=100)
     by = re.search(r"\bby (\d{1,3})\s*(?:%|percent)?", t)
     to = re.search(r"\b(?:to|at)\s+(\d{1,3})\s*(?:%|percent)?\b|\bvolume\s+(\d{1,3})\b|\b(\d{1,3})\s*(?:%|percent)", t)

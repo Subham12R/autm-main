@@ -20,6 +20,8 @@ def test_every_tool_is_declared_properly():
         assert t.description and t.risk
         assert set(d["parameters"]["required"]) <= set(d["parameters"]["properties"]), t.name
     for t in registry.NEW:                        # new tools carry their own training phrasings
+        if t.domain == "browser":                 # browser keys: picked only with a browser in front, by rule
+            continue
         train, held = t.examples
         assert len(train) >= 8 and len(held) >= 1, t.name
 

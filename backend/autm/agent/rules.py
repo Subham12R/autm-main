@@ -99,6 +99,10 @@ class AppIndex:
         starts = [n for n in self.apps if n.startswith(key)]
         if len(starts) == 1:
             return starts[0], self.apps[starts[0]]
+        named = [n for n in self.apps if len(n) >= 4 and re.search(rf"\b{re.escape(n)}\b", key)]
+        if named:                                             # "the music in spotify" -> Spotify
+            best = max(named, key=len)
+            return best, self.apps[best]
         return self._fuzzy(key)
 
     def _fuzzy(self, key: str) -> tuple[str, str] | None:

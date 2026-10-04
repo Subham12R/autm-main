@@ -177,7 +177,13 @@ async def bench_session(laya, gemma) -> dict:
     right, rows = 0, []
     for said, want in cases:
         task = rules.clean(said) or said
-        pick = select.by_rule(task) or await select.by_laya(laya, task, LAYA_TOOLS, gemma=gemma)
+        pick = select.by_rule(task)
+        if pick is None:                                   # the Mac-wide actions' own phrases, as the app checks them
+            from ..agent.apps import ADAPTERS
+            from ..tools import registry
+            pick = next((select.Pick(registry.for_intent(i), m, "rule", 1.0) for a in ADAPTERS if a.always
+                         for i in a.intents if (m := i.trigger(a.strip_mention(task)))), None)
+        pick = pick or await select.by_laya(laya, task, LAYA_TOOLS, gemma=gemma)
         got = pick.tool.name if pick else "none"
         ok = got == want
         right += ok

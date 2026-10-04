@@ -270,7 +270,8 @@ async def add_event(ctx: Ctx) -> str:
 _DELETE_FILLER = re.compile(
     r"\b(?:delete|remove|erase|clear|cancel|wipe|get rid of|the|my|an?|this|that|event|events|meeting|meetings|"
     r"appointment|appointments|reminder|reminders|from|in|on|off|calendar|reminders list|please|for me|called|named|"
-    r"today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next|this week|at \S+|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b",
+    r"today|tonight|tomorrow|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next|this week|at \S+|"
+    r"\d{1,2}(?::\d{2})?\s*(?:am|pm))(?:'s|’s)?(?=\W|$)",
     re.I)
 
 
@@ -473,7 +474,7 @@ POLICY: dict[str, Policy] = {
     "add_todo": Policy("local", needs=_ADD + r"|\b(?:to-?do|todo|list)\b"),
     "complete_todo": Policy("local", needs=r"\b(?:check|tick|cross|mark|done|finished|completed?)\b"),
     "add_reminder": Policy("account", "if_inferred", r"\bremind|\breminder|" + _ADD),
-    "stop_timers": Policy("local", needs=r"\b(?:stop|cancel|clear|kill|end|turn off)\b"),
+    "stop_timers": Policy("local", needs=r"\b(?:timer|timers|countdown|alarm|pomodoro)\b"),
     "start_timer": Policy("local", needs=r"\b(?:timer|countdown|minutes?|mins?|seconds?|hours?)\b"),
     "show_timers": Policy("read"), "show_weather": Policy("read"), "show_reminders": Policy("read"),
     "show_todos": Policy("read"), "show_calendar": Policy("read"), "show_music": Policy("read"),
