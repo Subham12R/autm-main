@@ -34,6 +34,8 @@ MIN_TRAIN = 6          # hard-labelled training examples needed to bother
 MIN_HELDOUT = 2
 REPLAY_AGREE = 0.95    # the new head must still agree with the old one on general questions
 LOSS_GAIN = 0.98       # equal held-out accuracy counts as better only with >= 2% lower loss
+ACC_NOISE = 0.001      # held-out accuracy this much lower is noise...
+CLEAR_LOSS_GAIN = 0.95 # ...when the loss is at least 5% lower
 CONFIDENT_MARGIN = 0.10  # replay questions count toward agreement only if the old model's top answer led by this
 
 
@@ -204,6 +206,11 @@ def accept(base: dict, new: dict) -> tuple[bool, str]:
         return True, f"held-out accuracy {base['acc']:.0%} -> {new['acc']:.0%}"
     if new["acc"] == base["acc"] and new["loss"] < base["loss"] * LOSS_GAIN:
         return True, f"same accuracy ({new['acc']:.0%}), loss {base['loss']:.3f} -> {new['loss']:.3f}"
+    # per-example accuracy is mostly easy "no" answers and moves by noise; a clearly better-calibrated
+    # head that is no worse than ~1 example in 1000 counts (the benchmark decides before it's used)
+    if new["acc"] >= base["acc"] - ACC_NOISE and new["loss"] < base["loss"] * CLEAR_LOSS_GAIN:
+        return True, (f"held-out accuracy {base['acc']:.1%} -> {new['acc']:.1%} (within noise), "
+                      f"loss {base['loss']:.3f} -> {new['loss']:.3f}")
     return False, f"no better on held-out ({base['acc']:.0%} -> {new['acc']:.0%})"
 
 
