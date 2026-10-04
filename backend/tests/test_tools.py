@@ -315,3 +315,42 @@ async def test_play_the_first_song_on_the_open_page():
     await AgentLoop(s, laya, FakeGemma(), APPS, control=c, decisions=NullLog()).run("play the second song")
     assert ("click", "l5") in c.calls                       # second distinct result, not a new search
     assert s.finished().ok and "Rainy night jazz" in s.finished().summary
+
+
+def test_flows_are_well_formed():
+    from autm.learn.flows import FLOWS, labels
+    assert len({f.id for f in FLOWS}) == len(FLOWS)
+    for f in FLOWS:
+        assert f.train and f.heldout, f.id
+        for tool, _ in f.steps:
+            assert tool in registry.BY_NAME, (f.id, tool)
+    rows = labels()
+    assert rows and all(r["expect"] in registry.BY_NAME for r in rows)
+    # held-out phrasings never become training labels
+    held = {h.lower() for f in FLOWS for h in f.heldout}
+    assert not any(r["request"].lower() in held for r in rows)
+
+
+@pytest.mark.parametrize("said, tool", [
+    ("make a google sheet of my expenses: rent 20000, food 8000", "sheets.create"),
+    ("fill this sheet with the 12 months", "sheets.fill"), ("write a google doc about our launch plan", "docs.write"),
+    ("email priya that the report is ready", "gmail.draft"), ("directions to the airport", "maps.directions"),
+    ("open google and search best laptops", "web.search"), ("open dia and search for flights to goa", "web.search"),
+    ("take me to my gmail", "web.open"),
+])
+def test_companion_phrases(said, tool):
+    pick = select.by_rule(rules.clean(said))
+    assert pick and pick.tool.name == tool
+
+
+@pytest.mark.parametrize("said", ["write an email about my calendar", "open whatsapp and search for RG",
+                                  "take me to the airport"])
+def test_companion_near_misses(said):
+    pick = select.by_rule(rules.clean(said))
+    assert pick is None or pick.tool.name not in ("gmail.draft", "web.search", "web.open")
+
+
+def test_ordinals_are_not_durations():
+    from autm.tools.domains.page import PAGE_REF
+    assert PAGE_REF.search("play the first song") and PAGE_REF.search("open the second result")
+    assert not PAGE_REF.search("write me a 30 second teleprompter script") and not PAGE_REF.search("set a 2 second timer")

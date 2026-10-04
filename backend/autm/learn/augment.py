@@ -35,7 +35,7 @@ def sources(folder: Path) -> list[Path]:
     return [p for p in sorted(folder.glob("*.jsonl")) if not p.name.endswith(".paraphrases.jsonl")]
 
 
-async def run(n: int) -> None:
+async def run(n: int, only: str | None = None) -> None:
     from ..actor.log import data_dir
     from ..models.base import ModelWorker
     from ..models.gemma import GemmaWriter
@@ -45,6 +45,8 @@ async def run(n: int) -> None:
     gemma = GemmaWriter(ModelWorker())
     await gemma.ensure_loaded()
     for src in sources(folder):
+        if only and only not in src.name:
+            continue
         out = src.with_name(src.stem + ".paraphrases.jsonl")
         rows = []
         for line in src.read_text().splitlines():
@@ -55,6 +57,9 @@ async def run(n: int) -> None:
             for p in (await paraphrases(gemma, said, n))[1:]:          # [0] is the original
                 if keeps_meaning(said, p):
                     rows.append({"request": p, "expect": d["expect"], "source": "paraphrase", "of": said})
+        if not rows and out.exists() and out.stat().st_size:
+            print(f"{src.name}: no paraphrases this time (Gemma failed?); kept the old {out.name}")
+            continue
         out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
         print(f"{src.name}: {len(rows)} paraphrases -> {out.name}")
 
@@ -62,8 +67,9 @@ async def run(n: int) -> None:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--n", type=int, default=8)
+    ap.add_argument("--file", default=None, help="only label files whose name contains this")
     args = ap.parse_args(argv)
-    asyncio.run(run(args.n))
+    asyncio.run(run(args.n, args.file))
 
 
 if __name__ == "__main__":
