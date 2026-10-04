@@ -80,6 +80,20 @@ enum HubSnapshot {
         state.hubShown = true
         state.tab = .weather
         await save("hub-laya-answer")
+        // the learning glow, over a stand-in desktop
+        let glowHost = NSHostingView(rootView: ZStack {
+            LinearGradient(colors: [Color(white: 0.86), Color(white: 0.72)], startPoint: .top, endPoint: .bottom)
+            GlowEdges(visible: true)
+        })
+        glowHost.frame = CGRect(x: 0, y: 0, width: 960, height: 600)
+        window.setContentSize(glowHost.frame.size)
+        window.contentView = glowHost
+        try? await Task.sleep(for: .seconds(1.2))
+        glowHost.layoutSubtreeIfNeeded()
+        if let rep = glowHost.bitmapImageRepForCachingDisplay(in: glowHost.bounds) {
+            glowHost.cacheDisplay(in: glowHost.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("learning-glow.png"))
+        }
         NSApp.terminate(nil)
     }
 }

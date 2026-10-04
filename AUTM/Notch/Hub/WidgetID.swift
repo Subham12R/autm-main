@@ -2,7 +2,7 @@ import Foundation
 
 /// One tab of the notch hub. Raw values match the protocol's `WidgetKind`, so Laya can name them.
 enum WidgetID: String, CaseIterable, Identifiable, Codable {
-    case home, ask, prompter, music, weather, calendar, todos, reminders, coding, usage, system, batteries, screentime, timers
+    case home, ask, prompter, skills, music, weather, calendar, todos, reminders, coding, usage, system, batteries, screentime, timers
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum WidgetID: String, CaseIterable, Identifiable, Codable {
         case .home: "Autm"
         case .ask: "Ask Autm"
         case .prompter: "Teleprompter"
+        case .skills: "Skills"
         case .music: "Now Playing"
         case .weather: "Weather"
         case .calendar: "Calendar"
@@ -35,6 +36,7 @@ enum WidgetID: String, CaseIterable, Identifiable, Codable {
         case .home: "square.grid.2x2.fill"
         case .ask: "sparkles"
         case .prompter: "text.line.first.and.arrowtriangle.forward"
+        case .skills: "record.circle"
         case .music: "music.note"
         case .weather: "cloud.sun.fill"
         case .calendar: "calendar"

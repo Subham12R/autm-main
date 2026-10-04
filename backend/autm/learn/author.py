@@ -124,10 +124,13 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
         log.warning("author fell back to a draft: %s", e)
         d = _fallback(steps, hint)
 
-    name = str(d.get("name") or hint or "my skill").strip()[:60]
+    # the name you gave wins over Gemma's ("learn how to email the weekly report")
+    name = str(hint or d.get("name") or "my skill").strip()[:60]
     params = {str(k): str(v) for k, v in (d.get("params") or {}).items() if re.fullmatch(r"\w+", str(k))}
     triggers = [str(t).strip() for t in d.get("triggers") or [] if str(t).strip()][:8] or [name]
     triggers = [t for t in triggers if set(re.findall(r"\{(\w+)\}", t)) <= set(params)] or [name]
+    if hint and hint.lower() not in (t.lower() for t in triggers):
+        triggers = [hint] + triggers[:7]                    # saying its name runs it
     gsteps = d.get("steps") if isinstance(d.get("steps"), list) else []
     for i, (ws, _) in enumerate(steps):
         g = gsteps[i] if i < len(gsteps) and isinstance(gsteps[i], dict) else {}

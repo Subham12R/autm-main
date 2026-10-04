@@ -50,7 +50,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             case .working: .systemGreen
             case .learning: .systemRed
         }
-        item.button?.image = Self.mascot(tint: tint)
+        item.button?.image = Self.mascot(tint: tint, sleepy: look == .paused)
         item.button?.alphaValue = look == .paused ? 0.45 : 1
         item.button?.toolTip = switch look {
             case .idle: "Autm"
@@ -60,21 +60,48 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
-    /// A rounded blob with two eyes; template (adapts to the menu bar) unless tinted.
-    private static func mascot(tint: NSColor?) -> NSImage {
+    /// The mascot itself: its soft pebble body (the white agent's radii, smoothed like BlobView)
+    /// with the two slanted pill eyes cut out. Template (adapts to the menu bar) unless tinted;
+    /// eyes shut to slits while paused.
+    private static func mascot(tint: NSColor?, sleepy: Bool = false) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
-            let body = NSBezierPath(roundedRect: NSRect(x: 2, y: 3, width: 14, height: 12), xRadius: 6, yRadius: 6)
+            let c = CGPoint(x: 9, y: 9)
             (tint ?? .black).setFill()
-            body.fill()
+            pebble(center: c, radius: 7.9).fill()
             NSGraphicsContext.current?.compositingOperation = .destinationOut
-            for x in [6.0, 10.5] {
-                NSBezierPath(ovalIn: NSRect(x: x, y: 8, width: 2, height: 3)).fill()
+            for dx in [-2.7, 2.5] {
+                let t = NSAffineTransform()
+                t.translateX(by: c.x + dx, yBy: c.y + 0.4)
+                t.rotate(byDegrees: -10)
+                let w = 2.0, h = sleepy ? 1.1 : 5.0
+                let eye = NSBezierPath(roundedRect: NSRect(x: -w / 2, y: -h / 2, width: w, height: h),
+                                       xRadius: w / 2, yRadius: min(w, h) / 2)
+                eye.transform(using: t as AffineTransform)
+                eye.fill()
             }
             return true
         }
         image.isTemplate = tint == nil
         return image
+    }
+
+    private static func pebble(center c: CGPoint, radius r: CGFloat) -> NSBezierPath {
+        let coarse = AgentStyle.all[0].radii.map { 1 - (1 - $0) * 0.55 }
+        let n = coarse.count, samples = 64
+        let path = NSBezierPath()
+        for i in 0..<samples {
+            let u = Double(i) / Double(samples) * Double(n)
+            let k = Int(u), f = u - Double(k)
+            let p0 = coarse[(k - 1 + n) % n], p1 = coarse[k % n], p2 = coarse[(k + 1) % n], p3 = coarse[(k + 2) % n]
+            let v = 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f
+                           + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f)
+            let a = Double(i) / Double(samples) * 2 * .pi + 0.35          // a slight tilt, like the notch blob
+            let pt = CGPoint(x: c.x + CGFloat(cos(a) * v) * r, y: c.y + CGFloat(sin(a) * v) * r)
+            i == 0 ? path.move(to: pt) : path.line(to: pt)
+        }
+        path.close()
+        return path
     }
 
     // MARK: menu

@@ -64,10 +64,13 @@ nonisolated enum ScreenCapture {
     }
 
     static func shot(target: ScreenshotTarget, scale: Double) async throws -> Shot {
-        guard CGPreflightScreenCaptureAccess() else {
+        // ask ScreenCaptureKit itself: CGPreflight stays "no" until a relaunch even after you allow it
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        } catch {
             throw Actions.Failure(code: .permissionDenied, message: "Screen Recording isn't allowed for Autm")
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let filter: SCContentFilter
         let frame: CGRect
         var app = ""

@@ -145,7 +145,14 @@ struct NotchView: View {
                 .animation(Theme.textSwap, value: state.subtitle)
             }
             Spacer(minLength: 8)
-            BlobView(style: state.agent, size: 44, state: state.blob, paused: !state.expanded)
+            if state.learning {
+                Button("Done") { hub.finishLearning() }
+                    .buttonStyle(.rich(.emerald, size: .small))
+                    .help("Stop recording and learn it (or say “done”)")
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            } else {
+                BlobView(style: state.agent, size: 44, state: state.blob, paused: !state.expanded)
+            }
         }
         .animation(Theme.textSwap, value: state.task?.app?.bundleID)
         .animation(Theme.textSwap, value: state.isVoiceActive)

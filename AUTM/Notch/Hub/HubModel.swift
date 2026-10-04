@@ -21,6 +21,9 @@ final class HubModel {
     /// The mic is the teleprompter's while it follows your voice (the wake word pauses).
     @ObservationIgnored var onPrompterMic: ((Bool) -> Void)?
     @ObservationIgnored private var pinnedBeforePrompter: Bool?
+    /// Taught skills (from the backend's settings info) and asking for a fresh list.
+    @ObservationIgnored var skills: () -> [SkillInfo] = { [] }
+    @ObservationIgnored var refreshSkills: () -> Void = {}
 
     /// Ask Autm: the conversation (Gemma answers questions; actions run as tasks).
     private(set) var chat: [ChatLine] = []
@@ -74,6 +77,7 @@ final class HubModel {
         case .usage: Task { await usage.refreshIfNeeded() }
         case .coding: Task { await coding.refresh() }
         case .batteries: system.refreshDevices()
+        case .skills: refreshSkills()
         case .ask, .timers, .screentime, .prompter: break
         }
     }
@@ -139,6 +143,10 @@ final class HubModel {
             system.sample()                                      // CPU needs two samples
             return system.summary
         case .prompter: return prompter.summary
+        case .skills:
+            refreshSkills()
+            let n = skills().count
+            return n == 0 ? "No skills yet. Press record to teach one" : "\(n) skill\(n == 1 ? "" : "s") you taught me"
         case .todos: return todos.summary
         case .timers: return timers.summary
         case .usage:
@@ -342,6 +350,26 @@ final class HubModel {
         default:
             return (false, "I can't do that in \(tab.title) yet")
         }
+    }
+
+    // MARK: skills (teach by showing)
+
+    var learning: Bool { state.learning }
+
+    /// The Record button: same as saying "learn this" / "learn how to <name>".
+    func startLearning(name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        send?(.userTask(UserTask(text: name.isEmpty ? "learn this" : "learn how to \(name)", source: .text)))
+    }
+
+    /// The Done button: same as saying "done".
+    func finishLearning() {
+        send?(.userTask(UserTask(text: "done", source: .text)))
+    }
+
+    func runSkill(_ skill: SkillInfo) {
+        guard let trigger = skill.triggers.first(where: { !$0.contains("{") }) ?? skill.triggers.first else { return }
+        send?(.userTask(UserTask(text: trigger, source: .text)))
     }
 
     // MARK: teleprompter

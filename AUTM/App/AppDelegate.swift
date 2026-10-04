@@ -14,7 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settingsModel = SettingsModel()
     private lazy var settingsWindow = SettingsWindow(model: settingsModel, voice: voiceSettings, hub: notch.hubSettings)
     private var statusMenu: StatusMenu?
-    private let speaker = Speaker()
+    private lazy var speaker = Speaker(settings: voiceSettings)
+    private var watchingGlow: WatchingGlow?
+    /// A question is being read out; listening for the answer starts when it's done.
+    private var speakingPrompt = false
     private var devBoard: NSWindow?
 
     /// The Swift demo drives the notch without Python (debug builds only).
@@ -44,11 +47,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.hub.openSettings = { [settingsWindow] in settingsWindow.show() }
         bridge.onWidget = { [hub = notch.hub] in await hub.handle($0) }
         notch.hub.onPrompterMic = { [weak self] held in self?.voice.holdMic(held) }
+        notch.hub.skills = { [settingsModel] in settingsModel.info?.skills ?? [] }
+        notch.hub.refreshSkills = { [settingsModel] in settingsModel.perform(.refresh) }
+        watchingGlow = WatchingGlow(state: notch.state)
         bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
-        bridge.onSpeak = { [speaker, notch] text in
-            // never over your own voice, and only if you want spoken answers
-            guard notch.hubSettings.speakAnswers, !notch.state.isVoiceActive else { return }
+        bridge.onSpeak = { [speaker, notch, voiceSettings] text in
+            // never over your own voice, and only if you want Autm to talk back
+            guard voiceSettings.talkBack != .off, !notch.state.isVoiceActive else { return }
             speaker.say(text)
+        }
+        bridge.onFinished = { [weak self] ok, summary in
+            // "Everything": say what happened, for requests you spoke (unless the answer was just said)
+            guard let self, voiceSettings.talkBack == .everything, bridge.lastTaskByVoice,
+                  !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastSpoke) > 3,
+                  let summary, !summary.isEmpty else { return }
+            speaker.say(ok ? summary : "That didn't work. \(summary)")
+        }
+        bridge.onPromptText = { [weak self] text in
+            guard let self, voiceSettings.talkBack == .everything, bridge.lastTaskByVoice else { return }
+            speakingPrompt = true
+            speaker.say(text) { [weak self] in          // then listen for "approve" / the answer
+                guard let self, speakingPrompt else { return }
+                speakingPrompt = false
+                voice.listenForReply()
+            }
         }
         notch.state.onListening = { [speaker] in speaker.stop() }
         bridge.onSettingsInfo = { [settingsModel] in settingsModel.received($0) }
@@ -65,8 +87,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             notch.reveal()
             if !uiOnly { voice.start() }      // ⌥Space only once the notch is live
-            bridge.onPrompt = { [weak self] in self?.voice.listenForReply() }
-            bridge.onPromptClosed = { [weak self] in self?.voice.stopReplyListening() }
+            bridge.onPrompt = { [weak self] in
+                guard let self, !speakingPrompt else { return }     // starts after the question is read
+                voice.listenForReply()
+            }
+            bridge.onPromptClosed = { [weak self] in
+                if self?.speakingPrompt == true { self?.speakingPrompt = false; self?.speaker.stop() }
+                self?.voice.stopReplyListening()
+            }
             voice.onStop = { [weak self] all in self?.bridge.stopTask(all: all) }
         }
         #if DEBUG

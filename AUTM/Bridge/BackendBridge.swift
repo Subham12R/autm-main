@@ -23,6 +23,12 @@ final class BackendBridge {
     var onChatReply: ((ChatReply) -> Void)?
     /// `speak`: read a short answer aloud.
     var onSpeak: ((String) -> Void)?
+    /// A task finished (ok, summary): the speaker says it in "Everything" mode.
+    var onFinished: ((Bool, String?) -> Void)?
+    /// A question or approval is showing: its words, for saying it out loud.
+    var onPromptText: ((String) -> Void)?
+    /// The request running now was spoken (push-to-talk, wake word), not typed.
+    private(set) var lastTaskByVoice = false
     /// After ⌥Esc, refuse desktop actions until you give a new task (spec 11).
     private var stopped = false
 
@@ -62,7 +68,10 @@ final class BackendBridge {
     }
 
     func send(_ message: Message) {
-        if case .userTask = message { stopped = false }    // a new request lifts the stop
+        if case .userTask(let t) = message {               // a new request lifts the stop
+            stopped = false
+            lastTaskByVoice = t.source == .voice
+        }
         client.send(message)
     }
 
@@ -92,6 +101,7 @@ final class BackendBridge {
             completion(approved)
         }
         state.pendingConfirm = request
+        onPromptText?(prompt)
         onPrompt?()
         // unanswered approvals expire as "no", like the backend assumes; a late tap can't act on a stale step
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { request.resolve(false) }
@@ -109,6 +119,7 @@ final class BackendBridge {
             completion(text, source)
         }
         state.pendingAsk = request
+        onPromptText?(question)
         onPrompt?()
     }
 
@@ -144,7 +155,10 @@ final class BackendBridge {
         case .taskFinished(let f):
             state.pendingConfirm?.resolve(false)
             state.pendingAsk?.resolve("", .text)
-            if !(stopped && !state.isWorking) { feed.finished(ok: f.ok, summary: f.summary) }
+            if !(stopped && !state.isWorking) {
+                feed.finished(ok: f.ok, summary: f.summary)
+                onFinished?(f.ok, f.summary)
+            }
 
         case .ask(let a):
             ask(a.question, suggestions: a.suggestions ?? []) { [client] text, source in

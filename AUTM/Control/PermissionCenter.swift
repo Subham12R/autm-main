@@ -16,7 +16,10 @@ final class PermissionCenter {
         observers.append(handler)
     }
 
-    init() { refresh() }
+    init() {
+        refresh()
+        Task { await ScreenAccess.probe(); refresh() }       // allowed earlier, before this launch
+    }
 
     func status(_ p: Permission) -> Permission.Status { statuses[p] ?? .notDetermined }
 
@@ -36,6 +39,7 @@ final class PermissionCenter {
 
     func request(_ p: Permission) {
         if p == .screenRecording { requestedScreenRecording = true }
+        defer { if p == .screenRecording { Task { await ScreenAccess.probe(); refresh() } } }
         p.request()
         refresh()
     }
@@ -51,6 +55,7 @@ final class PermissionCenter {
         poll?.cancel()
         poll = Task { [weak self] in
             while !Task.isCancelled {
+                if self?.status(.screenRecording) != .granted { await ScreenAccess.probe() }
                 self?.refresh()
                 try? await Task.sleep(for: .seconds(seconds))
             }

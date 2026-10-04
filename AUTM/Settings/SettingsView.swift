@@ -54,7 +54,7 @@ struct SettingsView: View {
             case .notch: "What the open notch shows, and how Autm answers"
             case .usage: "Claude, Codex and Copilot, read on this Mac"
             case .voice: "Talking to Autm"
-            case .models: "Laya decides, Gemma writes. Both run on this Mac"
+            case .models: "Reflex decides, Mind writes and reads. Both run on this Mac"
             case .skills: "Things you taught Autm by showing it once"
             case .privacy: "What Autm keeps, and how to make it forget"
             case .shortcuts: "Keys that work from any app"
@@ -309,12 +309,7 @@ private struct NotchPage: View {
                 Toggle("", isOn: $hub.liveActivities).toggleStyle(GlassToggleStyle())
             }
         }
-        GlassSection(title: "Answers", footer: "Questions you type in Ask Autm are answered by Gemma on this Mac.") {
-            GlassRow(title: "Speak answers",
-                     detail: "Ask out loud (“what’s the weather”) and Autm opens the widget and says the answer") {
-                Toggle("", isOn: $hub.speakAnswers).toggleStyle(GlassToggleStyle())
-            }
-        }
+
     }
 }
 
@@ -354,7 +349,7 @@ private struct CalendarPage: View {
                 .init(value: 15, title: "15 min before", symbol: "clock.arrow.circlepath"),
             ])
         }
-        GlassSection(title: "Access", footer: "Autm adds events only when you ask, and asks first if it had to guess the time. It never deletes them.") {
+        GlassSection(title: "Access", footer: "Autm adds events only when you ask, and asks first if it had to guess the time. It deletes one only when you ask, and always shows you which first.") {
             GlassRow(title: "Calendar", detail: Self.status(.event), symbol: "calendar")
             RowDivider()
             GlassRow(title: "Reminders", detail: Self.status(.reminder), symbol: "checklist")
@@ -439,6 +434,7 @@ private struct VoicePage: View {
                 Toggle("", isOn: $voice.paused).toggleStyle(GlassToggleStyle())
             }
         }
+        TalkBackSections(voice: voice)
         GlassSection(title: "Answering by voice") {
             GlassRow(title: "Approve or deny out loud",
                      detail: "When Autm asks before a risky step, say “approve” or “no”. No wake word needed")
@@ -455,9 +451,10 @@ private struct ModelsPage: View {
             if let models = model.info?.models {
                 ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
                     if i > 0 { RowDivider() }
-                    GlassRow(title: m.name,
-                             detail: m.name == "Laya" ? "Decides what to click. Always loaded" : "Writes text. Loads when needed",
-                             symbol: m.name == "Laya" ? "scope" : "text.cursor") {
+                    GlassRow(title: ModelName.display(m.name),
+                             detail: m.name == "Laya" ? "Decides and acts: which tool, what to click. Always loaded"
+                                : "Writes, answers and reads your screen. Loads when needed",
+                             symbol: m.name == "Laya" ? "bolt.fill" : "sparkles") {
                         HStack(spacing: 8) {
                             RowValue(text: m.sizeBytes > 0
                                      ? ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file)
@@ -476,7 +473,7 @@ private struct ModelsPage: View {
 
         GlassSection(title: "Training",
                      footer: "Every time Autm practices, it keeps the new version only if it got better.") {
-            GlassRow(title: "Laya version in use") {
+            GlassRow(title: "Reflex version in use") {
                 StatusChip(text: model.info?.trainingVersion ?? "Original", color: Glass.text)
             }
             RowDivider()
@@ -489,13 +486,13 @@ private struct ModelsPage: View {
         }
 
         GlassSection(title: "Storage") {
-            GlassRow(title: "Remove Gemma’s download", detail: "Frees disk space. It downloads again when needed") {
+            GlassRow(title: "Remove Mind’s download", detail: "Frees disk space. It downloads again when needed") {
                 Button("Remove…") { confirmRemove = true }
                     .buttonStyle(.rich(.rose, size: .small))
                     .disabled((model.info?.models.first { $0.name == "Gemma" }?.sizeBytes ?? 0) == 0 || model.busy)
             }
         }
-        .alert("Remove Gemma’s download?", isPresented: $confirmRemove) {
+        .alert("Remove Mind’s download?", isPresented: $confirmRemove) {
             Button("Remove", role: .destructive) { model.perform(.removeGemma) }
             Button("Cancel", role: .cancel) {}
         }
@@ -592,7 +589,7 @@ private struct PrivacyPage: View {
         GlassSection(title: "Start over",
                      footer: "Everything Autm keeps is in its data folder, readable only by you. Nothing is uploaded.") {
             GlassRow(title: "Forget everything learned",
-                     detail: "Deletes taught skills and training. Laya goes back to its original version") {
+                     detail: "Deletes taught skills and training. Reflex goes back to its original version") {
                 Button("Forget…") { confirmForget = true }
                     .buttonStyle(.rich(.rose, size: .small))
             }
@@ -631,7 +628,7 @@ private struct ShortcutsPage: View {
             RowDivider()
             GlassRow(title: "“learn this” … “done”", detail: "Teach a skill by doing it once")
             RowDivider()
-            GlassRow(title: "“practice” · “roll back the training”", detail: "Train Laya on your corrections, or undo that")
+            GlassRow(title: "“practice” · “roll back the training”", detail: "Train Reflex on your corrections, or undo that")
         }
     }
 }
@@ -651,7 +648,7 @@ private struct AboutPage: View {
                 StatusChip(text: "Version \(SettingsModel.version)", color: Glass.text)
                 StatusChip(text: "Build \(SettingsModel.shortSHA)", color: Glass.text)
             }
-            Text("An on-device agent in your notch.\nSpeech, Laya and Gemma all run on this Mac.")
+            Text("An on-device agent in your notch.\nSpeech, Reflex and Mind all run on this Mac.")
                 .font(.system(size: 12.5))
                 .tracking(-0.1)
                 .foregroundStyle(Glass.muted)
@@ -695,5 +692,17 @@ private struct Toast: View {
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: message)
+    }
+}
+
+
+/// The models by what they do, not their model names (Laya, Gemma stay internal).
+enum ModelName {
+    static func display(_ name: String) -> String {
+        switch name {
+        case "Laya": "Reflex"
+        case "Gemma": "Mind"
+        default: name
+        }
     }
 }

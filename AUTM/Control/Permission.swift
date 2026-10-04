@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import CoreGraphics
+import ScreenCaptureKit
 import Speech
 
 /// One macOS privacy permission AUTM needs (spec section 10).
@@ -68,7 +69,9 @@ enum Permission: String, CaseIterable, Identifiable {
         case .accessibility:
             return AXIsProcessTrusted() ? .granted : .notDetermined
         case .screenRecording:
-            return CGPreflightScreenCaptureAccess() ? .granted : .notDetermined
+            // CGPreflight caches "no" until the app relaunches; ScreenCaptureKit works as soon as you
+            // allow it, so a successful probe (ScreenAccess) counts too
+            return CGPreflightScreenCaptureAccess() || ScreenAccess.probedGranted ? .granted : .notDetermined
         case .microphone:
             switch AVCaptureDevice.authorizationStatus(for: .audio) {
             case .authorized: return .granted
@@ -92,6 +95,7 @@ enum Permission: String, CaseIterable, Identifiable {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
             if !AXIsProcessTrustedWithOptions(options) { openSettings() }
         case .screenRecording:
+            ScreenAccess.requested = true
             if !CGRequestScreenCaptureAccess() { openSettings() }
         case .microphone:
             if currentStatus == .notDetermined {
@@ -110,5 +114,32 @@ enum Permission: String, CaseIterable, Identifiable {
 
     func openSettings() {
         NSWorkspace.shared.open(settingsURL)
+    }
+}
+
+
+/// Screen Recording, as ScreenCaptureKit sees it right now. Probed only after you asked for it
+/// (probing before that would show the system prompt on its own).
+enum ScreenAccess {
+    private static let key = "screenAccess.requested"
+    nonisolated(unsafe) private(set) static var probedGranted = false
+    nonisolated(unsafe) private static var probing = false
+
+    static var requested: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+
+    /// One SCShareableContent call: succeeds only with access.
+    static func probe() async {
+        guard !probing, !probedGranted, requested || CGPreflightScreenCaptureAccess() else { return }
+        probing = true
+        defer { probing = false }
+        do {
+            _ = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            probedGranted = true
+        } catch {
+            probedGranted = false
+        }
     }
 }
