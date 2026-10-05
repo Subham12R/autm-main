@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .protocol import Act, ActionKind, ActResult, ErrorPayload, GetScreenshot, GetTree, ScreenshotTarget, Tree
+from .protocol import (Act, ActionKind, ActResult, ErrorPayload, GetScreenshot, GetTree, ScreenshotTarget, Tree, Widget,
+                       WidgetActionKind, WidgetKind, WidgetResult, GetScreenText, ScreenText)
 
 
 class ControlError(Exception):
@@ -29,6 +30,13 @@ class Control:
         req = GetTree(app=app, max_depth=max_depth, max_nodes=max_nodes, include_menus=include_menus or None)
         reply = await self._request("get_tree", req, 6)
         assert isinstance(reply, Tree)
+        return reply
+
+    async def screen_text(self, target: str = "window", keep_image: bool = False) -> ScreenText:
+        """Eyes: OCR of the front window (or screen), placed in screen points; optionally the PNG too."""
+        req = GetScreenText(target=ScreenshotTarget(target), keep_image=keep_image or None)
+        reply = await self._request("get_screen_text", req, 42)     # the first read can load the recognizer
+        assert isinstance(reply, ScreenText)
         return reply
 
     async def screenshot(self, target: str = "window", scale: float = 1.0) -> str:
@@ -76,3 +84,14 @@ class Control:
 
     async def launch(self, bundle_id: str) -> None:
         await self.act(ActionKind.LAUNCH_APP, bundle_id=bundle_id)
+
+    async def widget(self, widget: str, action: str = "show", text: str | None = None,
+                     seconds: float | None = None, at: float | None = None, minutes: float | None = None,
+                     all_day: bool | None = None, value: str | None = None) -> WidgetResult:
+        """Open a notch widget (and change it); Swift answers in one line. Long timeout: the first
+        calendar or reminders request waits for you to allow access."""
+        req = Widget(widget=WidgetKind(widget), action=WidgetActionKind(action), text=text, seconds=seconds,
+                     at=at, minutes=minutes, all_day=all_day, value=value)
+        reply = await self._request("widget", req, 60)
+        assert isinstance(reply, WidgetResult)
+        return reply

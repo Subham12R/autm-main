@@ -209,6 +209,8 @@ async def play_result(ctx: Ctx) -> str:
 SPOTIFY = AppAdapter(
     name="Spotify",
     bundle_ids=("com.spotify.client",),
+    # "play <a song>" means Spotify unless another app is named or in front
+    claims=(r"^play\s+(?!(?:the\s+)?(?:video|movie|game|it|this|that)\b)\S.{2,}$",),
     intents=[
         Intent("liked", "play my liked songs", liked, [r"\b(liked|saved|favou?rite) songs\b", r"\bmy likes\b"]),
         Intent("pause", "pause the music", pause, [r"^(pause|stop)( (the )?(music|song|spotify|playback))?$"]),
@@ -220,7 +222,10 @@ SPOTIFY = AppAdapter(
                [r"\bplay the (?:top|first) (?:search )?result\b"]),
         Intent("search", "play a particular song, artist, album or playlist", search_and_play,
                [r"\bplay (?P<query>(?!my liked|liked|music\b|spotify\b|a song\b|songs?\b|some(?:thing| music)\b"
-                r"|it$|this$|that$|the (?:song|track|music)$|(?:this|that) (?:song|track)$).+?)(?: on spotify)?$"]),
+                r"|it$|this$|that$|the (?:song|track|music)$|(?:this|that) (?:song|track)$).+?)(?: on spotify)?$",
+                # "put on arijit singh (in spotify)": same as play, never "put on dark mode" (needs a name after it)
+                r"^put on (?!(?:dark|light|do not|dnd|focus|a timer|the timer|my |the )\b)(?P<query>[\w'&.-]+(?: [\w'&.-]+){0,6}?)"
+                r"(?: (?:on|in) spotify)?$"]),
         # after "play …", so "play X in full sound" plays X. Only when you say "Spotify": plain
         # "volume up" is the Mac's volume, even with Spotify in front
         Intent("volume", "change Spotify's own volume", volume, [VOLUME_TRIGGER], named_only=True),

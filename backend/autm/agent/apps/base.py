@@ -22,17 +22,31 @@ class Ctx:
     confirm: Callable[[str, str | None], Awaitable[bool]]
     progress: Callable[[str], Awaitable[None]]
     control: Any = None                # autm.control.Control, for intents that finish the job in the UI
+    how: str = "rule"                  # how the intent was picked: "rule" (exact phrase) or "laya" (classified)
+    args: dict = field(default_factory=dict)   # typed arguments (tool call); checked before regex groups
+    fill: Callable[[], Awaitable[dict]] | None = None   # asks Gemma for the tool's arguments (native tool call)
+    skill: Callable[[str, dict], Awaitable[str]] | None = None   # the agent's own handlers ("look", "open_app"...)
+    speak: bool = False                                  # set by a tool whose summary is an answer to read aloud
 
     def group(self, name: str) -> str | None:
+        if self.args.get(name) not in (None, ""):
+            return str(self.args[name]).strip(" .!?\"'“”")
         if self.match and name in self.match.groupdict():
             value = self.match.group(name)
             return value.strip(" .!?\"'“”") if value else None
         return None
 
     async def param(self, name: str, describe: str) -> str | None:
-        """A parameter from the trigger, else pulled out of the request by Gemma."""
+        """A parameter from the trigger or the tool call, else Gemma fills the tool's arguments
+        (one structured call for all of them), else the older free-form fill."""
         if value := self.group(name):
             return value
+        if self.fill is not None:
+            self.args.update({k: v for k, v in (await self.fill()).items() if v not in (None, "")})
+            self.fill = None                          # one call per task
+            if value := self.group(name):
+                return value
+            return None
         d = await self.gemma.generate_json(
             "fill", f"Request: {self.task}\n\nFields:\n{name}: {describe}", max_tokens=60)
         value = str(d.get(name) or "").strip()
@@ -58,7 +72,9 @@ class VolumeChange:
 def parse_volume(text: str) -> VolumeChange:
     """'increase the volume' / 'turn it down a bit' / 'volume to 40%' / 'max volume'."""
     t = text.lower()
-    if re.search(r"\b(?:max(?:imum)?|full) (?:volume|sound)\b|\bvolume (?:to )?(?:the )?max(?:imum)?\b", t):
+    if re.search(r"\b(?:max(?:imum)?|full) (?:volume|sound)\b|\bvolume (?:to )?(?:the )?max(?:imum)?\b|"
+                 r"\b(?:to|at) (?:a |the )?(?:full|max(?:imum)?|100)\b|\ball the way up\b|\bcompletely (?:up|full)\b|"
+                 r"\bvolume (?:all the way |completely )?(?:full|max(?:imum)?)\b", t):
         return VolumeChange(level=100)
     by = re.search(r"\bby (\d{1,3})\s*(?:%|percent)?", t)
     to = re.search(r"\b(?:to|at)\s+(\d{1,3})\s*(?:%|percent)?\b|\bvolume\s+(\d{1,3})\b|\b(\d{1,3})\s*(?:%|percent)", t)
@@ -92,6 +108,7 @@ class Intent:
     triggers: list[str] = field(default_factory=list)     # regexes, matched case-insensitively
     risky: bool = False                                    # always confirm first
     named_only: bool = False                               # only when the app is named ("spotify volume up")
+    spoken: bool = False                                   # read the summary aloud for voice requests
 
     def trigger(self, text: str) -> re.Match | None:
         for pattern in self.triggers:

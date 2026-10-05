@@ -27,14 +27,21 @@ HEADER = "NavigationBar_HeaderViewButton"
 # "message/text/tell Archie that …", "send a message to Archie saying …", "send 'on my way' to Archie"
 MESSAGE = [
     r"^(?:send\s+(?:a\s+)?(?:whatsapp\s+)?(?:message|msg|text)\s+to|message|msg|text|tell|ping|whatsapp)\s+"
-    r"(?P<name>.+?)(?:\s+on\s+whatsapp)?\s*[,:]?\s+(?:that|saying|to say|and say|and tell (?:him|her|them)(?: that)?)\s+"
+    r"(?!(?:him|her|them|me|it|this person)\b)(?P<name>.+?)(?:\s+on\s+whatsapp)?\s*[,:]?\s+(?:that|saying|to say|and say|and tell (?:him|her|them)(?: that)?)\s+"
     r"(?P<text>.+)$",
-    r"^send\s+(?:a\s+)?(?:message\s+)?(?:saying\s+)?[\"“'](?P<text>.+?)[\"”']\s+to\s+(?P<name>.+?)(?:\s+on\s+whatsapp)?$",
-    r"^(?:message|msg|text|tell|ping)\s+(?P<name>[\w .'-]{1,40}?)(?:\s+on\s+whatsapp)?\s*:\s*(?P<text>.+)$",
+    r"^send\s+(?:a\s+)?(?:message\s+)?(?:saying\s+)?[\"“'](?P<text>.+?)[\"”']\s+to\s+(?!(?:him|her|them|me|it|this person)\b)(?P<name>.+?)(?:\s+on\s+whatsapp)?$",
+    r"^(?:message|msg|text|tell|ping)\s+(?!(?:him|her|them|me|it|this person)\b)(?P<name>[\w .'-]{1,40}?)(?:\s+on\s+whatsapp)?\s*:\s*(?P<text>.+)$",
     # speech punctuates: "message Archie? It will be a bit late" / "text Sam. Running late"
-    r"^(?:message|msg|text|tell|ping)\s+(?P<name>[\w'-]+(?:\s+[\w'-]+){0,2})(?:\s+on\s+whatsapp)?\s*[?.!,]\s+(?P<text>.+)$",
+    r"^(?:message|msg|text|tell|ping)\s+(?!(?:him|her|them|me|it|this person)\b)(?P<name>[\w'-]+(?:\s+[\w'-]+){0,2})(?:\s+on\s+whatsapp)?\s*[?.!,]\s+(?P<text>.+)$",
 ]
-OPEN_CHAT = [r"^(?:open|go to|show)\s+(?:my\s+|the\s+)?(?:chat|conversation|messages)\s+with\s+(?P<name>.+?)(?:\s+on\s+whatsapp)?$"]
+OPEN_CHAT = [r"^(?:open|go to|show)\s+(?:my\s+|the\s+)?(?:chat|conversation|messages)\s+with\s+(?!(?:him|her|them|me|it|this person)\b)(?P<name>.+?)(?:\s+on\s+whatsapp)?$",
+             r"^(?:search|find|look)\s+(?:for\s+|up\s+)?(?!(?:him|her|them|me|it|this person)\b)(?P<name>[\w .'-]{1,40}?)(?:'s chat)?(?:\s+(?:on|in)\s+whatsapp)?$",
+             r"^(?:open|go to)\s+(?!(?:him|her|them|me|it|this person)\b)(?P<name>[\w .'-]{1,40}?)(?:'s)?\s+chat$"]
+# to whoever's chat is open: "message him that …", "send see you at 6", "type hi and send it"
+MESSAGE_OPEN = [r"^(?:message|text|tell)\s+(?:him|her|them)\s+(?:that\s+|saying\s+)?(?P<text>.+)$",
+                r"^(?:.*\bchat\b.*\bopen\b.*?,\s*)?(?:just\s+)?(?:write|type|send|say)\s+(?P<text>.+?)\s+(?:there|in (?:that|the|this) chat|to (?:them|him|her))$",
+                r"^type\s+(?P<text>.+?)\s+and\s+send(?:\s+it)?$",
+                r"^(?:send|say|reply|write back)\s+(?:him\s+|her\s+|them\s+)?(?:a message\s+)?(?:saying\s+|that\s+)?(?P<text>.+)$"]
 
 _EMOJI = re.compile(r"[^\w\s'.-]", re.UNICODE)
 
@@ -62,8 +69,14 @@ def name_score(wanted: str, label: str) -> float:
     return max(difflib.SequenceMatcher(None, w, l).ratio(), difflib.SequenceMatcher(None, w, words[0]).ratio()) * 0.9
 
 
+_TO_OPEN_CHAT = re.compile(
+    r"\s+(?:to\s+(?:whoever|whomever|the person|the chat|the one)(?:'s|\s+is|\s+that's)?\s*(?:open|opened)?|"
+    r"(?:in|to)\s+(?:the\s+)?(?:open|opened|current)\s+chat|in\s+(?:this|that|the)\s+chat|there|here)\s*$", re.I)
+
+
 def message_text(raw: str) -> str:
-    t = re.sub(r"\s+on\s+whatsapp$", "", raw.strip(), flags=re.I).strip(" \"“”'")
+    t = re.sub(r"\s+(?:on|in)\s+whatsapp$", "", raw.strip(), flags=re.I)
+    t = _TO_OPEN_CHAT.sub("", t).strip(" \"“”'")            # "hi to whoever is open" -> "hi"
     return t[:1].upper() + t[1:] if t else t
 
 
@@ -170,6 +183,34 @@ async def message(ctx: Ctx) -> str:
     composer = await _wait_for(ctx, lambda es: next((e for e in es if e.identifier == COMPOSER), None))
     if composer is None:
         return f"I opened {title}, but couldn't find where to type"
+    return await _type_and_send(ctx, title, composer, text)
+
+
+async def _clear(ctx: Ctx) -> None:
+    """Remove what we typed, so a refused message doesn't sit in someone's chat as a draft."""
+    composer = next((e for e in await _elements(ctx) if e.identifier == COMPOSER), None)
+    if composer is not None and (composer.value or "").strip():
+        await ctx.control.click(composer.id)
+        await ctx.control.key("cmd+a", app=BUNDLE)
+        await ctx.control.key("delete", app=BUNDLE)
+
+
+async def message_open_chat(ctx: Ctx) -> str:
+    """Write to the chat that's open (its name comes from the header, which you can see)."""
+    if ctx.control is None:
+        return "I can't use WhatsApp from here"
+    els = await _elements(ctx)
+    header = next((e for e in els if e.identifier == HEADER and e.label), None)
+    composer = next((e for e in els if e.identifier == COMPOSER), None)
+    if header is None or composer is None:
+        return "Open a chat first, or tell me who to message"
+    text = message_text(ctx.group("text") or "")
+    if not text:
+        return "What should I say?"
+    return await _type_and_send(ctx, header.label, composer, text)
+
+
+async def _type_and_send(ctx: Ctx, title: str, composer, text: str) -> str:
     await ctx.progress(f"Writing to {title}"[:40])
     await ctx.control.click(composer.id)
     await ctx.control.type_text(text, app=BUNDLE)
@@ -180,15 +221,6 @@ async def message(ctx: Ctx) -> str:
     sent = await _wait_for(ctx, lambda es: next((True for e in es if e.identifier == COMPOSER and not (e.value or "").strip()),
                                                 None), timeout=3)
     return f"Sent to {title}" if sent else f"I pressed send for {title}; check it went through"
-
-
-async def _clear(ctx: Ctx) -> None:
-    """Remove what we typed, so a refused message doesn't sit in someone's chat as a draft."""
-    composer = next((e for e in await _elements(ctx) if e.identifier == COMPOSER), None)
-    if composer is not None and (composer.value or "").strip():
-        await ctx.control.click(composer.id)
-        await ctx.control.key("cmd+a", app=BUNDLE)
-        await ctx.control.key("delete", app=BUNDLE)
 
 
 async def open_chat(ctx: Ctx) -> str:
@@ -211,5 +243,6 @@ WHATSAPP = AppAdapter(
     intents=[
         Intent("message", "send someone a message", message, MESSAGE),
         Intent("open_chat", "open the chat with someone", open_chat, OPEN_CHAT),
+        Intent("message_open", "send a message in the chat that's open", message_open_chat, MESSAGE_OPEN),
     ],
 )

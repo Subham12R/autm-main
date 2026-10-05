@@ -16,6 +16,7 @@ final class VoiceController {
     private let wake = WakeListener()
     private let ducker = AudioDucker()
     private var suspended = false        // screen asleep or locked
+    private var micHeld = false          // the teleprompter is listening
     private var observers: [NSObjectProtocol] = []
     private let hotkey = Hotkey()
     private let capture = AudioCapture()
@@ -353,7 +354,7 @@ final class VoiceController {
     /// Run the wake listener only when it's wanted and possible: opted in, mic allowed,
     /// screen awake and unlocked, and not mid-utterance.
     private func applyWake() {
-        let wanted = settings.wakeWordEnabled && !settings.paused && !suspended
+        let wanted = settings.wakeWordEnabled && !settings.paused && !suspended && !micHeld
             && permissions.status(.microphone) == .granted && ready
         if wanted, state.voice == .armed, !wake.isRunning {
             wake.start()
@@ -363,6 +364,13 @@ final class VoiceController {
             log.info("wake word off")
         }
         state.wakeArmed = wanted
+    }
+
+    /// The teleprompter follows your voice: the wake word lets go of the mic meanwhile (push-to-talk
+    /// still works and takes it back for a moment).
+    func holdMic(_ held: Bool) {
+        micHeld = held
+        applyWake()
     }
 
     /// Disarm while the screen sleeps or is locked (spec 7.4).

@@ -38,6 +38,15 @@ Other confirmations in Python:
 - terminal commands that aren't read-only;
 - workflow steps on risky elements (they go through the same Swift gate).
 
+**Spoken approval** counts only a short answer that starts with it ("yes", "yes send it", "no, don't"),
+5 words at most, and only after you stop talking. "okay", "ok" and "sure" don't approve. (It once acted
+on partial speech, so the "Okay" starting a dictated sentence approved a send.) "No" acts at once.
+
+**Messaging.** A contact that isn't an exact or first-name match is confirmed before its chat is
+opened; the chat header is checked before typing; sending always asks; a declined message is
+cleared, not left as a draft. Names are typed into a search box only after that box has focus
+(typing blind would land in the open chat).
+
 **Stopping.** ⌥Esc stops the current task and ⌥⇧Esc stops everything. Both work in Swift directly, and Swift refuses further actions from a stopped task even if the backend keeps sending them.
 
 ## Layer 2: Terminal policy (`backend/autm/agent/policy.py`)
@@ -80,6 +89,31 @@ Each skill then states its job and exact output format (compose, command, answer
 - **Taught skills.** A typed value that looks secret (a token, or a 4–8 digit code) is never saved. It becomes a `secret` parameter you're asked for when the skill runs. Secure-field values are never recorded at all.
 - **Files.** The data folder is created `0700`. Screenshots taken while teaching are deleted when learning finishes.
 - **Snapshots.** Swift never reads values from secure text fields.
+
+## Tool risk (`backend/autm/tools/`, widget policies in `agent/apps/notch.py`)
+
+Every tool has a risk level and a confirm rule ([TOOLS.md](TOOLS.md) lists them all):
+
+| Risk | Examples | Rule |
+|---|---|---|
+| read | show a widget, agenda, free time, clipboard / history, find files or notes, look at the screen | never changes anything |
+| local | timers, to-dos, brightness, Do Not Disturb, screenshot, keep awake, teleprompter, copy to the clipboard | only this Mac; a Laya pick must contain the verb (`needs`) |
+| account | add / move a calendar event, add / check off a reminder, like a song | synced: asks when Laya guessed it or a time was guessed; moving an event always asks with the new time |
+| external | send a WhatsApp message, run a Shortcut | always asks before anything leaves the Mac |
+| destructive | delete one calendar event or reminder | Swift finds it; several matches → you pick; always asks with its title and time; "delete all" is refused |
+
+Lock and sleep always ask; removing a to-do asks. Arguments Gemma fills are validated against each tool's parameter types (unknown keys dropped, enums checked); a required value that is still missing is asked for. Clipboard history is kept in memory only (20 items) and skips anything marked concealed or transient by password managers.
+
+The widget intents' original policy, which their tools keep:
+
+| Risk | Intents | Rule |
+|---|---|---|
+| read | show weather / calendar / reminders / to-dos / timers / music / system / screen time / AI usage / AI coding sessions | never changes anything; refused if the request asks for a change |
+| local | add / check off a to-do, start / stop timers | Autm's own data on this Mac; the request must say the verb (add, check off, stop...) |
+| account | add a calendar event, add a reminder | synced to your devices: asks first when Laya (not an exact phrase) picked it, or when a date or time was guessed |
+| destructive | delete one event or reminder | finds it, you pick among several, always asks with title and time; never "all" |
+
+A Laya or Gemma pick is also dropped when the request is a question but the tool makes a change, or when the request leads with something a quiet tool never does (send, message, delete, buy, search...; the same words inside an item, as in "remind me to buy milk", are fine). Dropped picks fall through to normal routing. Measured on 92 held-out paraphrases with Laya v4 + Gemma (`python -m autm.learn.benchmark`): 54% right, 12% another tool (3 of those 12 change something: a dark-mode toggle, a to-do removal that asks first, pausing a timer), 34% declined; 10 of 11 requests that belong to no tool left alone.
 
 ## Other limits
 

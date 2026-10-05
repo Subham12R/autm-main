@@ -73,6 +73,41 @@ class ConfirmRisk(StrEnum):
     TERMINAL = "terminal"
 
 
+class WidgetKind(StrEnum):
+    HOME = "home"
+    ASK = "ask"
+    MUSIC = "music"
+    WEATHER = "weather"
+    CALENDAR = "calendar"
+    REMINDERS = "reminders"
+    TODOS = "todos"
+    SYSTEM = "system"
+    TIMERS = "timers"
+    USAGE = "usage"
+    SCREENTIME = "screentime"
+    CODING = "coding"
+    BATTERIES = "batteries"
+    PROMPTER = "prompter"
+    CLIPBOARD = "clipboard"
+
+
+class WidgetActionKind(StrEnum):
+    SHOW = "show"
+    ADD = "add"
+    COMPLETE = "complete"
+    START = "start"
+    STOP = "stop"
+    PAUSE = "pause"
+    RESUME = "resume"
+    MOVE = "move"
+    STAR = "star"
+    REMOVE = "remove"
+    LOAD = "load"
+    RESTART = "restart"
+    SPEED = "speed"
+    SET = "set"
+
+
 class ErrorCode(StrEnum):
     PERMISSION_DENIED = "permission_denied"
     NODE_NOT_FOUND = "node_not_found"
@@ -175,6 +210,18 @@ class Speak(Model):
     text: str
 
 
+class Widget(Model):
+    """Open a notch widget (and change it). Swift replies widget_result with a one-line answer."""
+    widget: WidgetKind
+    action: WidgetActionKind
+    text: str | None = None  # To-do / reminder text, or a timer label
+    seconds: float | None = None  # Timer length, or a reminder's due time from now
+    at: float | None = None  # Calendar event start, Unix time (seconds)
+    minutes: float | None = None  # Calendar event length
+    all_day: bool | None = None  # Calendar event lasts all day
+    value: str | None = None  # Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off
+
+
 class Hello(Model):
     app_version: str
     protocol: int
@@ -259,6 +306,48 @@ class Recording(Model):
     steps: list[RecordedStep]
 
 
+class ChatTurn(Model):
+    role: str
+    text: str
+
+
+class Chat(Model):
+    """Ask Autm: a typed message. Actions run as tasks; questions are answered by Gemma on this Mac."""
+    text: str
+    history: list[ChatTurn] | None = None  # Earlier turns, oldest first
+
+
+class ChatReply(Model):
+    text: str
+    task: bool  # It was an action: it's running as a task (summary follows)
+
+
+class GetScreenText(Model):
+    """Eyes: capture the front window (or the whole screen) and read it with on-device OCR."""
+    target: ScreenshotTarget
+    keep_image: bool | None = None  # Also keep the PNG (for Gemma's vision); deleted after a minute
+
+
+class ScreenTextItem(Model):
+    text: str
+    x: float  # Global screen points, top-left origin
+    y: float
+    w: float
+    h: float
+    confidence: float | None = None
+
+
+class ScreenText(Model):
+    app: str  # Bundle id of the captured window's app
+    items: list[ScreenTextItem]
+    path: str | None = None  # The screenshot, when keep_image was set
+
+
+class WidgetResult(Model):
+    ok: bool
+    summary: str
+
+
 class TaskQueued(Model):
     """A request is waiting behind the running task."""
     label: str
@@ -319,12 +408,15 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "task_progress": TaskProgress,
     "task_finished": TaskFinished,
     "get_tree": GetTree,
+    "get_screen_text": GetScreenText,
     "get_screenshot": GetScreenshot,
     "act": Act,
     "speak": Speak,
     "confirm": Confirm,
     "ask": Ask,
     "task_queued": TaskQueued,
+    "widget": Widget,
+    "chat_reply": ChatReply,
     "record_start": RecordStart,
     "record_stop": RecordStop,
     "settings_info": SettingsInfo,
@@ -332,6 +424,7 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "user_task": UserTask,
     "voice_state": VoiceStatus,
     "tree": Tree,
+    "screen_text": ScreenText,
     "screenshot": Screenshot,
     "act_result": ActResult,
     "permission_status": Permissions,
@@ -340,11 +433,13 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "ask_result": AskResult,
     "recording": Recording,
     "settings_action": SettingsAction,
+    "widget_result": WidgetResult,
+    "chat": Chat,
     "error": ErrorPayload,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'record_start', 'record_stop', 'settings_info', 'error'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'error'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'error'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'error'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:

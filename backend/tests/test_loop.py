@@ -140,7 +140,33 @@ async def test_terminal_read_only_runs_without_asking(monkeypatch):
     await loop(s, FakeLaya(route="terminal"), FakeGemma(), FakeControl([tree()])).run("how big is my downloads folder")
     assert ran == ["du -sh ~/Downloads"]
     assert not any(t == "confirm" for t, _ in s.sent)
-    assert s.finished().summary == "Your Downloads folder is 2.1 GB"
+    # short output is shown exactly as printed, with the command: nothing for Gemma to make up
+    assert s.finished().summary == "$ du -sh ~/Downloads → 2.1G	/Users/me/Downloads"
+
+
+async def test_terminal_long_output_is_summarized_with_the_command_shown(monkeypatch):
+    from autm.agent import terminal
+
+    async def fake_run(cmd, timeout=20):
+        return terminal.RunResult(0, "\n".join(f"{i}M\t/Users/me/Downloads/file{i}" for i in range(30)), False)
+
+    monkeypatch.setattr(terminal, "run", fake_run)
+    s = FakeSession()
+    await loop(s, FakeLaya(route="terminal"), FakeGemma(), FakeControl([tree()])).run("how big is my downloads folder")
+    assert s.finished().summary == "Your Downloads folder is 2.1 GB ($ du -sh ~/Downloads)"
+
+
+async def test_literal_command_skips_gemma_and_runs_in_the_visible_terminal(monkeypatch):
+    from autm.agent.rules import AppIndex
+    g = FakeGemma()
+    c = FakeControl([Tree(app="com.mitchellh.ghostty", nodes=[])])
+    s = FakeSession()
+    apps = AppIndex({"ghostty": "com.mitchellh.ghostty"})
+    await AgentLoop(s, FakeLaya(route="terminal"), g, apps, control=c, decisions=NullLog()).run(
+        "run git status in ghostty")
+    assert "command" not in g.calls                                  # exactly what you said
+    assert ("type", "git status") in c.calls and c.calls[-1] == ("key", "return")
+    assert s.finished().summary == "Ran it in Ghostty: $ git status"
 
 
 async def test_terminal_write_denied_never_runs(monkeypatch):
