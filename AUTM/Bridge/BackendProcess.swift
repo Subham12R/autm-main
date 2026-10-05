@@ -79,12 +79,14 @@ final class BackendProcess {
             try p.run()
         } catch {
             Self.log.error("failed to launch backend: \(error.localizedDescription, privacy: .public)")
+            FileLog.write("backend", "failed to launch: \(error.localizedDescription)")
             exited(-1)
             return
         }
         process = p
         launchedAt = Date()
         Self.log.info("backend launched pid \(p.processIdentifier) on port \(endpoint.port)")
+        FileLog.write("backend", "launched pid \(p.processIdentifier)")
         onLaunch?(endpoint)
     }
 
@@ -95,6 +97,7 @@ final class BackendProcess {
         let delay = min(10, pow(2, Double(failures)))                  // 1, 2, 4, 8, 10 ...
         failures += 1
         Self.log.warning("backend exited (\(status)); restarting in \(delay)s")
+        FileLog.write("backend", "exited (\(status)); restarting in \(delay)s")
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))
             self?.launch()

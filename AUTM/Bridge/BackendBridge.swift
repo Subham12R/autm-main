@@ -79,6 +79,7 @@ final class BackendBridge {
     /// to cancel, and refuse further actions until the next task. ⌥⇧Esc also clears the queue.
     func stopTask(all: Bool = false) {
         log.info("stop requested (all: \(all))")
+        FileLog.write("bridge", "stop requested (all: \(all))")
         state.pendingConfirm?.resolve(false)
         state.pendingAsk?.resolve("", .text)
         if !state.learning { stopped = true }
@@ -98,6 +99,7 @@ final class BackendBridge {
             self?.state.pendingConfirm = nil
             self?.onPromptClosed?()
             self?.log.info("confirm \(prompt, privacy: .public): \(approved ? "approved" : "denied", privacy: .public)")
+            FileLog.write("bridge", "confirm \(prompt): \(approved ? "approved" : "denied")")
             completion(approved)
         }
         state.pendingConfirm = request
@@ -128,6 +130,7 @@ final class BackendBridge {
             let reply = await ControlService.reply(to: message)
             if case .error(let e) = reply {
                 log.warning("\(message.type, privacy: .public) failed: \(e.code.rawValue, privacy: .public) \(e.message, privacy: .public)")
+                FileLog.write("bridge", "\(message.type) failed: \(e.code.rawValue) \(e.message)")
             }
             client.send(reply, replyTo: id)
         }
@@ -137,6 +140,7 @@ final class BackendBridge {
         switch env.message {
         case .helloAck(let ack):
             log.info("connected to backend \(ack.backendVersion, privacy: .public)")
+            FileLog.write("bridge", "connected to backend \(ack.backendVersion)")
             state.backendConnected = true
 
         case .uiState(let ui):
@@ -218,6 +222,7 @@ final class BackendBridge {
             onSpeak?(s.text)
         case .error(let e):
             log.warning("backend error \(e.code.rawValue, privacy: .public): \(e.message, privacy: .public)")
+            FileLog.write("bridge", "backend error \(e.code.rawValue): \(e.message)")
 
         case .hello, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
              .confirmResult, .cancelTask, .askResult, .recording, .settingsAction, .widgetResult, .chat, .screenText, .unknown:

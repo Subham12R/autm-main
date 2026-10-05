@@ -10,10 +10,21 @@ from .server import Backend
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, stream=sys.stderr,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    fmt = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format=fmt)
+    try:                                           # a log that lasts: <data>/logs/autm.log, 10 MB x 10
+        from logging.handlers import RotatingFileHandler
+
+        from .actor.log import data_dir
+        folder = data_dir() / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        file = RotatingFileHandler(folder / "autm.log", maxBytes=10 * 1024 * 1024, backupCount=10, encoding="utf-8")
+        file.setFormatter(logging.Formatter(fmt))
+        logging.getLogger().addHandler(file)
+    except OSError as e:
+        logging.getLogger("autm").warning("no log file: %s", e)
     for handler in logging.getLogger().handlers:
-        handler.addFilter(RedactFilter())          # no secrets in logs (they end up in the macOS log)
+        handler.addFilter(RedactFilter())          # no secrets in logs (the macOS log or the file)
     try:
         port = int(os.environ["AUTM_PORT"])
         token = os.environ["AUTM_TOKEN"]

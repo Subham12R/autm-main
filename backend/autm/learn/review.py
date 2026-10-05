@@ -29,6 +29,15 @@ def data_dir() -> Path:
     return d()
 
 
+def default_logs() -> list[Path]:
+    """The app's own log files (oldest rotation first), then a `log stream` capture if there is one."""
+    logs = data_dir() / "logs"
+    files = sorted(logs.glob("autm.log*"), key=lambda p: -int(p.suffix[1:]) if p.suffix[1:].isdigit() else 0)
+    files += sorted(logs.glob("app.log*"), key=lambda p: -int(p.suffix[1:]) if p.suffix[1:].isdigit() else 0)
+    capture = data_dir() / "testing" / "session.log"
+    return [*files, *([capture] if capture.exists() else [])]
+
+
 def records(log: Path, since: str | None = None) -> tuple[list[dict], list[str]]:
     out, app_errors = [], []
     for line in log.read_text(errors="replace").splitlines():
@@ -115,8 +124,18 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--labels", action="store_true", help="write flagged requests to testing/to-label.jsonl")
     args = ap.parse_args(argv)
-    log = args.log or data_dir() / "testing" / "session.log"
-    rows, errors = records(log, args.since)
+    rows, errors = [], []
+    for log in ([args.log] if args.log else default_logs()):
+        r, e = records(log, args.since)
+        rows += r
+        errors += e
+    seen, uniq = set(), []                       # the same request can be in the capture and the app's log
+    for r in sorted(rows, key=lambda r: r["at"]):
+        key = (r["at"], r.get("said"))
+        if key not in seen:
+            seen.add(key)
+            uniq.append(r)
+    rows = uniq
     if args.json:
         print(json.dumps({"summary": summary(rows), "rows": rows, "app_errors": errors}, ensure_ascii=False, indent=1))
         return

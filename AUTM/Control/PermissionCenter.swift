@@ -44,6 +44,7 @@ final class PermissionCenter {
     func refresh() {
         let now = Dictionary(uniqueKeysWithValues: Permission.allCases.map { ($0, $0.currentStatus) })
         guard now != statuses else { return }
+        FileLog.write("permissions", now.map { "\($0.key.rawValue)=\($0.value)" }.sorted().joined(separator: " "))
         statuses = now
         observers.forEach { $0(snapshot) }
     }

@@ -82,6 +82,7 @@ final class VoiceController {
             log.info("speech ready")
         } catch {
             log.error("speech unavailable: \(String(describing: error), privacy: .public)")
+            FileLog.write("voice", "speech unavailable: \(error)")
         }
         return ready
     }
@@ -125,6 +126,7 @@ final class VoiceController {
                 return true
             } catch {
                 log.error("couldn't start listening: \(String(describing: error), privacy: .public)")
+                FileLog.write("voice", "couldn't start listening: \(error)")
                 return false
             }
         }
@@ -183,11 +185,14 @@ final class VoiceController {
             onStop?(Self.stopAllPhrases.contains(normalized))
         } else if byWake && text.split(separator: " ").count > Self.maxWakeWords {
             log.info("wake command too long (\(text.split(separator: " ").count) words); ignored as dictation")
+            FileLog.write("voice", "wake command too long, ignored: \(text)")
             showHint("That was long, so I left it. Try a short command")
         } else if tooShort || text.isEmpty || Self.cancelPhrases.contains(normalized) {
             log.info("voice cancelled")
+            FileLog.write("voice", "cancelled")
         } else {
             log.info("voice -> user_task: \(text, privacy: .public)")
+            FileLog.write("voice", "heard: \(text)")
             send(.userTask(UserTask(text: text, source: .voice)))
         }
         state.transcript = ""
@@ -294,6 +299,7 @@ final class VoiceController {
         guard state.replyListening, let confirm = state.pendingConfirm,
               Date().timeIntervalSince(replyChanged) > 0.8, let verdict = Self.approval(in: replyText) else { return }
         log.info("spoken approval: \(verdict ? "approve" : "deny", privacy: .public)")
+        FileLog.write("voice", "spoken approval: \(verdict ? "approve" : "deny")")
         stopReplyListening()
         confirm.resolve(verdict)
     }
