@@ -19,7 +19,9 @@ struct CodingWidget: View {
                     BrandMark(id: s.agent)
                         .frame(width: 16, height: 16)
                         .frame(width: 28, height: 28)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UsageRingsCard.color(s.agent).opacity(0.9)))
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UsageRingsCard.color(s.agent).opacity(0.16)))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(UsageRingsCard.color(s.agent).opacity(0.35), lineWidth: 1))
                     Text(s.agent == "codex" ? "Codex" : "Claude").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
                     if s.status != .idle {
                         Circle().fill(UsageRingsCard.color(s.agent)).frame(width: 6, height: 6)

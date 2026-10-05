@@ -168,6 +168,10 @@ nonisolated enum CodingScan {
         case "Edit", "MultiEdit", "Write", "NotebookEdit": return "Editing \(file ?? "a file")"
         case "Read": return "Reading \(file ?? "a file")"
         case "Bash":
+            // Claude Code says what each command is for; that reads better than the command
+            if let d = (input["description"] as? String)?.trimmingCharacters(in: .whitespaces), !d.isEmpty {
+                return String(d.prefix(60))
+            }
             let cmd = (input["command"] as? String ?? "a command")
                 .replacingOccurrences(of: #"^cd\s+\S+\s*&&\s*"#, with: "", options: .regularExpression)
             return "Running " + String(cmd.prefix(44))

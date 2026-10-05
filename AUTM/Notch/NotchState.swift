@@ -18,8 +18,8 @@ final class NotchState {
     var expandedSize: CGSize {
         hasPrompt ? Theme.confirmSize : showsHub ? CGSize(width: Theme.hubSize.width, height: hubHeight) : Theme.expandedSize
     }
-    /// The hub's own height: shorter when its tabs float in a capsule below it.
-    var hubHeight: CGFloat { Theme.hubSize.height - (Appearance.shared.tabBar == .floating ? Theme.tabBand : 0) }
+    /// The hub's own height: the floating capsule sits below it, so the widget keeps the bar's room.
+    var hubHeight: CGFloat { Theme.hubSize.height - (Appearance.shared.tabBar == .floating ? 6 : 0) }
     /// The floating tab capsule shows under the open hub.
     var showsCapsule: Bool { expanded && showsHub && Appearance.shared.tabBar == .floating && !capsuleHidden }
     /// The teleprompter reading: everything goes to the script, no tabs.

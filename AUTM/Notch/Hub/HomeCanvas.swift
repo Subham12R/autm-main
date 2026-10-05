@@ -81,10 +81,15 @@ struct HomeCanvas: View {
     let state: NotchState
     let hub: HubModel
     @State private var draft: [HomeCard] = []
-    @State private var dragging: HomeCard?
+    /// The card being dragged, and how far the pointer has moved since it was picked up.
+    @State private var lifted: HomeCard?
+    @State private var drag: CGFloat = 0
+    /// Where the lifted card started (its left edge), so it stays under the pointer as others move.
+    @State private var liftX: CGFloat = 0
 
     private var layout: HomeLayout { hub.home }
     private var editing: Bool { state.editingHome }
+    private static let gap: CGFloat = 12
 
     var body: some View {
         let cards = editing ? draft : layout.cards
@@ -92,61 +97,118 @@ struct HomeCanvas: View {
             if cards.isEmpty {
                 HomeWidget(state: state, hub: hub)
             } else {
-                // widths by weight: the wide cards (Now Playing, AI Usage) get a bigger share
                 GeometryReader { g in
-                    let gap: CGFloat = 12
-                    let weights = cards.map { $0.wide ? 1.4 : 1.0 }
-                    let unit = (g.size.width - gap * CGFloat(cards.count - 1)) / CGFloat(weights.reduce(0, +))
-                    HStack(spacing: gap) {
+                    let frames = Self.frames(cards, width: g.size.width)
+                    ZStack(alignment: .topLeading) {
                         ForEach(Array(cards.enumerated()), id: \.element) { i, card in
-                            cell(card).frame(width: unit * CGFloat(weights[i]), height: g.size.height)
+                            let f = frames[i]
+                            let x = lifted == card ? liftX + drag : f.minX
+                            tile(card, index: i, frames: frames, cards: cards)
+                                .frame(width: f.width, height: g.size.height)
+                                .offset(x: x)
+                                .zIndex(lifted == card ? 10 : 0)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .scaleEffect(editing ? 0.84 : 1, anchor: .top)
+                .padding(.top, editing ? 6 : 0)
             }
             if editing {
                 palette
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: editing)
-        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: draft)
-        .onChange(of: editing, initial: true) { _, on in if on { draft = layout.cards } }
+        .animation(.spring(response: 0.38, dampingFraction: 0.8), value: editing)
+        .animation(.spring(response: 0.34, dampingFraction: 0.78), value: draft)
+        .onChange(of: editing, initial: true) { _, on in
+            if on { draft = layout.cards }
+            lifted = nil
+        }
     }
 
-    @ViewBuilder private func cell(_ card: HomeCard) -> some View {
-        let content = HomeCardView(card: card, state: state, hub: hub)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    /// Each card's slot: widths by weight (Now Playing and AI Usage get a bigger share).
+    private static func frames(_ cards: [HomeCard], width: CGFloat) -> [CGRect] {
+        let weights = cards.map { $0.wide ? 1.45 : 1.0 }
+        let unit = (width - gap * CGFloat(max(0, cards.count - 1))) / CGFloat(weights.reduce(0, +))
+        var x: CGFloat = 0
+        return weights.map { w in
+            defer { x += unit * w + gap }
+            return CGRect(x: x, y: 0, width: unit * w, height: 0)
+        }
+    }
+
+    @ViewBuilder private func tile(_ card: HomeCard, index: Int, frames: [CGRect], cards: [HomeCard]) -> some View {
+        let up = lifted == card
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        HomeCardView(card: card, state: state, hub: hub)
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .allowsHitTesting(!editing)
-        if editing {
-            content
-                .padding(8)
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(.white.opacity(dragging == card ? 0.7 : 0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
-                .overlay(alignment: .topTrailing) {
-                    Button { draft.removeAll { $0 == card } } label: {
+            .background(shape.fill(LinearGradient(colors: [.white.opacity(0.075), .white.opacity(0.03)],
+                                                  startPoint: .top, endPoint: .bottom)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.04)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .clipShape(shape)                                     // nothing spills into the next card
+            .overlay {
+                if editing {
+                    shape.strokeBorder(.white.opacity(up ? 0.75 : 0.4), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if editing {
+                    Button { remove(card) } label: {
                         Image(systemName: "minus")
                             .font(.system(size: 10, weight: .heavy))
                             .foregroundStyle(.white)
-                            .frame(width: 20, height: 20)
-                            .background(Circle().fill(Color(red: 0.75, green: 0.18, blue: 0.2)))
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Color(red: 0.86, green: 0.22, blue: 0.24)))
+                            .overlay(Circle().strokeBorder(.black.opacity(0.4), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
                     }
                     .buttonStyle(PressableStyle())
-                    .offset(x: 7, y: -7)
+                    .offset(x: -7, y: -7)
                     .help("Take \(card.title) off Home")
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
                 }
-                .contentShape(Rectangle())
-                .onDrag {
-                    dragging = card
-                    return NSItemProvider(object: card.rawValue as NSString)
+            }
+            .scaleEffect(up ? 1.05 : editing ? 0.94 : 1)
+            .shadow(color: .black.opacity(up ? 0.5 : 0), radius: up ? 18 : 0, y: up ? 10 : 0)
+            .modifier(Jiggle(on: editing && !up, seed: index))
+            .contentShape(Rectangle())
+            .gesture(editing ? reorder(card, frames: frames, cards: cards) : nil)
+            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: up)
+            .transition(.scale(scale: 0.7).combined(with: .opacity))
+            .help(editing ? "Drag to move" : "")
+    }
+
+    /// Pick a card up and slide it: when its middle passes a neighbour's middle they swap places.
+    private func reorder(_ card: HomeCard, frames: [CGRect], cards: [HomeCard]) -> some Gesture {
+        DragGesture(minimumDistance: 3, coordinateSpace: .local)
+            .onChanged { v in
+                if lifted != card {
+                    lifted = card
+                    liftX = frames[cards.firstIndex(of: card) ?? 0].minX
+                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                 }
-                .onDrop(of: [.plainText], delegate: Reorder(card: card, draft: $draft, dragging: $dragging))
-                .transition(.scale(scale: 0.8).combined(with: .opacity))
-        } else {
-            content
-        }
+                drag = v.translation.width
+                guard let from = draft.firstIndex(of: card) else { return }
+                let mid = liftX + drag + frames[from].width / 2
+                let target = frames.indices.min { abs(frames[$0].midX - mid) < abs(frames[$1].midX - mid) } ?? from
+                if target != from {
+                    draft.move(fromOffsets: IndexSet(integer: from), toOffset: target > from ? target + 1 : target)
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
+            }
+            .onEnded { _ in
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.75)) {
+                    lifted = nil
+                    drag = 0
+                }
+            }
+    }
+
+    private func remove(_ card: HomeCard) {
+        draft.removeAll { $0 == card }
     }
 
     /// Every card as a tile (a check on the ones on Home), then cancel and keep.
@@ -214,22 +276,21 @@ struct HomeCanvas: View {
         }
     }
 
-    /// Dragging one card over another swaps their places.
-    private struct Reorder: DropDelegate {
-        let card: HomeCard
-        @Binding var draft: [HomeCard]
-        @Binding var dragging: HomeCard?
+}
 
-        func dropEntered(info: DropInfo) {
-            guard let d = dragging, d != card, let from = draft.firstIndex(of: d), let to = draft.firstIndex(of: card) else { return }
-            draft.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
-        }
+/// Edit mode's wobble, a little different per card, like icons on a Home Screen being arranged.
+private struct Jiggle: ViewModifier {
+    let on: Bool
+    let seed: Int
 
-        func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-
-        func performDrop(info: DropInfo) -> Bool {
-            dragging = nil
-            return true
+    func body(content: Content) -> some View {
+        if on {
+            TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                let t = ctx.date.timeIntervalSinceReferenceDate
+                content.rotationEffect(.degrees(0.9 * sin(t * 11 + Double(seed) * 1.7)))
+            }
+        } else {
+            content
         }
     }
 }
@@ -506,30 +567,44 @@ private struct ShelfCard: View {
     }
 }
 
-/// Each coding agent's plan as a ring: how much is left.
+/// Each coding agent's plan as a ring: how much is left. The rings shrink to fit the card, and
+/// below a size only the ring and its number show.
 struct UsageRingsCard: View {
     let store: UsageStore
 
     var body: some View {
-        HStack(spacing: 18) {
-            ForEach(store.providers) { p in
-                let used = p.limits.map(\.used).max()
-                VStack(spacing: 5) {
-                    ZStack {
-                        Circle().stroke(.white.opacity(0.1), lineWidth: 5)
-                        Circle().trim(from: 0, to: 1 - (used ?? 0))
-                            .stroke(Self.color(p.id), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        BrandMark(id: p.id).frame(width: 22, height: 22)
+        GeometryReader { g in
+            // tools with a plan limit first, then the busiest
+            let all = store.providers.sorted { a, b in
+                (a.limits.isEmpty ? 1 : 0, -a.todayTokens) < (b.limits.isEmpty ? 1 : 0, -b.todayTokens)
+            }
+            let fit = max(1, min(all.count, Int((g.size.width + 10) / 64)))
+            let shown = Array(all.prefix(fit))
+            let gap: CGFloat = 10
+            let ring = min(54, max(34, (g.size.width - gap * CGFloat(shown.count - 1)) / CGFloat(max(1, shown.count)) - 8))
+            HStack(spacing: gap) {
+                ForEach(shown) { p in
+                    let used = p.limits.map(\.used).max()
+                    VStack(spacing: 5) {
+                        ZStack {
+                            Circle().stroke(.white.opacity(0.1), lineWidth: 4.5)
+                            Circle().trim(from: 0, to: 1 - (used ?? 0))
+                                .stroke(Self.color(p.id), style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            BrandMark(id: p.id).frame(width: ring * 0.4, height: ring * 0.4)
+                        }
+                        .frame(width: ring, height: ring)
+                        Text(p.name).font(.system(size: 11, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Text(used.map { "\(Int(((1 - $0) * 100).rounded()))% left" } ?? "\(Self.short(p.todayTokens)) today")
+                            .font(.system(size: 10, weight: .medium).monospacedDigit()).foregroundStyle(Glass.muted)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .frame(width: 52, height: 52)
-                    Text(p.name).font(.system(size: 11.5, weight: .bold)).foregroundStyle(.white).lineLimit(1)
-                    Text(used.map { "\(Int(((1 - $0) * 100).rounded()))% left" } ?? "\(Self.short(p.todayTokens)) today")
-                        .font(.system(size: 10.5, weight: .medium).monospacedDigit()).foregroundStyle(Glass.muted)
+                    .frame(maxWidth: .infinity)
                 }
             }
+            .frame(width: g.size.width, height: g.size.height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task { await store.refreshIfNeeded() }
     }
 

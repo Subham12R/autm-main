@@ -158,7 +158,7 @@ final class NotchController {
             Basket.shared.dragMoved(to: NSEvent.mouseLocation,
                                     carrying: pb.changeCount != dragSeen && (pb.types ?? []).contains(.fileURL))
         }
-        guard type == .leftMouseDragged, state.hovering, pb.changeCount != dragSeen,
+        guard type == .leftMouseDragged, state.hovering, !state.editingHome, pb.changeCount != dragSeen,
               !(pb.types ?? []).isEmpty, !(state.showsHub && state.tab == .shelf) else { return }
         state.tab = .shelf
         state.hubShown = true

@@ -54,27 +54,29 @@ struct MusicWidget: View {
                         Toggled(symbol: "shuffle", on: store.shuffle, tint: accent) { store.toggleShuffle() }
                         Toggled(symbol: "repeat", on: store.looping, tint: accent) { store.toggleRepeat() }
                         if output != nil {
-                            Toggled(symbol: "laptopcomputer.and.arrow.down", on: panel == .output, tint: accent) { flip(.output) }
+                            Toggled(symbol: "airplayaudio", on: panel == .output, tint: accent) { flip(.output) }
                                 .help("Play on…")
                         }
                     }
                 }
-                .frame(width: 300)
-                Group {
-                    switch panel {
-                    case .queue: QueuePanel(store: store, tint: accent)
-                    case .output: if let output { OutputPanel(store: output, tint: accent) }
-                    case .lyrics:
-                        if !store.lyrics.isEmpty {
-                            LyricsPanel(store: store, tint: accent)
-                        } else {
-                            JumpIn()
+                .frame(maxWidth: sidePanel ? 300 : .infinity)
+                if sidePanel {
+                    Group {
+                        switch panel {
+                        case .queue: QueuePanel(store: store, tint: accent)
+                        case .output: if let output { OutputPanel(store: output, tint: accent) }
+                        case .lyrics:
+                            if !store.lyrics.isEmpty {
+                                LyricsPanel(store: store, tint: accent)
+                            } else {
+                                JumpIn()
+                            }
                         }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    .id(panel)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-                .id(panel)
             }
             .frame(maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.5), value: store.palette)
@@ -84,6 +86,9 @@ struct MusicWidget: View {
             JumpIn(title: "Nothing playing")
         }
     }
+
+    /// Lyrics, Up Next or outputs beside the player; with none of them the player spreads out.
+    private var sidePanel: Bool { panel != .lyrics || !store.lyrics.isEmpty }
 
     private func flip(_ p: Panel) {
         panel = panel == p ? .lyrics : p
