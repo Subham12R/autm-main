@@ -7,12 +7,27 @@ final class NotchState {
     var pinned = false                                   // timed "peek" from TaskFeed
     /// False until onboarding is finished: the notch stays hidden and inert.
     var revealed = false
-    /// Open while hovered, peeking, talking to it, or waiting for your approval.
-    var expanded: Bool { revealed && (hovering || pinned || isVoiceActive || hasPrompt) }
+    /// Open while hovered, peeking, talking to it, waiting for your approval, or showing a widget.
+    var expanded: Bool { revealed && (hovering || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown) }
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
     var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
-    var expandedSize: CGSize { hasPrompt ? Theme.confirmSize : Theme.expandedSize }
+    var expandedSize: CGSize { hasPrompt ? Theme.confirmSize : showsHub ? Theme.hubSize : Theme.expandedSize }
+
+    // hub (widgets)
+    var tab: WidgetID = .home
+    /// Pin button in the hub header: stays open until unpinned.
+    var hubPinned = false
+    /// Laya opened a widget ("what's the weather"); closes on its own.
+    var hubShown = false
+    /// Recent requests and how they ended, newest first (Ask Laya tab).
+    var history: [TaskRecord] = []
+    /// Widgets when idle; the agent row while something is happening. A widget Laya opened stays
+    /// up while its task finishes, with the answer on top.
+    var showsHub: Bool {
+        // a finished task's notice doesn't hold the hub back: hovering after it opens the widgets
+        !hasPrompt && !isVoiceActive && !learning && (task == nil || hubShown || !isWorking)
+    }
     /// Listening for a spoken reply to the prompt (no wake word, no key).
     var replyListening = false
     /// Requests waiting behind the running one, oldest first.
@@ -36,7 +51,11 @@ final class NotchState {
     var statusLabel: String?                             // `ui_state.label`, shown when there's no task
 
     // voice (push-to-talk)
-    var voice: VoiceState = .off
+    var voice: VoiceState = .off {
+        didSet { if voice == .listening, oldValue != .listening { onListening?() } }
+    }
+    /// You started talking (stops Laya mid-sentence).
+    @ObservationIgnored var onListening: (() -> Void)?
     var transcript = ""                                  // live while listening
     var micLevel: Double = 0                             // 0...1, drives the level meter
     var hint: String?                                    // one-line fix-it, e.g. mic not allowed

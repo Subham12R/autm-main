@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 from .. import osa
-from .base import AppAdapter, Ctx, Intent
+from .base import VOLUME_TRIGGER, AppAdapter, Ctx, Intent, volume_change
+
+STEP = 12
 
 
 async def volume(ctx: Ctx) -> str:
-    if level := ctx.group("level"):
-        await osa.run(f"set volume output volume {max(0, min(100, int(level)))}")
-        return f"Volume {level}%"
-    up = ctx.group("dir") in ("up", "louder")
-    await osa.run(f"set volume output volume ((output volume of (get volume settings)) {'+' if up else '-'} 12)")
-    return "Turned it up" if up else "Turned it down"
+    change = await volume_change(ctx)
+    if change is None:
+        return "Okay, I left the volume as it was"
+    if change.level is not None:
+        target = change.level
+    else:
+        current = int(await osa.run("output volume of (get volume settings)") or 50)
+        target = max(0, min(100, current + change.direction * (change.step or STEP)))
+    await osa.run(f"set volume output volume {target}" + (" without output muted" if target > 0 else ""))
+    return f"Volume {target}%"
 
 
 async def mute(ctx: Ctx) -> str:
@@ -41,8 +47,7 @@ SYSTEM = AppAdapter(
     bundle_ids=(),
     always=True,
     intents=[
-        Intent("volume", "change the Mac's volume", volume,
-               [r"\b(?:mac |system )?volume (?:to )?(?P<level>\d{1,3})\b", r"\b(?:turn|volume) (?:it |the volume )?(?P<dir>up|down)\b"]),
+        Intent("volume", "change the Mac's volume", volume, [VOLUME_TRIGGER]),
         Intent("mute", "mute or unmute the Mac", mute, [r"^(?P<un>un)?mute( (the )?(mac|sound|audio))?$"]),
         Intent("dark_mode", "switch dark mode", dark_mode, [r"\bdark mode(?: (?P<state>on|off))?\b"]),
         # a Shortcut can do anything (send messages, delete files), so it always asks first

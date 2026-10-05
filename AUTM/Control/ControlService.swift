@@ -38,6 +38,10 @@ nonisolated enum ControlService {
             return await run(timeout: 10) {
                 .screenshot(Screenshot(path: try await ScreenCapture.capture(target: req.target, scale: req.scale)))
             }
+        case .getScreenText(let req):
+            return await run(timeout: 40) {          // the first read may still be loading the recognizer
+                .screenText(try await ScreenCapture.text(target: req.target, keepImage: req.keepImage ?? false))
+            }
         default:
             return .error(ErrorPayload(code: .invalidArgs, message: "\(message.type) isn't a control request"))
         }

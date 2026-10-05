@@ -34,6 +34,8 @@ MIN_TRAIN = 6          # hard-labelled training examples needed to bother
 MIN_HELDOUT = 2
 REPLAY_AGREE = 0.95    # the new head must still agree with the old one on general questions
 LOSS_GAIN = 0.98       # equal held-out accuracy counts as better only with >= 2% lower loss
+ACC_NOISE = 0.001      # held-out accuracy this much lower is noise...
+CLEAR_LOSS_GAIN = 0.95 # ...when the loss is at least 5% lower
 CONFIDENT_MARGIN = 0.10  # replay questions count toward agreement only if the old model's top answer led by this
 
 
@@ -204,12 +206,17 @@ def accept(base: dict, new: dict) -> tuple[bool, str]:
         return True, f"held-out accuracy {base['acc']:.0%} -> {new['acc']:.0%}"
     if new["acc"] == base["acc"] and new["loss"] < base["loss"] * LOSS_GAIN:
         return True, f"same accuracy ({new['acc']:.0%}), loss {base['loss']:.3f} -> {new['loss']:.3f}"
+    # per-example accuracy is mostly easy "no" answers and moves by noise; a clearly better-calibrated
+    # head that is no worse than ~1 example in 1000 counts (the benchmark decides before it's used)
+    if new["acc"] >= base["acc"] - ACC_NOISE and new["loss"] < base["loss"] * CLEAR_LOSS_GAIN:
+        return True, (f"held-out accuracy {base['acc']:.1%} -> {new['acc']:.1%} (within noise), "
+                      f"loss {base['loss']:.3f} -> {new['loss']:.3f}")
     return False, f"no better on held-out ({base['acc']:.0%} -> {new['acc']:.0%})"
 
 
 def train(model, examples: list[Example], prepare: Callable[[Example], dict], pad_id: int, *,
           adapters: Adapters | None = None, epochs: int = 4, lr: float = 1e-4, max_length: int | None = None,
-          save: bool = True) -> dict:
+          save: bool = True, replay_weight: float = 1.0) -> dict:
     """Split, featurize, measure the weights in use, train, measure again, keep only if better."""
     import mlx.core as mx
 
@@ -221,7 +228,7 @@ def train(model, examples: list[Example], prepare: Callable[[Example], dict], pa
         return {"accepted": False, "version": None, "reason": f"not enough examples yet ({hard_train} to learn from, "
                 f"{hard_test} to test on)", "train": hard_train, "heldout": hard_test}
 
-    trainer = HeadTrainer(model, lr=lr)
+    trainer = HeadTrainer(model, lr=lr, replay_weight=replay_weight)
     train_b = featurize(model, train_set, prepare, pad_id, max_length=max_length)
     test_b = featurize(model, test_set, prepare, pad_id, max_length=max_length)
     trainer.fill_soft_targets(train_b)
@@ -269,6 +276,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-replay", action="store_true")
     ap.add_argument("--epochs", type=int, default=4)
     ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--replay-weight", type=float, default=1.0,
+                    help="how strongly to keep the old answers on general questions (raise if training forgets)")
     ap.add_argument("--model", default=None)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(name)s: %(message)s")
@@ -294,10 +303,14 @@ def main(argv: list[str] | None = None) -> None:
     adapters = Adapters()
     if current := adapters.current_weights():                 # continue from the weights in use
         import mlx.core as mx
-        agent.model.load_weights(list(mx.load(str(current)).items()), strict=False)
+        # adapters are saved as float16; training them in float16 underflows AdamW's epsilon and
+        # the first update turns every weight into NaN, so train in the model's float32
+        agent.model.load_weights([(k, v.astype(mx.float32)) for k, v in mx.load(str(current)).items()],
+                                 strict=False)
     log.info("training on %d examples (%d replay)", len(examples), sum(e.source == "replay" for e in examples))
     result = train(agent.model, examples, agent_prepare(agent), agent.tok.pad_token_id, adapters=adapters,
-                   epochs=args.epochs, lr=args.lr, max_length=agent.cfg.get("max_len", 512))
+                   epochs=args.epochs, lr=args.lr, max_length=agent.cfg.get("max_len", 512),
+                   replay_weight=args.replay_weight)
     print(json.dumps(result), flush=True)
 
 

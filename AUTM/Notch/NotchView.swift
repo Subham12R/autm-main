@@ -2,17 +2,20 @@ import SwiftUI
 
 struct NotchView: View {
     let state: NotchState
+    let hub: HubModel
 
     var body: some View {
         let e = state.expanded
         let shown = state.revealed
         let size = e ? state.expandedSize : (shown ? state.collapsedSize : state.hiddenSize)
-        let r = e ? Theme.expandedRadii : Theme.collapsedRadii
+        let r = e ? (state.showsHub ? Theme.hubRadii : Theme.expandedRadii) : Theme.collapsedRadii
         let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom)
 
         ZStack(alignment: .top) {
             shape.fill(Theme.notchBlack)
-            collapsedContent.opacity(e || !shown ? 0 : 1)
+            collapsedContent
+                .opacity(e || !shown ? 0 : 1)
+                .animation(e ? Theme.contentOut : Theme.contentIn, value: e)
             Group {
                 if let request = state.pendingConfirm {
                     ConfirmView(request: request, listening: state.replyListening, level: state.micLevel) {
@@ -26,11 +29,19 @@ struct NotchView: View {
                         .padding(.horizontal, 24)
                         .padding(.top, state.collapsedSize.height + 6)
                         .frame(width: Theme.confirmSize.width, height: Theme.confirmSize.height, alignment: .top)
+                } else if state.showsHub {
+                    HubView(state: state, hub: hub)
+                        .transition(.opacity)
                 } else {
                     expandedContent
+                        .transition(.opacity)
                 }
             }
             .opacity(e ? 1 : 0)
+            .scaleEffect(e ? 1 : 0.94, anchor: .top)
+            .blur(radius: e ? 0 : 5)
+            .animation(e ? Theme.contentIn : Theme.contentOut, value: e)
+            .animation(Theme.textSwap, value: state.showsHub)
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(shape)
@@ -54,11 +65,11 @@ struct NotchView: View {
                 } else if state.isVoiceActive {
                     LevelMeter(level: state.micLevel, height: 12, barWidth: 2)
                         .transition(.opacity)
-                } else if let app = state.task?.app {
-                    Image(nsImage: app.icon)
-                        .resizable()
-                        .frame(width: 16, height: 16)
-                        .id(app.bundleID)
+                } else if let task = state.task {
+                    WorkGlyph(task: task)
+                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                } else if hub.settings.liveActivities {
+                    LiveActivity(hub: hub)
                         .transition(.opacity)
                 }
             }
@@ -67,8 +78,18 @@ struct NotchView: View {
             .animation(Theme.textSwap, value: state.isVoiceActive)
             .animation(Theme.textSwap, value: state.learning)
             Spacer().frame(width: notchWidth)
-            BlobView(style: state.agent, size: 20, state: state.blob, paused: state.expanded)
-                .frame(width: Theme.wing)
+            ZStack {
+                // music playing and nothing else going on: a little equalizer instead of the blob
+                if hub.settings.liveActivities, hub.music.playing, state.task == nil, !state.isVoiceActive {
+                    Equalizer(paused: state.expanded)
+                        .transition(.opacity)
+                } else {
+                    BlobView(style: state.agent, size: 20, state: state.blob, paused: state.expanded)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: Theme.wing)
+            .animation(Theme.textSwap, value: hub.music.playing)
         }
         .frame(width: state.collapsedSize.width, height: state.collapsedSize.height)
     }
@@ -124,7 +145,14 @@ struct NotchView: View {
                 .animation(Theme.textSwap, value: state.subtitle)
             }
             Spacer(minLength: 8)
-            BlobView(style: state.agent, size: 44, state: state.blob, paused: !state.expanded)
+            if state.learning {
+                Button("Done") { hub.finishLearning() }
+                    .buttonStyle(.rich(.emerald, size: .small))
+                    .help("Stop recording and learn it (or say “done”)")
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            } else {
+                BlobView(style: state.agent, size: 44, state: state.blob, paused: !state.expanded)
+            }
         }
         .animation(Theme.textSwap, value: state.task?.app?.bundleID)
         .animation(Theme.textSwap, value: state.isVoiceActive)
@@ -139,7 +167,7 @@ struct NotchView: View {
 #Preview {
     let s = NotchState()
     s.hovering = true
-    return NotchView(state: s)
+    return NotchView(state: s, hub: HubModel(state: s, settings: HubSettings()))
         .frame(width: Theme.panelSize.width, height: Theme.panelSize.height)
         .background(.gray)
 }
@@ -156,5 +184,66 @@ struct LearningDot: View {
             .opacity(on ? 1 : 0.45)
             .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: on)
             .onAppear { on = true }
+    }
+}
+
+/// The closed notch while Autm works: what kind of work, with an arc running around it; a check
+/// or a mark when it ends.
+struct WorkGlyph: View {
+    let task: AgentTask
+
+    var body: some View {
+        ZStack {
+            switch task.phase {
+            case .working:
+                TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                    let t = ctx.date.timeIntervalSinceReferenceDate
+                    Circle()
+                        .trim(from: 0, to: 0.28)
+                        .stroke(Glass.accent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                        .rotationEffect(.degrees(t.truncatingRemainder(dividingBy: 1) * 360))
+                }
+                Circle().stroke(.white.opacity(0.12), lineWidth: 1.8)
+                icon
+            case .done:
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .heavy))
+                    .foregroundStyle(Glass.accent)
+            case .failed:
+                Image(systemName: "exclamationmark")
+                    .font(.system(size: 11, weight: .heavy))
+                    .foregroundStyle(Glass.rose)
+            }
+        }
+        .frame(width: 20, height: 20)
+        .animation(Theme.textSwap, value: kind)
+        .help(task.activity ?? task.label)
+    }
+
+    /// What the work is, from the progress line ("Looking at your screen", "Typing", "Clicking Send").
+    private var kind: String {
+        let a = (task.activity ?? task.label).lowercased()
+        let table: [(String, [String])] = [
+            ("eye.fill", ["look", "reading it", "screen"]),
+            ("pencil", ["writ", "compos", "draft", "words ready"]),
+            ("keyboard", ["typ"]),
+            ("magnifyingglass", ["search", "find"]),
+            ("terminal.fill", ["running", "command", "terminal"]),
+            ("music.note", ["play", "song", "music", "liked"]),
+            ("cursorarrow.click.2", ["click", "press", "open", "select", "choos"]),
+        ]
+        return table.first { _, words in words.contains { a.contains($0) } }?.0 ?? "app"
+    }
+
+    @ViewBuilder private var icon: some View {
+        if kind == "app", let app = task.app {
+            Image(nsImage: app.icon).resizable().frame(width: 13, height: 13).id(app.bundleID)
+        } else {
+            Image(systemName: kind == "app" ? "sparkles" : kind)
+                .font(.system(size: 8.5, weight: .bold))
+                .foregroundStyle(.white)
+                .id(kind)
+                .transition(.opacity)
+        }
     }
 }

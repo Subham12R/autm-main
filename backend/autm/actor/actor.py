@@ -18,6 +18,7 @@ from ..agent.rules import is_risky_combo, is_risky_label
 from ..control import ControlError
 from .. import prompts
 from ..models.base import Timings
+from ..perception import eyes
 from ..perception import snapshot
 from ..protocol import Tree
 from . import decide as decider
@@ -108,7 +109,13 @@ class Actor:
             await asyncio.sleep(SETTLE_S)
             return await self.observe(tree.app)
 
-        located = await self.locate(task, step, tree, els, index=index, prefer=prefer)
+        # eyes: when the accessibility tree shows too little (web views, Electron, canvases), add what's
+        # visibly on screen; when it shows plenty but nothing fits, look before giving up
+        choices = els + (await self.look(tree.app) if eyes.thin(els) else [])
+        located = await self.locate(task, step, tree, choices, index=index, prefer=prefer)
+        if located.element is None and len(choices) == len(els):
+            if seen := await self.look(tree.app):
+                located = await self.locate(task, step, tree, els + seen, index=index, prefer=prefer)
         e = located.element
         if e is None:
             raise ActorFailure(f"I couldn't find what to use to {step.describe()}"[:110])
@@ -201,6 +208,24 @@ class Actor:
             same = [e for e in same if e.context == want.context] or same
         return same[0] if same else None
 
+    # MARK: eyes
+
+    async def look(self, app: str | None = None) -> list[Element]:
+        """What's visibly on the front window (OCR), as clickable elements. [] without Screen Recording."""
+        if not hasattr(self.control, "screen_text"):
+            return []
+        try:
+            with self.t.stage("look"):
+                st = await self.control.screen_text("window")
+        except ControlError as err:
+            log.info("eyes unavailable: %s", err)
+            return []
+        if app and st.app and st.app != app:
+            return []                                  # another app came to the front
+        seen = eyes.elements(st)
+        log.info("eyes: %d lines on screen", len(seen))
+        return seen
+
     # MARK: act
 
     async def _act(self, task: str, step: Step, e: Element, app: str | None = None,
@@ -216,7 +241,7 @@ class Actor:
                     text = await self.text.compose(task, e.describe())
             if not text:
                 raise ActorFailure("I couldn't come up with anything to type")
-            await self.control.click(e.id)
+            await self._click(e)
             if e.role in SINGLE_LINE and e.value:
                 await self.control.key("cmd+a", app=app)      # replace what's there
             await self.control.type_text(text, app=app)
@@ -224,8 +249,15 @@ class Actor:
         if step.verb == "scroll":
             await self.control.scroll(dy=400, node_id=e.id)
             return None
-        await self.control.click(e.id, confirm=confirm)   # Swift presses through AX when the element supports it
+        await self._click(e, confirm=confirm)   # Swift presses through AX when the element supports it
         return None
+
+    async def _click(self, e: Element, confirm: bool = False) -> None:
+        """An accessibility element by id; something seen on screen at its point."""
+        if (p := eyes.point(e)) is not None:
+            await self.control.click(x=p[0], y=p[1], confirm=confirm)
+        else:
+            await self.control.click(e.id, confirm=confirm)
 
     # MARK: verify
 
