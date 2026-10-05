@@ -466,6 +466,13 @@ class AudioClip(Model):
     error: str | None = None
 
 
+class Polish(Model):
+    """Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words"""
+    text: str
+    terms: list[str] | None = None
+    app: str | None = None  # the app it goes into, for tone
+
+
 class Envelope(Model):
     """Wire envelope: {v, id, reply_to, type, ts, payload}."""
     v: int = PROTOCOL_VERSION
@@ -518,10 +525,12 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "synthesize": Synthesize,
     "audio_clip": AudioClip,
     "error": ErrorPayload,
+    "polish": Polish,
+    "polished": Transcript,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error', 'polished'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error', 'polish'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:

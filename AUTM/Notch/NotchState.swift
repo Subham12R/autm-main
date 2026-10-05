@@ -66,7 +66,10 @@ final class NotchState {
         return false
     }
 
-    var isVoiceActive: Bool { voice == .listening || voice == .processing }
+    var isVoiceActive: Bool { (voice == .listening || voice == .processing) && (!dictating || dictationInNotch) }
+    /// Dictation mode is listening; the notch shows it only when its indicator style is "Notch".
+    var dictating = false
+    var dictationInNotch = false
 
     /// Mascot expression: listening wins, then asleep without a backend, then an explicit
     /// `ui_state`, then the task phase.
@@ -90,6 +93,7 @@ final class NotchState {
 
     /// Big line: what's happening right now. Idle phrases rotate every `period` seconds.
     func headline(at date: Date, period: TimeInterval = 6) -> String {
+        if isVoiceActive && dictating { return transcript.isEmpty ? "Dictating…" : transcript }
         if isVoiceActive { return transcript.isEmpty ? "Listening…" : transcript }
         switch task?.phase {
         case .working: return task?.activity ?? "Thinking"

@@ -229,7 +229,7 @@ final class BackendBridge {
 
         case .settingsInfo(let info):
             onSettingsInfo?(info)
-        case .providerResult, .transcript, .audioClip:
+        case .providerResult, .transcript, .audioClip, .polished:
             break                                          // a reply that came after request(_:) gave up
 
         case .widget(let w):
@@ -247,7 +247,7 @@ final class BackendBridge {
             log.warning("backend error \(e.code.rawValue, privacy: .public): \(e.message, privacy: .public)")
             FileLog.write("bridge", "backend error \(e.code.rawValue): \(e.message)")
 
-        case .hello, .providerConfig, .testProvider, .transcribe, .synthesize, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
+        case .hello, .providerConfig, .testProvider, .transcribe, .synthesize, .polish, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
              .confirmResult, .cancelTask, .askResult, .recording, .settingsAction, .widgetResult, .chat, .screenText, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }

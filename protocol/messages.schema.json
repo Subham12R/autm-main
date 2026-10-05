@@ -246,6 +246,16 @@
       "type": "error",
       "from": "both",
       "payload": "ErrorPayload"
+    },
+    {
+      "type": "polish",
+      "from": "swift",
+      "payload": "Polish"
+    },
+    {
+      "type": "polished",
+      "from": "python",
+      "payload": "Transcript"
     }
   ],
   "$defs": {
@@ -1457,6 +1467,28 @@
         },
         "error": {
           "type": "string"
+        }
+      }
+    },
+    "Polish": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "description": "Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "app": {
+          "type": "string",
+          "description": "the app it goes into, for tone"
         }
       }
     }

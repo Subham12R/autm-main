@@ -572,6 +572,14 @@ nonisolated struct AudioClip: Codable, Sendable, Equatable {
     var error: String?
 }
 
+/// Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words
+nonisolated struct Polish: Codable, Sendable, Equatable {
+    var text: String
+    var terms: [String]?
+    /// the app it goes into, for tone
+    var app: String?
+}
+
 /// Every message, keyed by its wire `type`. Unknown types decode to `.unknown`.
 nonisolated enum Message: Sendable, Equatable {
     case helloAck(HelloAck)
@@ -615,6 +623,8 @@ nonisolated enum Message: Sendable, Equatable {
     case synthesize(Synthesize)
     case audioClip(AudioClip)
     case error(ErrorPayload)
+    case polish(Polish)
+    case polished(Transcript)
     case unknown(String)
 
     var type: String {
@@ -660,6 +670,8 @@ nonisolated enum Message: Sendable, Equatable {
         case .synthesize: "synthesize"
         case .audioClip: "audio_clip"
         case .error: "error"
+        case .polish: "polish"
+        case .polished: "polished"
         case .unknown(let type): type
         }
     }
@@ -738,6 +750,8 @@ nonisolated struct Envelope: Codable, Sendable {
         case "synthesize": message = .synthesize(try c.decode(Synthesize.self, forKey: .payload))
         case "audio_clip": message = .audioClip(try c.decode(AudioClip.self, forKey: .payload))
         case "error": message = .error(try c.decode(ErrorPayload.self, forKey: .payload))
+        case "polish": message = .polish(try c.decode(Polish.self, forKey: .payload))
+        case "polished": message = .polished(try c.decode(Transcript.self, forKey: .payload))
         default: message = .unknown(type)
         }
     }
@@ -791,6 +805,8 @@ nonisolated struct Envelope: Codable, Sendable {
         case .synthesize(let payload): try c.encode(payload, forKey: .payload)
         case .audioClip(let payload): try c.encode(payload, forKey: .payload)
         case .error(let payload): try c.encode(payload, forKey: .payload)
+        case .polish(let payload): try c.encode(payload, forKey: .payload)
+        case .polished(let payload): try c.encode(payload, forKey: .payload)
         case .unknown: try c.encode([String: String](), forKey: .payload)
         }
     }

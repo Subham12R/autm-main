@@ -57,13 +57,14 @@ struct KeyCombo: Equatable, Codable {
 
 /// What each shortcut does. Talk is held (press to listen, release to send); the rest fire on press.
 enum ShortcutAction: String, CaseIterable, Identifiable {
-    case talk, stop, stopAll, openNotch, teleprompter, recordSkill, askAutm
+    case talk, dictate, stop, stopAll, openNotch, teleprompter, recordSkill, askAutm
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .talk: "Talk"
+        case .dictate: "Dictate"
         case .stop: "Stop the current task"
         case .stopAll: "Stop everything"
         case .openNotch: "Open or close the notch"
@@ -76,6 +77,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .talk: "Hold, speak, release"
+        case .dictate: "Types what you say where your cursor is (hold or press: Settings › Dictation)"
         case .stop: "Works even if Autm is stuck"
         case .stopAll: "Also clears waiting tasks"
         case .openNotch: "Show the widgets without hovering"
@@ -88,6 +90,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     var defaultCombo: KeyCombo? {
         switch self {
         case .talk: KeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey))
+        case .dictate: KeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey))
         case .stop: KeyCombo(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey))
         case .stopAll: KeyCombo(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey | shiftKey))
         case .openNotch: KeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey))

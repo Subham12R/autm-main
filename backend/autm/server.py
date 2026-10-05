@@ -178,6 +178,8 @@ class Backend:
                 asyncio.create_task(self._transcribe(session, env.id, payload))
             case "synthesize":
                 asyncio.create_task(self._synthesize(session, env.id, payload))
+            case "polish":
+                asyncio.create_task(self._polish(session, env.id, payload))
             case "confirm_result" | "ask_result":
                 pass        # answer to a question whose task was already stopped
             case "voice_state" | "permission_status":
@@ -249,6 +251,19 @@ class Backend:
             log.warning("transcribe failed: %s", e)
             r = Transcript(text="", error=str(e)[:160])
         await session.send("transcript", r, reply_to=reply_to)
+
+    async def _polish(self, session: Session, reply_to: str, payload) -> None:
+        """Dictation cleanup with the writer you chose; the words stay yours (checked), or the plain cleanup."""
+        from .protocol import Transcript
+        from .voice import polish
+        t = time.perf_counter()
+        try:
+            text = await polish.polish(self.writer, payload.text, list(payload.terms or []), payload.app)
+            r = Transcript(text=text, ms=round((time.perf_counter() - t) * 1000))
+        except Exception as e:
+            log.warning("polish failed: %s", type(e).__name__)
+            r = Transcript(text=polish.tidy(payload.text), error=str(e)[:160])
+        await session.send("polished", r, reply_to=reply_to)
 
     async def _synthesize(self, session: Session, reply_to: str, payload) -> None:
         from .models.providers import Provider

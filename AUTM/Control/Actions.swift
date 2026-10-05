@@ -142,6 +142,35 @@ nonisolated enum Actions {
         type(text)
     }
 
+    /// Paste `text` where the cursor is (⌘V), then put back what was on the clipboard before. Faster
+    /// than typing for long text, and handles any character.
+    static func paste(_ text: String) throws {
+        try requireTrust()
+        let pb = NSPasteboard.general
+        let saved: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).map { item in
+            Dictionary(uniqueKeysWithValues: item.types.compactMap { t in item.data(forType: t).map { (t, $0) } })
+        }
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))   // not clipboard history
+        let changed = pb.changeCount
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: down)      // V
+            e?.flags = .maskCommand
+            e?.post(tap: .cghidEventTap)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            guard pb.changeCount == changed else { return }       // something else copied meanwhile: leave it
+            pb.clearContents()
+            for item in saved where !item.isEmpty {
+                let restored = NSPasteboardItem()
+                for (t, d) in item { restored.setData(d, forType: t) }
+                pb.writeObjects([restored])
+            }
+        }
+    }
+
     private static func type(_ text: String) {
         let source = CGEventSource(stateID: .hidSystemState)
         let units = Array(text.utf16)

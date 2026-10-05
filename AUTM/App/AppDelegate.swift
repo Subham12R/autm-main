@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private lazy var speaker = Speaker(settings: voiceSettings)
     private var watchingGlow: WatchingGlow?
+    private let dictationIndicator = DictationIndicator()
     private var shortcuts: ShortcutCenter?
     /// A question is being read out; listening for the answer starts when it's done.
     private var speakingPrompt = false
@@ -58,6 +59,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let e = t.error { FileLog.write("voice", "\(engine.rawValue) failed: \(e)") }
             return t.error == nil ? t.text : nil
         }
+        voice.polish = { [bridge] text, app in                      // dictation: "Clean up with Mind"
+            let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: app)
+            guard case .polished(let t)? = await bridge.request(.polish(req), timeout: 15) else { return nil }
+            if let e = t.error { FileLog.write("dictation", "cleanup failed: \(e)") }
+            return t.text
+        }
         // which models write and see: sent on every (re)connect and whenever Settings changes them
         bridge.onConnected = { [bridge] in bridge.send(.providerConfig(ModelSettings.shared.config())) }
         ModelSettings.shared.onChange = { [bridge, notch] in
@@ -70,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.hub.skills = { [settingsModel] in settingsModel.info?.skills ?? [] }
         notch.hub.refreshSkills = { [settingsModel] in settingsModel.perform(.refresh) }
         watchingGlow = WatchingGlow(state: notch.state)
+        dictationIndicator.start()
         bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
         bridge.onSpeak = { [speaker, notch, voiceSettings] text in
             // never over your own voice, and only if you want Autm to talk back
