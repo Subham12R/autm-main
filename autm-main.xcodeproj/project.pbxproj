@@ -266,6 +266,7 @@
 				INFOPLIST_KEY_NSLocationUsageDescription = "Autm uses your rough location for the weather in the notch.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Autm uses your rough location for the weather in the notch.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AUTM listens only while you hold the talk key or after its wake word. Audio never leaves this Mac.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "The Mirror tab shows your front camera so you can check yourself before a call. Nothing is recorded or sent.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Autm lists your reminders in the notch so you can check them off, and adds new ones when you ask.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "AUTM turns what you say into text on this Mac so it can act on it.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -315,6 +316,7 @@
 				INFOPLIST_KEY_NSLocationUsageDescription = "Autm uses your rough location for the weather in the notch.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Autm uses your rough location for the weather in the notch.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AUTM listens only while you hold the talk key or after its wake word. Audio never leaves this Mac.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "The Mirror tab shows your front camera so you can check yourself before a call. Nothing is recorded or sent.";
 				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Autm lists your reminders in the notch so you can check them off, and adds new ones when you ask.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "AUTM turns what you say into text on this Mac so it can act on it.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;

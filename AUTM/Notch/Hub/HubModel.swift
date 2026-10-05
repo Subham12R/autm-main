@@ -17,6 +17,7 @@ final class HubModel {
     let coding = CodingStore()
     let prompter = PrompterStore()
     let clipboard = ClipboardStore()
+    let shelf = ShelfStore()
     @ObservationIgnored private lazy var prompterListener = PrompterListener(store: prompter)
     /// The mic is the teleprompter's while it follows your voice (the wake word pauses).
     @ObservationIgnored var onPrompterMic: ((Bool) -> Void)?
@@ -78,7 +79,7 @@ final class HubModel {
         case .coding: Task { await coding.refresh() }
         case .batteries: system.refreshDevices()
         case .skills: refreshSkills()
-        case .ask, .timers, .screentime, .prompter: break
+        case .ask, .timers, .screentime, .prompter, .shelf, .mirror: break
         }
     }
 
@@ -149,6 +150,10 @@ final class HubModel {
             return n == 0 ? "No skills yet. Press record to teach one" : "\(n) skill\(n == 1 ? "" : "s") you taught me"
         case .todos: return todos.summary
         case .timers: return timers.summary
+        case .shelf:
+            let n = shelf.items.count
+            return n == 0 ? "The shelf is empty. Drop anything on the notch to keep it there" : "\(n) thing\(n == 1 ? "" : "s") on your shelf"
+        case .mirror: return "Here's your camera"
         case .usage:
             await usage.refresh()
             return usage.summary

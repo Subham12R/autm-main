@@ -87,6 +87,8 @@ struct HubView: View {
         case .coding: CodingWidget(store: hub.coding)
         case .batteries: BatteriesWidget(store: hub.system)
         case .timers: TimersWidget(store: hub.timers)
+        case .shelf: ShelfWidget(shelf: hub.shelf, clipboard: hub.clipboard)
+        case .mirror: MirrorWidget()
         }
     }
 }

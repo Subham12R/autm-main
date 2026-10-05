@@ -50,8 +50,12 @@ final class NotchController {
 
         // Hover is driven from mouse position, not SwiftUI .onHover,
         // because the panel ignores mouse events while collapsed.
-        if let g = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
-            Task { @MainActor in self?.updateHover() }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp], handler: { [weak self] e in
+            let type = e.type
+            Task { @MainActor in
+                self?.updateHover()
+                self?.watchDrag(type)
+            }
         }) { monitors.append(g) }
         if let l = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] event in
             Task { @MainActor in self?.updateHover() }
@@ -111,6 +115,23 @@ final class NotchController {
         state.hovering = inside
         panel.ignoresMouseEvents = !inside   // a peek alone never eats clicks
         if !state.expanded { releaseKeyboard() }
+    }
+
+    /// A file, link or text dragged onto the notch opens it on the Shelf, ready for the drop. Only
+    /// drags that started since the last mouse-up and carry something count (not moving a window).
+    private var dragSeen = NSPasteboard(name: .drag).changeCount
+
+    private func watchDrag(_ type: NSEvent.EventType) {
+        let pb = NSPasteboard(name: .drag)
+        if type == .leftMouseUp {
+            dragSeen = pb.changeCount
+            return
+        }
+        guard type == .leftMouseDragged, state.hovering, pb.changeCount != dragSeen,
+              !(pb.types ?? []).isEmpty, !(state.showsHub && state.tab == .shelf) else { return }
+        state.tab = .shelf
+        state.hubShown = true
+        hub.activate(.shelf)
     }
 
     /// Hand typing back to the app you were in (left the notch, or a task started).
