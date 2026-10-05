@@ -30,7 +30,8 @@ struct HubView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.horizontal, Self.inset)
                 .padding(.top, 8)
-                .padding(.bottom, 6)
+                .padding(.bottom, 14)
+                .modifier(SoftEdges(on: ![.home, .music, .timers, .weather, .prompter].contains(state.tab)))
             if !reading && Appearance.shared.tabBar == .inline {
                 HubTabBar(tabs: hub.settings.tabs, selected: state.tab) { select($0) }
                     .padding(.bottom, 10)
@@ -130,6 +131,21 @@ private struct LayaLine: View {
     }
 }
 
+/// Content that runs past the widget's area melts away into the glass: a soft fade at the bottom (and a
+/// hairline one at the top), instead of a hard cut against the notch's edge.
+struct SoftEdges: ViewModifier {
+    var on = true
+
+    func body(content: Content) -> some View {
+        if !on { content } else {
+        content
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.025),
+                                         .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
+                                 startPoint: .top, endPoint: .bottom))
+        }
+    }
+}
+
 /// The tab bar in its own glass capsule, floating under the open notch.
 struct FloatingTabBar: View {
     let state: NotchState
@@ -206,16 +222,42 @@ struct HubTabBar: View {
     let tabs: [WidgetID]
     let selected: WidgetID
     let select: (WidgetID) -> Void
+    /// Widest the bar may be; past this it scrolls (with soft edges) and keeps the selected tab in view.
+    var maxWidth: CGFloat = Theme.hubSize.width - 48
     @Namespace private var ns
 
+    private static let slot: CGFloat = 34
+    private static let gap: CGFloat = 4
+
     var body: some View {
-        // narrower once there are many tabs, so every one fits
-        let dense = tabs.count > 15
         // a widget opened from the grid lights the grid tab
         let lit = tabs.contains(selected) ? selected : tabs.contains(.grid) ? .grid : selected
-        HStack(spacing: dense ? 2 : 4) {
-            ForEach(tabs) { tab in
-                TabButton(tab: tab, selected: tab == lit, ns: ns, width: dense ? 30 : 34) { select(tab) }
+        let natural = CGFloat(tabs.count) * Self.slot + CGFloat(max(0, tabs.count - 1)) * Self.gap
+        let scrolls = natural > maxWidth
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Self.gap) {
+                    ForEach(tabs) { tab in
+                        TabButton(tab: tab, selected: tab == lit, ns: ns, width: Self.slot) { select(tab) }
+                            .id(tab)
+                    }
+                }
+                .padding(.horizontal, scrolls ? 14 : 0)
+            }
+            .scrollDisabled(!scrolls)
+            .frame(width: min(natural + (scrolls ? 0 : 0), maxWidth))
+            .mask {
+                if scrolls {
+                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.06),
+                                           .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
+                                   startPoint: .leading, endPoint: .trailing)
+                } else {
+                    Rectangle()
+                }
+            }
+            .onChange(of: lit, initial: true) { _, t in
+                guard scrolls else { return }
+                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) { proxy.scrollTo(t, anchor: .center) }
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.8), value: lit)

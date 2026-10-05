@@ -139,15 +139,14 @@ struct HomeCanvas: View {
 
     @ViewBuilder private func tile(_ card: HomeCard, index: Int, frames: [CGRect], cards: [HomeCard]) -> some View {
         let up = lifted == card
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         HomeCardView(card: card, state: state, hub: hub)
-            .padding(14)
+            .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .allowsHitTesting(!editing)
-            .background(shape.fill(LinearGradient(colors: [.white.opacity(0.075), .white.opacity(0.03)],
-                                                  startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.04)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .background(CardBackdrop(card: card, hub: hub))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.03)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
             .clipShape(shape)                                     // nothing spills into the next card
             .overlay {
                 if editing {
@@ -305,8 +304,8 @@ struct HomeCardView: View {
     var body: some View {
         switch card {
         case .agent: AgentCard(state: state)
-        case .today: DayStrip(state: state, hub: hub)
-        case .nowPlaying: MusicRow(state: state, hub: hub)
+        case .today: TodayCard(state: state, hub: hub)
+        case .nowPlaying: NowPlayingCard(state: state, hub: hub)
         case .focus: FocusCard(timers: hub.timers)
         case .weather: WeatherCard(store: hub.weather, settings: hub.settings)
         case .system: SystemCard(store: hub.system)
@@ -319,32 +318,270 @@ struct HomeCardView: View {
     }
 }
 
-/// The orb, a hello and what it's up to.
+/// Behind each card: a faint glass sheen and a wash of its own color (the album art, blurred, for Now
+/// Playing; the orb's glow for Autm).
+private struct CardBackdrop: View {
+    let card: HomeCard
+    let hub: HubModel
+    @AppStorage(AgentStyle.storageKey) private var orb = AgentStyle.default.name
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [.white.opacity(0.075), .white.opacity(0.02)], startPoint: .top, endPoint: .bottom)
+            switch card {
+            case .nowPlaying:
+                if let art = hub.music.artwork {
+                    Image(nsImage: art).resizable().scaledToFill()
+                        .blur(radius: 34)
+                        .saturation(1.3)
+                        .opacity(0.7)
+                        .overlay(LinearGradient(colors: [.black.opacity(0.1), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+                        .transition(.opacity)
+                }
+            case .agent:
+                RadialGradient(colors: [AgentStyle.named(orb).rim.opacity(0.32), .clear], center: UnitPoint(x: 0.18, y: 0.2),
+                               startRadius: 0, endRadius: 210)
+            default:
+                RadialGradient(colors: [card.tint.opacity(0.2), .clear], center: .topTrailing, startRadius: 0, endRadius: 220)
+            }
+        }
+        .animation(.easeInOut(duration: 0.6), value: hub.music.track?.title)
+    }
+}
+
+/// The orb, a greeting for the time of day, and what it's up to right now.
 private struct AgentCard: View {
     let state: NotchState
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            BlobView(size: 58, state: state.blob, level: state.micLevel)
-                .frame(width: 62, height: 62, alignment: .leading)
-            Text("Hi, \(HomeWidget.firstName)")
-                .font(.system(size: 22, weight: .bold))
-                .tracking(-0.6)
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            TimelineView(.periodic(from: .now, by: 6)) { ctx in
+        TimelineView(.periodic(from: .now, by: 6)) { ctx in
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top) {
+                    BlobView(size: 52, state: state.blob, level: state.micLevel)
+                        .frame(width: 56, height: 56)
+                        .offset(x: -6, y: -6)
+                    Spacer()
+                    Text(ctx.date.formatted(date: .omitted, time: .shortened))
+                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.55))
+                }
+                Spacer(minLength: 6)
+                Text(Self.greeting(ctx.date))
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                Text(HomeWidget.firstName)
+                    .font(.system(size: 28, weight: .bold))
+                    .tracking(-0.8)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 let line = state.headline(at: ctx.date)
-                Text(line)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(Glass.muted)
-                    .lineLimit(2)
-                    .id(line)
-                    .transition(.opacity)
-                    .animation(Theme.textSwap, value: line)
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(state.isWorking ? Glass.amber : state.backendConnected ? Color(red: 0.3, green: 0.85, blue: 0.5) : Glass.faint)
+                        .frame(width: 6, height: 6)
+                        .shadow(color: state.backendConnected ? Color(red: 0.3, green: 0.85, blue: 0.5).opacity(0.8) : .clear, radius: 3)
+                    Text(line)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Glass.muted)
+                        .lineLimit(1)
+                        .id(line)
+                        .transition(.opacity.combined(with: .offset(y: 4)))
+                }
+                .padding(.top, 6)
+                .animation(Theme.textSwap, value: line)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+    }
+
+    static func greeting(_ d: Date) -> String {
+        switch Calendar.current.component(.hour, from: d) {
+        case 5..<12: "Good morning"
+        case 12..<17: "Good afternoon"
+        case 17..<22: "Good evening"
+        default: "Up late"
+        }
+    }
+}
+
+/// The song: artwork, title, a thin progress line and the three controls, over a wash of its colors.
+private struct NowPlayingCard: View {
+    let state: NotchState
+    let hub: HubModel
+
+    var body: some View {
+        let music = hub.music
+        let tint = hub.settings.artworkTint ? music.accent : .white
+        if let t = music.track {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    Group {
+                        if let art = music.artwork { Image(nsImage: art).resizable().scaledToFill() } else { Color.white.opacity(0.08) }
+                    }
+                    .frame(width: 60, height: 60)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.title.isEmpty ? "Unknown" : t.title)
+                            .font(.system(size: 15, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                        Text(t.artist).font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Equalizer(paused: !music.playing, tint: tint).opacity(music.playing ? 1 : 0.35)
+                }
+                Spacer(minLength: 8)
+                TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+                    let p = t.duration > 0 ? music.position(at: ctx.date) / t.duration : 0
+                    VStack(spacing: 4) {
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.18))
+                                Capsule().fill(tint).frame(width: max(4, g.size.width * p))
+                            }
+                        }
+                        .frame(height: 4)
+                        HStack {
+                            Text(Self.time(music.position(at: ctx.date)))
+                            Spacer()
+                            Text("-" + Self.time(max(0, t.duration - music.position(at: ctx.date))))
+                        }
+                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.5))
+                    }
+                }
+                .frame(height: 22)
+                HStack(spacing: 26) {
+                    Spacer()
+                    HubIconButton(symbol: "backward.fill", size: 14, tint: .white) { music.previous() }
+                    Button { music.playPause() } label: {
+                        Image(systemName: music.playing ? "pause.fill" : "play.fill")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Circle().fill(tint.opacity(0.35)))
+                            .overlay(Circle().strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
+                    }
+                    .buttonStyle(PressableStyle())
+                    HubIconButton(symbol: "forward.fill", size: 14, tint: .white) { music.next() }
+                    Spacer()
+                }
+                .padding(.top, 6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) { state.tab = .music }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Image(systemName: "music.note")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 46, height: 46)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.08)))
+                Spacer(minLength: 0)
+                Text("Nothing playing").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                HStack(spacing: 8) {
+                    ForEach(["com.spotify.client", "com.apple.Music"], id: \.self) { bid in
+                        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
+                            Button { NSWorkspace.shared.openApplication(at: url, configuration: .init()) } label: {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 26, height: 26)
+                            }
+                            .buttonStyle(PressableStyle())
+                        }
+                    }
+                    Text("Start something").font(.system(size: 12, weight: .medium)).foregroundStyle(Glass.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    static func time(_ s: TimeInterval) -> String {
+        let t = Int(max(0, s))
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
+}
+
+/// Today: the date, what's next on the calendar, and the week around it.
+private struct TodayCard: View {
+    let state: NotchState
+    let hub: HubModel
+    private let cal = Calendar.current
+
+    var body: some View {
+        let today = cal.startOfDay(for: .now)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(today.formatted(.dateTime.weekday(.wide)).uppercased())
+                    .font(.system(size: 11, weight: .bold)).tracking(0.9)
+                    .foregroundStyle(Color(red: 1.0, green: 0.38, blue: 0.35))
+                Spacer()
+                Text(today.formatted(.dateTime.month(.wide)))
+                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.muted)
+            }
+            Text("\(cal.component(.day, from: today))")
+                .font(.system(size: 40, weight: .bold).monospacedDigit())
+                .tracking(-1.2)
+                .foregroundStyle(.white)
+            agenda
+            Spacer(minLength: 6)
+            week(today)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            hub.calendar.selectedDay = today
+            state.tab = .calendar
+            hub.activate(.calendar)
+        }
+    }
+
+    @ViewBuilder private var agenda: some View {
+        let events = hub.calendar.todayEvents.filter { $0.allDay || $0.end > .now }.prefix(2)
+        if hub.calendar.eventAccess != .granted {
+            Button { Task { await hub.calendar.requestEvents() } } label: {
+                Label("Show your events", systemImage: "calendar.badge.plus")
+                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Glass.muted)
+            }
+            .buttonStyle(.plain)
+        } else if events.isEmpty {
+            Label("Nothing else today", systemImage: "checkmark.circle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Glass.muted)
+        } else {
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(events)) { e in
+                    HStack(spacing: 7) {
+                        Capsule().fill(e.color).frame(width: 3, height: 24)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(e.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                            Text(e.allDay ? "All day" : e.start.formatted(date: .omitted, time: .shortened))
+                                .font(.system(size: 10, weight: .medium)).foregroundStyle(Glass.muted)
+                        }
+                    }
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func week(_ today: Date) -> some View {
+        let start = cal.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+        return HStack(spacing: 0) {
+            ForEach(0..<7, id: \.self) { i in
+                let d = cal.date(byAdding: .day, value: i, to: start) ?? today
+                let isToday = cal.isDate(d, inSameDayAs: today)
+                VStack(spacing: 2) {
+                    Text(d.formatted(.dateTime.weekday(.narrow)))
+                        .font(.system(size: 9, weight: .bold)).foregroundStyle(.white.opacity(isToday ? 0.9 : 0.35))
+                    Text("\(cal.component(.day, from: d))")
+                        .font(.system(size: 11, weight: .bold).monospacedDigit())
+                        .foregroundStyle(isToday ? .white : .white.opacity(0.55))
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(isToday ? Color(red: 1.0, green: 0.3, blue: 0.3) : .clear))
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
     }
 }
 
@@ -464,38 +701,60 @@ private struct WeatherCard: View {
     }
 }
 
+/// CPU, memory and battery as three rings, and the disk underneath.
 private struct SystemCard: View {
     let store: SystemStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            bar("CPU", store.cpu, "cpu")
-            bar("Memory", Double(store.memoryUsed) / Double(max(1, store.memoryTotal)), "memorychip")
-            if let b = store.battery {
-                bar(b.charging ? "Charging" : "Battery", Double(b.percent) / 100, b.charging ? "bolt.fill" : "battery.75percent")
+        TimelineView(.periodic(from: .now, by: 3)) { _ in
+            VStack(alignment: .leading, spacing: 0) {
+                Label("System", systemImage: "gauge.with.dots.needle.33percent")
+                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Glass.muted)
+                Spacer(minLength: 6)
+                HStack(spacing: 0) {
+                    gauge("CPU", store.cpu, Color(red: 0.35, green: 0.75, blue: 1.0))
+                    gauge("RAM", Double(store.memoryUsed) / Double(max(1, store.memoryTotal)), Color(red: 0.7, green: 0.5, blue: 1.0))
+                    if let b = store.battery {
+                        gauge(b.charging ? "Charging" : "Battery", Double(b.percent) / 100,
+                              b.percent <= 20 ? Glass.rose : Color(red: 0.3, green: 0.85, blue: 0.5))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                Spacer(minLength: 6)
+                if store.diskTotal > 0 {
+                    Text("\(ByteCountFormatter.string(fromByteCount: store.diskFree, countStyle: .file)) free on disk")
+                        .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Glass.faint).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+        .onAppear { store.sample() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3))
+                store.sample()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .onAppear { store.sample() }
     }
 
-    private func bar(_ title: String, _ value: Double, _ symbol: String) -> some View {
+    private func gauge(_ title: String, _ value: Double, _ tint: Color) -> some View {
         let v = min(1, max(0, value))
-        return ZStack(alignment: .leading) {
-            Capsule().fill(.white.opacity(0.08))
-            GeometryReader { g in
-                Capsule().fill(.white.opacity(0.28)).frame(width: max(30, g.size.width * v))
+        return VStack(spacing: 5) {
+            ZStack {
+                Circle().stroke(.white.opacity(0.1), lineWidth: 4)
+                Circle().trim(from: 0, to: v)
+                    .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: tint.opacity(0.5), radius: 3)
+                Text("\(Int((v * 100).rounded()))")
+                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
             }
-            HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
-                Text(title).font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Text("\(Int(v * 100))%").font(.system(size: 12, weight: .bold).monospacedDigit())
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 10)
+            .frame(width: 42, height: 42)
+            Text(title).font(.system(size: 10, weight: .semibold)).foregroundStyle(Glass.muted).lineLimit(1)
         }
-        .frame(height: 28)
+        .frame(maxWidth: .infinity)
+        .animation(.smooth, value: v)
     }
 }
 
