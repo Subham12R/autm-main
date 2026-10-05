@@ -130,6 +130,10 @@ def draw_mascot(img, box, state='idle', pal=GRAPHITE, ox=0.0, oy=0.0, k=1.0, loo
     # shoulders: a small dome under the head, lit from the upper left
     m = mask(size); ImageDraw.Draw(m).ellipse([P(-0.52, 0.58), P(0.52, 1.82)], fill=255)
     img.paste(rgrad(size, P(-0.2, 0.66), 0.7 * unit, pal.shell_lit, pal.shell_deep), (0, 0), m)
+    spill = mask(size); ImageDraw.Draw(spill).ellipse([P(-0.55, p['cy'] + 0.02), P(0.55, p['cy'] + 1.12)], fill=255)
+    img.paste(pal.face, (0, 0), ImageChops.multiply(fade(blur(spill, 0.12), 0.22 * p['glow']), m))
+    rim_m = mask(size); ImageDraw.Draw(rim_m).ellipse([P(-0.50, 0.60), P(0.50, 1.80)], outline=255, width=max(1, int(0.04 * unit)))
+    img.paste(pal.shine, (0, 0), ImageChops.multiply(fade(blur(rim_m, 0.03), 0.16), m))
 
     # head: screen outline dilated by the rim (a true offset), plus the side sensor pods
     face_pts = [P(*q) for q in superellipse(p['a'], p['b'], n=3, sx=p['sx'], sy=p['sy'], rot=p['rot'], cy=p['cy'])]
@@ -204,6 +208,22 @@ def draw_mascot(img, box, state='idle', pal=GRAPHITE, ox=0.0, oy=0.0, k=1.0, loo
     img.paste(pal.shine, (0, 0), ImageChops.multiply(fade(blur(m, 0.03), 0.22 * p['glow']), face_m))
 
 
+def fade_bottom(img, bg, start=0.82):
+    """The shoulders dissolve into the background toward the bottom edge (BlobView's fade)."""
+    W, H = img.size
+    t = np.clip((np.arange(H, dtype=np.float32) / H - start) / (1 - start), 0, 1)
+    a = Image.fromarray(np.broadcast_to((t ** 0.8 * 255)[:, None], (H, W)).astype(np.uint8))
+    img.paste(bg, (0, 0), a)
+
+
+FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'brand-fonts')
+
+
+def font(weight, px):
+    from PIL import ImageFont
+    return ImageFont.truetype(os.path.join(FONTS, f'Inter-{weight}.woff'), int(px))
+
+
 def finish(img, size):
     return img.resize((size, size) if isinstance(size, int) else size, Image.LANCZOS)
 
@@ -217,6 +237,7 @@ def states_sheet(path, pal=GRAPHITE, bg=(0, 0, 0)):
     for i, s in enumerate(states):
         tile = Image.new('RGB', (f * SS, f * SS), bg)
         draw_mascot(tile, (0, 0, f * SS), s, pal)
+        fade_bottom(tile, bg)
         x, y = (i % 4) * cell + 30, (i // 4) * cell + 15
         out.paste(finish(tile, f), (x, y))
         d.text((x + f / 2 - 3 * len(s), y + f + 12), s, fill=(170, 170, 170))
@@ -231,6 +252,7 @@ def colors_sheet(path, bg=(0, 0, 0)):
     for i, pal in enumerate(PALETTES):
         tile = Image.new('RGB', (f * SS, f * SS), bg)
         draw_mascot(tile, (0, 0, f * SS), 'idle', pal)
+        fade_bottom(tile, bg)
         x = i * cell + (cell - f) // 2
         out.paste(finish(tile, f), (x, 10))
         d.text((x + f / 2 - 3 * len(pal.name), f + 16), pal.name, fill=(170, 170, 170))
@@ -261,6 +283,72 @@ def logo(path, pal=GRAPHITE, size=1024, tilt=10):
     char = char.rotate(-tilt, resample=Image.BICUBIC, center=head).crop((0, 0, S, S))
     img.alpha_composite(char)
     finish(img.convert('RGB'), size).save(path, optimize=True)
+
+
+def peeker(size, pal, tilt, look, oy=0.38, tall=1.0):
+    """One character peeking up from the bottom edge of a `size` wide, `tall` × size high frame,
+    head tilted, with alpha."""
+    char = render_rgba(size, height=2 * size, state='idle', pal=pal, oy=oy, k=1.0, look=look)
+    head = (size / 2, size / 2 + (oy + 0.02) * size / 2)
+    return char.rotate(-tilt, resample=Image.BICUBIC, center=head).crop((0, 0, size, int(size * tall)))
+
+
+def banner(path, W=1600, H=560):
+    """README banner: the notch at the top with the graphite mascot living in it, the name and
+    tagline in the middle, and every face color peeking up from the bottom, looking at the notch."""
+    s = 3
+    w, h = W * s, H * s
+    bg_top, bg_bottom = (6, 6, 8), (22, 22, 26)
+    img = vgrad((w, h), 0, h, bg_top, bg_bottom).convert('RGBA')
+    # soft glows: one behind the title, one rising behind the row of characters
+    glow = mask((w, h)); gd = ImageDraw.Draw(glow)
+    gd.ellipse([w * 0.3, h * 0.2, w * 0.7, h * 0.55], fill=150)
+    gd.ellipse([w * 0.08, h * 0.62, w * 0.92, h * 1.6], fill=255)
+    img.paste((255, 255, 255, 255), (0, 0), fade(glow.filter(ImageFilter.GaussianBlur(h * 0.14)), 0.07))
+
+    # the notch: flush with the top edge, round bottom corners, concave fillets where it meets the edge
+    nw, nh, r, f = 560 * s, 76 * s, 30 * s, 14 * s
+    x0, x1 = (w - nw) / 2, (w + nw) / 2
+    notch = mask((w, h)); nd = ImageDraw.Draw(notch)
+    nd.rounded_rectangle([x0, -r, x1, nh], radius=r, fill=255)
+    nd.rectangle([x0 - f, 0, x1 + f, f], fill=255)
+    nd.ellipse([x0 - 2 * f, 0, x0, 2 * f], fill=0)
+    nd.ellipse([x1, 0, x1 + 2 * f, 2 * f], fill=0)
+    img.paste((0, 0, 0, 255), (0, 0), notch)
+    # left wing: a little level meter, as while listening
+    for i, bh in enumerate((0.35, 0.7, 1.0, 0.55, 0.8)):
+        bx, bhh = x0 + 46 * s + i * 13 * s, bh * 30 * s
+        ImageDraw.Draw(img).rounded_rectangle([bx, nh / 2 - bhh / 2, bx + 6 * s, nh / 2 + bhh / 2], radius=3 * s,
+                                             fill=(235, 235, 240, 255))
+    # right wing: the mascot itself, at home in the notch
+    m = int(64 * s)
+    tile = Image.new('RGB', (m * SS, m * SS), (0, 0, 0))
+    draw_mascot(tile, (0, 0, m * SS), 'idle', GRAPHITE, look=(-14, 4))
+    fade_bottom(tile, (0, 0, 0))
+    img.paste(finish(tile, m), (int(x1 - 30 * s - m), int(nh / 2 - m / 2)))
+
+    # the name and the tagline, centered
+    d = ImageDraw.Draw(img)
+    title, tagline = 'Autm', 'Automate your workflow from your notch!'
+    tf, sf = font('ExtraBold', 104 * s), font('Medium', 30 * s)
+    ty = 128 * s
+    d.text((w / 2, ty), title, font=tf, fill=(250, 250, 250, 255), anchor='mt')
+    d.text((w / 2, ty + 128 * s), tagline, font=sf, fill=(161, 161, 170, 255), anchor='mt')
+
+    # every face color peeking up with its shoulders showing, each looking toward the title
+    n, size = len(PALETTES), int(206 * s)
+    tilts = (-9, 6, -4, 8, -7, 4, -8, 7)
+    order = [1, 2, 3, 0, 4, 5, 6, 7]                    # graphite near the middle
+    for slot, pi in enumerate(order):
+        cx = w * (slot + 0.5) / n
+        yaw = max(-20, min(20, (w / 2 - cx) / (w / 2) * 22))
+        char = peeker(size * 2, PALETTES[pi], tilts[slot], (yaw, 12), oy=0.04, tall=1.3)   # 2x, then down
+        char = char.resize((size, int(size * 1.3)), Image.LANCZOS)
+        img.alpha_composite(char, (int(cx - size / 2), h - int(size * 1.17)))
+
+    out = img.convert('RGB')
+    fade_bottom(out, bg_bottom, start=0.9)               # shoulders dissolve, no hard cut at the edge
+    out.resize((W, H), Image.LANCZOS).save(path, optimize=True)
 
 
 def app_icon(path, pal=GRAPHITE, size=1024):
@@ -296,6 +384,7 @@ if __name__ == '__main__':
     app_icon(f'{brand}/autm-app-icon.png')
     states_sheet(f'{brand}/mascot-states.png')
     colors_sheet(f'{brand}/mascot-colors.png')
+    banner(f'{brand}/banner.png')
 
     big = Image.open(f'{brand}/autm-app-icon.png')
     images = []

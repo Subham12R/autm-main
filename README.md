@@ -1,17 +1,123 @@
-<img src="docs/brand/autm-logo.png" width="160" alt="Autm mascot" align="right">
+<div align="center">
+  <img src="docs/brand/banner.png" alt="Autm: Automate your workflow from your notch! The notch with its mascot, and the mascot in every color peeking up at it" width="100%" />
 
-# Autm
+  <br />
+  <br />
 
-An on-device Mac agent that lives in your notch. Say "Hey Autm, …" or hold **⌥Space** and speak (or type), and it works inside your apps for you: clicking, typing, filling forms, running safe terminal commands, controlling Spotify and other apps, while a small mascot in the notch shows what it's doing.
+  <h1><img src="docs/brand/autm-app-icon.png" height="44" align="absmiddle" /> Autm</h1>
 
-Everything runs on your Mac: Apple's on-device speech recognition, a 421M decision model (**Laya**) that drives the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. No audio, screenshots or screen contents leave the machine.
+  <p><strong>An on-device Mac agent that lives in your notch.</strong></p>
 
-> Status: working prototype (milestones M0–M9). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together, [docs/SAFETY.md](docs/SAFETY.md) for the guardrails and [docs/BRAND.md](docs/BRAND.md) for the mascot and logo.
+  <p>
+    <img src="https://img.shields.io/badge/macOS-14.6%2B-18181b?style=flat-square&logo=apple&logoColor=white" alt="macOS 14.6+" />
+    <img src="https://img.shields.io/badge/Apple%20silicon-required-18181b?style=flat-square" alt="Apple silicon" />
+    <img src="https://img.shields.io/badge/runs-100%25%20on--device-18181b?style=flat-square" alt="Runs 100% on device" />
+    <img src="https://img.shields.io/badge/Swift%20%2B%20Python-MLX-18181b?style=flat-square&logo=swift&logoColor=white" alt="Swift + Python on MLX" />
+  </p>
+</div>
 
-## What it can do
+Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a small mascot in the notch shows what it's doing and watches your pointer.
+
+Everything runs on your Mac: Apple's on-device speech recognition, a 421M decision model (**Laya**) that drives the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. **No audio, screenshots or screen contents leave the machine.**
+
+> [!NOTE]
+> Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the mascot and logo.
+
+---
+
+## <img src="https://api.iconify.design/lucide/lightbulb.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> The idea
+
+Computer-use agents usually send your screen to a big model in the cloud and let it drive. Autm takes the opposite approach: **small models, each doing one job, entirely on your Mac**, with you in the loop for anything that matters.
+
+### 1️⃣ Laya decides *(the hands)*
+A 421M ModernBERT encoder with a small decision head. It reads the app's Accessibility tree and answers short, fixed questions with calibrated probabilities: which route, which element, did it work, which field gets which value.
+
+> ~12–20 ms per routing decision · always loaded · never sees free text it would have to obey
+
+### 2️⃣ Gemma writes *(the words)*
+A 2B instruction-tuned model (4-bit) that only writes: a message, a shell command, a one-line answer. **Gemma never clicks.** Its output is typed into a field Laya chose, shown to you, or checked by the terminal policy.
+
+> Loads when needed · unloads after 5 idle minutes · untrusted text arrives wrapped in tags, as data
+
+### 3️⃣ You approve *(the guardrails)*
+Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) always stop for **Approve / Deny** in the notch. Click, or just say "approve" or "no". A separate Swift `SafetyGate` checks every action again, independently of the backend.
+
+> ⌥Esc stops the current task immediately, even if the backend hangs
+
+---
+
+## <img src="https://api.iconify.design/lucide/layout-template.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Architecture
+
+Two processes on one Mac: a **Swift app** that owns everything macOS grants permissions to, and a **Python backend** that owns the models and the decisions. They talk over a loopback WebSocket with a per-launch token.
+
+```mermaid
+flowchart LR
+    classDef default fill:#18181b,stroke:#3f3f46,stroke-width:1px,color:#e4e4e7
+    classDef you fill:#f4f4f5,stroke:#a1a1aa,stroke-width:2px,color:#18181b,font-weight:bold
+    classDef swift fill:#27272a,stroke:#f97316,stroke-width:2px,color:#fafafa
+    classDef py fill:#27272a,stroke:#3b82f6,stroke-width:2px,color:#fafafa
+    classDef model fill:#0f172a,stroke:#22d3ee,stroke-width:2px,color:#ecfeff,font-weight:bold
+    classDef guard fill:#450a0a,stroke:#f87171,stroke-width:2px,color:#fff,font-weight:bold
+    classDef apps fill:#052e16,stroke:#4ade80,stroke-width:2px,color:#f0fdf4
+
+    You(("You<br/>voice · ⌥Space · typing")):::you
+
+    subgraph App["autm-main.app · Swift"]
+        Voice["Voice<br/>SpeechAnalyzer · wake word"]:::swift
+        Notch["Notch UI<br/>mascot · approvals · hub"]:::swift
+        Bridge{"BackendBridge"}:::swift
+        Gate["SafetyGate<br/>independent guardrail"]:::guard
+        Control["ControlService<br/>AX tree · CGEvent · osascript"]:::swift
+    end
+
+    subgraph Backend["python -m autm · MLX"]
+        Queue["TaskQueue<br/>one at a time · 5 waiting"]:::py
+        Loop{"AgentLoop<br/>routing ladder"}:::py
+        Laya[["Laya · 421M<br/>decides and clicks"]]:::model
+        Gemma[["Gemma 4 E2B<br/>writes text"]]:::model
+        Learn["learn/<br/>teach · practice · train"]:::py
+    end
+
+    Apps[("Your apps<br/>Spotify · WhatsApp · Safari · …")]:::apps
+
+    You --> Voice --> Bridge
+    You -.-> Notch
+    Bridge <-->|"ws://127.0.0.1 · token"| Queue
+    Queue --> Loop
+    Loop --> Laya
+    Loop --> Gemma
+    Loop --> Learn
+    Loop -->|act| Bridge
+    Bridge --> Gate --> Control --> Apps
+    Gate -.->|risky step| Notch
+
+    linkStyle default stroke:#71717a,stroke-width:2px,fill:none
+    style App fill:#0c0c0f,stroke:#f97316,stroke-width:1px,color:#fafafa
+    style Backend fill:#0c0c0f,stroke:#3b82f6,stroke-width:1px,color:#fafafa
+```
+
+A request climbs a **routing ladder** (exact rules → app tools → taught skills → Laya), so most requests never touch a language model. The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+---
+
+## <img src="https://api.iconify.design/lucide/sparkles.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Features
+
+| Feature | Description |
+| :--- | :--- |
+| **<img src="https://api.iconify.design/lucide/mic.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Voice first** | Push-to-talk on ⌥Space or an opt-in "Hey Autm" wake word, transcribed on device. Other audio dims while you talk. |
+| **<img src="https://api.iconify.design/lucide/mouse-pointer-click.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Works inside apps** | Laya clicks through any app's Accessibility tree and checks that each step worked. Spotify, Music, Safari, Notes and WhatsApp also have their own scripted adapters. |
+| **<img src="https://api.iconify.design/lucide/graduation-cap.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Learns by watching** | Say "learn this", do it once, say "done". Autm writes the flow down as a skill and practices it with on-device fine-tuning that you can roll back. |
+| **<img src="https://api.iconify.design/lucide/layout-dashboard.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A notch hub** | Hover the notch for weather, calendar, to-dos, timers and pomodoros, now playing with synced lyrics, coding usage (Claude Code, Codex), a teleprompter, screen time and batteries. |
+| **<img src="https://api.iconify.design/lucide/shield-check.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Safe by default** | Approvals for risky steps, a read-only terminal policy, redaction of secrets in logs, a dictation guard, and an independent safety gate on the Swift side. |
+| **<img src="https://api.iconify.design/lucide/smile.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A mascot with moods** | It listens, thinks, winks, cheers, alerts and sleeps, and its eyes follow your pointer. Pick its face color in Settings. |
+| **<img src="https://api.iconify.design/lucide/lock.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Private** | Models, speech and data stay on your Mac. Your data folder is readable only by you, and deleting it resets everything learned. |
+
+---
+
+## <img src="https://api.iconify.design/lucide/message-square-text.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> What you can ask
 
 | Ask | What happens |
-|---|---|
+| :--- | :--- |
 | "Open Safari", "press ⌘T", "type 'hello'" | Rules handle it instantly, with no model involved |
 | "Close Spotify", "close the app", "hide WhatsApp", "close this tab" | Quits or hides the app, or presses the window key; "stop the music" never quits |
 | "Open WhatsApp and message Archie that I'll be late" | Opens the chat (confirms a name that isn't exact, checks the header), types, asks before sending; a "no" clears the text |
@@ -27,12 +133,12 @@ Everything runs on your Mac: Apple's on-device speech recognition, a 421M decisi
 | "How big is my Downloads folder?" | Gemma writes a shell command; read-only ones run, anything else asks you first |
 | "Learn this" … *(you demonstrate)* … "done" | Autm records the flow, writes it down as a skill, and practices it (on-device fine-tuning) |
 
-Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) always show **Approve / Deny** in the notch. You can answer by clicking, or just say "approve" or "no".
+---
 
-## Controls
+## <img src="https://api.iconify.design/lucide/keyboard.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Controls
 
-| | |
-|---|---|
+| Key or phrase | Does |
+| :--- | :--- |
 | **⌥Space** (hold) | Push-to-talk: speak, then release to send |
 | **"Hey Autm, …"** | Wake word (opt-in, in onboarding) |
 | **⌥Esc** | Stop the current task now, even if the backend hangs |
@@ -44,14 +150,16 @@ Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) 
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
 
-The **menu-bar mascot** shows what Autm is doing (green while working, red while learning, faded when paused). Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
-- launching at login, the wake word and the shortcuts;
+The **menu-bar mascot** shows what Autm is doing: green while working, red while learning, faded with closed eyes when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
+- the mascot's color, launching at login, the wake word and the shortcuts;
+- the notch hub's tabs and live activities, now playing, calendar, weather and usage;
 - models and their disk use, rolling back training, and removing Gemma's download;
-- your taught skills (delete any of them);
-- privacy: turning the decision log on or off, clearing it, and forgetting everything learned;
-- the build version.
+- your taught skills;
+- privacy: the decision log, and forgetting everything learned.
 
-## Install a build
+---
+
+## <img src="https://api.iconify.design/lucide/download.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Install a build
 
 Every push to `main` publishes a build on the repo's **Releases** page, tagged `build-<commit>`. Version tags (`v1.0`…) publish normal releases.
 
@@ -61,14 +169,18 @@ Every push to `main` publishes a build on the repo's **Releases** page, tagged `
 
 The app embeds its own Python, so you don't need `uv` or this repo to run it. The models download on first launch. Check a download against `SHA256SUMS.txt` with `shasum -a 256 -c SHA256SUMS.txt`.
 
-## Requirements
+---
+
+## <img src="https://api.iconify.design/lucide/rocket.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Build from source
+
+### Requirements
 
 - An Apple silicon Mac running **macOS 14.6 or later**. The best speech path (`SpeechAnalyzer`) needs macOS 26 or later; older versions fall back to on-device `SFSpeechRecognizer`.
 - **Xcode 26+** with the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
 - **[uv](https://docs.astral.sh/uv/)** and Python 3.12+.
 - A few GB of disk for the models (`aac6fef/laya-mlx` and `mlx-community/gemma-4-e2b-it-4bit`), downloaded from Hugging Face on first use. Laya stays loaded; Gemma loads when needed and unloads after 5 idle minutes.
 
-## Getting started
+### Getting started
 
 ```sh
 # 1. backend dependencies
@@ -93,7 +205,7 @@ An ad-hoc ("Sign to Run Locally") build works, but macOS forgets its permissions
 ### Permissions
 
 | Permission | Why | Needed for |
-|---|---|---|
+| :--- | :--- | :--- |
 | Accessibility | Read app UI and click/type | Anything inside apps |
 | Screen Recording | Window screenshots (optional) | Screenshots, screenshots while teaching |
 | Microphone | Voice | Push-to-talk, wake word, spoken approvals |
@@ -102,19 +214,41 @@ An ad-hoc ("Sign to Run Locally") build works, but macOS forgets its permissions
 
 Reading Desktop, Documents or Downloads from a terminal command triggers macOS's one-time folder prompt; click **Allow**.
 
-## Development
+---
+
+## <img src="https://api.iconify.design/lucide/layers.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Tech stack
+
+| Technology | | Used for |
+| :--- | :---: | :--- |
+| **Swift · SwiftUI · AppKit** | <img src="https://api.iconify.design/simple-icons/swift.svg?color=%23F05138" width="28" /> | The app: notch panel, Settings, onboarding, the mascot's Canvas renderer |
+| **Metal** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | The aurora gradient shader |
+| **Speech · Accessibility · CGEvent** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | On-device transcription, reading app UI, clicking and typing |
+| **Python 3.13** | <img src="https://api.iconify.design/simple-icons/python.svg?color=%233776AB" width="28" /> | The backend: agent loop, actor, tools, learning |
+| **MLX** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | Running Laya and Gemma on Apple silicon |
+| **Hugging Face** | <img src="https://api.iconify.design/simple-icons/huggingface.svg?color=%23FFD21E" width="28" /> | Model downloads (`laya-mlx`, `gemma-4-e2b-it-4bit`) |
+| **uv** | <img src="https://api.iconify.design/lucide/package.svg?color=%2371717a" width="28" /> | Dependencies, the embedded Python build |
+| **GitHub Actions** | <img src="https://api.iconify.design/simple-icons/githubactions.svg?color=%232088FF" width="28" /> | Tests and a Debug build on pull requests, signed release builds on `main` |
+
+---
+
+## <img src="https://api.iconify.design/lucide/terminal.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Development
 
 ```sh
-scripts/dev.sh test       # backend tests (194)
+scripts/dev.sh test       # backend tests
 scripts/dev.sh gen        # regenerate Swift + Python protocol types from protocol/messages.schema.json
 scripts/dev.sh logs       # stream the app's logs (bridge, backend, voice, speech)
 scripts/dev.sh bench      # actor benchmark over snapshot fixtures (--laya for the real model)
 scripts/dev.sh backend    # run the backend in a terminal on port 8765 (see flags below)
 scripts/dev.sh train      # train Laya's head on the decision log + taught skills
 cd backend && uv run python -m autm.bench    # model latency benchmark (Laya + Gemma)
+uv run --with pillow --with numpy python scripts/brand.py   # regenerate the logo, icon and banner
 ```
 
-### Releases
+**Never hand-edit** `AUTM/Bridge/Protocol.swift` or `backend/autm/protocol.py`. They're generated from the schema, which is also the single source of the guardrail word and key lists.
+
+<details>
+<summary><b>Releases and signing in CI</b></summary>
+<br />
 
 ```sh
 scripts/package.sh        # Release build → embedded Python → signed → dist/Autm-<sha7>.{dmg,zip} + SHA256SUMS.txt
@@ -135,12 +269,14 @@ rm autm-dev.p12
 
 Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.debug.dylib`, which library validation rejects under a self-signed certificate.
 
-**Never hand-edit** `AUTM/Bridge/Protocol.swift` or `backend/autm/protocol.py`. They're generated from the schema, which is also the single source of the guardrail word and key lists.
+</details>
 
-### Debug launch flags (`open … --args <flag> <value>`)
+<details>
+<summary><b>Debug launch flags</b> (<code>open … --args &lt;flag&gt; &lt;value&gt;</code>)</summary>
+<br />
 
 | Flag | Effect |
-|---|---|
+| :--- | :--- |
 | `-AUTMSkipOnboarding YES` | Straight to the notch |
 | `-AUTMOnboarding YES` | Always show onboarding |
 | `-AUTMTask "<text>"` | Send one typed task once the backend is up |
@@ -158,14 +294,55 @@ Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.de
 
 Backend environment: `AUTM_DATA_DIR` (data folder), `AUTM_MODELS=0` (don't load models), `AUTM_DEMO=1|control` (protocol / desktop-control demos), `AUTM_CAPTURE=1` (save snapshots as benchmark fixtures).
 
-## Where things live
+</details>
+
+---
+
+## <img src="https://api.iconify.design/lucide/folder-tree.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Project structure
 
 ```
-AUTM/                 Swift app (notch UI, voice, desktop control, safety gate, recorder)
-backend/autm/         Python backend (agent loop, Laya-first actor, models, learning, guardrails)
+AUTM/                 Swift app
+├── Agents/           the mascot: palette, poses, shaded renderer, pointer tracking
+├── Notch/            notch panel, task feed, approvals, and the hub (Hub/, widgets)
+├── Widgets/          hub data stores: weather, calendar, timers, to-dos, now playing, usage…
+├── Voice/            capture, SpeechAnalyzer, wake word, hotkeys
+├── Control/          AX tree, actions, SafetyGate, recorder, permissions
+├── Bridge/           backend process, WebSocket client, generated Protocol.swift
+└── Settings/         the Settings window
+backend/autm/         Python backend
+├── agent/            routing ladder, queue, policies, terminal, app adapters
+├── actor/            Laya-first clicking: intent, matcher, forms
+├── tools/            tool catalog and selection (weather, timers, calendar…)
+├── models/           Laya and Gemma workers
+└── learn/            teach, author, train, adapters
 protocol/             messages.schema.json (source of truth) + gen.py
-scripts/dev.sh        dev helpers
-docs/                 ARCHITECTURE.md, SAFETY.md
+scripts/              dev.sh, package / bundle / sign, brand.py
+docs/                 ARCHITECTURE.md, SAFETY.md, BRAND.md, brand/
 ```
 
 Your data is in `~/Library/Application Support/Autm/`, readable only by your user. It holds `decisions.jsonl` (the decision log), `skills/*.yaml` (taught workflows), `skills/*.examples.jsonl` (training data) and `laya-adapters/` (fine-tuned decision heads, with rollback). Delete the folder to reset everything Autm has learned.
+
+---
+
+## <img src="https://api.iconify.design/lucide/book-open.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Docs
+
+| | |
+| :--- | :--- |
+| [**Architecture**](docs/ARCHITECTURE.md) | Process model, protocol, a task end to end, the two models, the actor, learning, file map |
+| [**Safety**](docs/SAFETY.md) | Guardrails: approvals, the terminal policy, redaction, untrusted text |
+| [**Brand**](docs/BRAND.md) | The mascot, its colors and states, the logo, app icon and banner |
+
+---
+
+## <img src="https://api.iconify.design/lucide/user.svg?color=%2371717a" width="24" height="24" align="absmiddle" /> Built by
+
+| | | |
+| :---: | :--- | :--- |
+| <img src="https://github.com/Subham12R.png" width="60" style="border-radius: 50%;" /> | **Subham Karmakar** | [@Subham12R](https://github.com/Subham12R) |
+
+---
+
+<p align="center">
+  <img src="docs/brand/autm-logo.png" width="72" /><br />
+  <sub>Made on a Mac, for the notch. Nothing leaves your machine.</sub>
+</p>
