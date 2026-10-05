@@ -100,7 +100,7 @@ final class NotchController {
         guard let panel, state.revealed else { return }
         let m = NSEvent.mouseLocation
         let f = panel.frame
-        let size = state.expanded ? state.expandedSize : state.collapsedSize
+        let size = state.expanded ? state.expandedSize : state.restingSize
         let rect = CGRect(x: f.midX - size.width / 2,
                           y: f.maxY - size.height,
                           width: size.width, height: size.height)

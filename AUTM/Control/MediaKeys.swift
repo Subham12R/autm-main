@@ -15,8 +15,40 @@ final class MediaKeys {
     private var tap: CFMachPort?
     private var hide: Task<Void, Never>?
 
+    /// The bar in the notch talks to this one.
+    private(set) static weak var current: MediaKeys?
+
     init(state: NotchState) {
         self.state = state
+        Self.current = self
+    }
+
+    // MARK: From the bar (drag, buttons)
+
+    func set(_ kind: NotchState.LevelHUD.Kind, to value: Double) {
+        let v = Float(max(0, min(1, value)))
+        switch kind {
+        case .volume:
+            SystemVolume.level = v
+            SystemVolume.muted = v == 0
+            show(.init(kind: .volume, value: Double(v), muted: v == 0, micMuted: SystemVolume.micMuted))
+        case .brightness:
+            Brightness.level = v
+            show(.init(kind: .brightness, value: Double(v)))
+        }
+    }
+
+    func toggleMute() {
+        SystemVolume.muted.toggle()
+        show(.init(kind: .volume, value: Double(SystemVolume.level ?? 0), muted: SystemVolume.muted,
+                   micMuted: SystemVolume.micMuted))
+    }
+
+    func toggleMic() {
+        guard let m = SystemVolume.micMuted else { return }
+        SystemVolume.micMuted = !m
+        FileLog.write("mediakeys", "microphone \(m ? "on" : "muted")")
+        if var l = state.level { l.micMuted = SystemVolume.micMuted; show(l) }
     }
 
     /// Needs Accessibility; call again when it's granted.
@@ -77,7 +109,7 @@ final class MediaKeys {
             muted = v == 0
         }
         SystemVolume.muted = muted
-        show(.init(kind: .volume, value: Double(v), muted: muted))
+        show(.init(kind: .volume, value: Double(v), muted: muted, micMuted: SystemVolume.micMuted))
     }
 
     private func brightness(up: Bool, fine: Bool) {
@@ -93,6 +125,10 @@ final class MediaKeys {
         hide?.cancel()
         hide = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
+            // stays while the pointer is on it (dragging, a button), then 1.5 s after it leaves
+            while let self, self.state.hovering, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1.5))
+            }
             guard !Task.isCancelled else { return }
             self?.state.level = nil
         }
@@ -135,6 +171,35 @@ enum SystemVolume {
             var addr = address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume)
             AudioObjectSetPropertyData(device, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &v)
         }
+    }
+
+    /// The default input (microphone) muted; nil when it can't be muted.
+    static var micMuted: Bool? {
+        get {
+            let id = inputDevice
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeInput,
+                                                  mElement: kAudioObjectPropertyElementMain)
+            guard AudioObjectHasProperty(id, &addr) else { return nil }
+            var v: UInt32 = 0
+            var size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &v) == noErr ? v != 0 : nil
+        }
+        set {
+            guard let m = newValue else { return }
+            var addr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeInput,
+                                                  mElement: kAudioObjectPropertyElementMain)
+            var v: UInt32 = m ? 1 : 0
+            AudioObjectSetPropertyData(inputDevice, &addr, 0, nil, UInt32(MemoryLayout<UInt32>.size), &v)
+        }
+    }
+
+    private static var inputDevice: AudioObjectID {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                              mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id)
+        return id
     }
 
     static var muted: Bool {

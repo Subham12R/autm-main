@@ -8,7 +8,10 @@ final class NotchState {
     /// False until onboarding is finished: the notch stays hidden and inert.
     var revealed = false
     /// Open while hovered, peeking, talking to it, waiting for your approval, or showing a widget.
-    var expanded: Bool { revealed && (hovering || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown) }
+    var expanded: Bool {
+        // hovering the volume / brightness bar keeps it a bar instead of opening the notch
+        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown)
+    }
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
     var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
@@ -42,12 +45,15 @@ final class NotchState {
         var kind: Kind
         var value: Double                                  // 0...1
         var muted = false
+        var micMuted: Bool?                                // nil: the mic can't be muted
     }
     var level: LevelHUD?
-    static let hudExtra: CGFloat = 54
-    /// The closed notch's size right now: wider while the volume / brightness bar shows.
+    static let hudExtra: CGFloat = 40          // wider on each side
+    static let hudRow: CGFloat = 38            // and a row taller, for the bar and its buttons
+    /// The closed notch's size right now: a little bigger while the volume / brightness bar shows.
     var restingSize: CGSize {
-        level == nil ? collapsedSize : CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height)
+        level == nil ? collapsedSize
+            : CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height + Self.hudRow)
     }
     var hasHardwareNotch = false
 

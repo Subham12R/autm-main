@@ -56,7 +56,7 @@ enum HubSnapshot {
         state.task = AgentTask(label: "what's on my screen", activity: "Looking at your screen")
         await save("closed-working")
         state.task = nil
-        state.level = .init(kind: .volume, value: 0.69)
+        state.level = .init(kind: .volume, value: 0.69, micMuted: false)
         await save("closed-volume")
         state.level = .init(kind: .brightness, value: 0.31)
         await save("closed-brightness")
