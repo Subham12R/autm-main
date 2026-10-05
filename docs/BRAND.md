@@ -34,7 +34,7 @@ Units: 1 = half the mascot's square frame, y down.
 | Screen (face) | Superellipse, half-size 0.70 × 0.44, power 3 (`Silhouette.screen`), centered just below the frame center (+0.02) |
 | Shell rim | The screen outline stroked 2 × 0.13 wide with round joins: a true offset, so the corners stay round at any thickness |
 | Sensor pods | Rounded rects 0.09 × 0.26 on both sides of the head |
-| Shoulders | Small dome: ellipse 1.04 × 1.24, top at +0.58, cut off by the frame's bottom edge |
+| Shoulders | Small dome: ellipse 1.04 × 1.24, top at +0.58. Below 82% of the frame's height it fades out, so the body dissolves into whatever is behind instead of ending in a hard edge |
 | Eyes | Upright rounded capsules 0.095 × 0.15 of the frame, 24° apart on a virtual sphere 0.82 wide, so gaze turns move and foreshorten them |
 | Mouth | Flat-topped smile 0.15 × 0.065 of the frame, 0.29 below the face center |
 
@@ -42,7 +42,7 @@ Units: 1 = half the mascot's square frame, y down.
 
 The light comes from the upper left. Shading adds depth without dulling the colors:
 
-1. **Shoulders:** radial gradient, lit near the upper left.
+1. **Shoulders:** radial gradient, lit near the upper left, plus a soft rim light along the top edge. The screen's light spills onto the chest in its color (22%, dimmed with the screen).
 2. **Head:** the pods plus the shell, as one layer with a soft drop shadow (blur 0.05, offset 0.04) that falls on the shoulders. Vertical gradient on the shell.
 3. **Sheen:** a faint highlight along the top of the rim.
 4. **Screen:** the face gradient, dimmed toward the shell only while asleep (`glow`). A light inner shadow along the top edge sets the screen into the shell.
@@ -68,6 +68,12 @@ The head stays put. The screen does the expressing, so the mascot reads at notch
 
 Changing states morphs every value with a slight overshoot. Poses are plain data (`BlobPose`), so any two states blend. Tune them on the dev board (`BlobDevBoard`, Xcode preview).
 
+## Following the pointer
+
+While the mascot is animating, its eyes follow the mouse pointer anywhere on screen. `ScreenAnchor` finds the mascot's place through a click-through `NSView`, and each frame turns the pointer's offset into a gaze: up to ±28° sideways and −16° to +20° vertically, saturating about 420 pt away. The gaze eases toward the target (time constant ≈ 0.14 s), so the eyes glide instead of snapping. The head shifts a little with them while the shoulders stay put, which reads as the head turning.
+
+It follows in `idle`, `listening`, `wink`, `happy` and `done`, and looks ahead while `thinking`, in `alert` and asleep. Paused mascots (the Settings swatches) don't track.
+
 ## Settings picker
 
 The Appearance card (`MascotPicker` in `SettingsView.swift`) shows a large live mascot next to a 4 × 2 grid of swatches. Each swatch is the mascot itself in that color, inside a circle. Hovering lifts a swatch, the selected one is ringed in its face color, and the live preview cheers (`happy`) when you pick a new color.
@@ -79,6 +85,7 @@ An 18 pt template image (`StatusMenu.mascot`) shows the bust in outline: the hea
 ## Logo and app icon
 
 - **Logo** (`docs/brand/autm-logo.png`): graphite, square, with the character centered and peeking up from the bottom edge, its head tilted 10° and its eyes looking up, on a light neutral background. In the spirit of [ip-as-logo](https://github.com/s1dashu/ip-as-logo-skill): one cute, simple character, readable at 32 × 32. `brand.py` renders the character with alpha and tilts it around the head's center, so the background gradient stays straight.
+- **README banner** (`docs/brand/banner.png`): the notch at the top with the graphite mascot living in it, *Autm — Automate your workflow from your notch!* in the middle (Inter, vendored in `scripts/brand-fonts/` under the SIL Open Font License), and every face color peeking up from the bottom, looking toward it, with shoulders fading out.
 - **App icon** (`AUTM/Assets.xcassets/AppIcon.appiconset`, `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`): the graphite bust on a light squircle tile (824/1024 grid) with its own soft drop shadow. It reads at 16 px.
 
 ### Regenerating
@@ -87,4 +94,4 @@ An 18 pt template image (`StatusMenu.mascot`) shows the bust in outline: the hea
 uv run --with pillow --with numpy python scripts/brand.py
 ```
 
-This rewrites `docs/brand/*.png` and the app icon set. If you change a shape, shade or color in `AUTM/Agents/`, make the same change in `scripts/brand.py`, which mirrors `AgentStyle`, `BlobPoses` and `BlobView.draw`, and rerun it.
+This rewrites `docs/brand/*.png` (logo, app icon, banner, state and color sheets) and the app icon set. If you change a shape, shade or color in `AUTM/Agents/`, make the same change in `scripts/brand.py`, which mirrors `AgentStyle`, `BlobPoses` and `BlobView.draw`, and rerun it.
