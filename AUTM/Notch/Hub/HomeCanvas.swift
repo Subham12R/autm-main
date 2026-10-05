@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// A card you can put on Home. Each one is a small view of a store the hub already keeps.
 enum HomeCard: String, CaseIterable, Identifiable, Codable {
-    case agent, today, nowPlaying, focus, weather, system, clipboard, shelf, usage, highAlert, record
+    case agent, today, nowPlaying, focus, weather, system, battery, dnd, clipboard, shelf, usage, highAlert, record
 
     var id: String { rawValue }
 
@@ -20,6 +20,8 @@ enum HomeCard: String, CaseIterable, Identifiable, Codable {
         case .usage: "AI Usage"
         case .highAlert: "High Alert"
         case .record: "Record"
+        case .battery: "Battery"
+        case .dnd: "Do Not Disturb"
         }
     }
 
@@ -36,6 +38,8 @@ enum HomeCard: String, CaseIterable, Identifiable, Codable {
         case .usage: "chart.pie.fill"
         case .highAlert: "cup.and.saucer.fill"
         case .record: "record.circle"
+        case .battery: "battery.100percent"
+        case .dnd: "moon.fill"
         }
     }
 
@@ -52,6 +56,8 @@ enum HomeCard: String, CaseIterable, Identifiable, Codable {
         case .usage: Color(red: 0.6, green: 0.45, blue: 1.0)
         case .highAlert: Color(red: 0.95, green: 0.6, blue: 0.2)
         case .record: Color(red: 1.0, green: 0.3, blue: 0.3)
+        case .battery: Color(red: 0.3, green: 0.82, blue: 0.45)
+        case .dnd: Color(red: 0.5, green: 0.42, blue: 1.0)
         }
     }
 
@@ -314,6 +320,8 @@ struct HomeCardView: View {
         case .usage: UsageRingsCard(store: hub.usage)
         case .highAlert: HighAlertCard()
         case .record: RecordCard(recorder: ScreenRecorder.shared)
+        case .battery: BatteryCard(store: hub.system)
+        case .dnd: DNDCard()
         }
     }
 }
@@ -924,5 +932,96 @@ private struct RecordCard: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// The Mac's charge as a ring, charging or not, and your AirPods / keyboard / mouse underneath.
+private struct BatteryCard: View {
+    let store: SystemStore
+
+    var body: some View {
+        let b = store.battery
+        let level = Double(b?.percent ?? 0) / 100
+        let tint = (b?.percent ?? 100) <= 20 && b?.charging != true ? Glass.rose : Color(red: 0.3, green: 0.85, blue: 0.48)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().stroke(.white.opacity(0.1), lineWidth: 5)
+                    Circle().trim(from: 0, to: level)
+                        .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .shadow(color: tint.opacity(0.5), radius: 4)
+                    Image(systemName: b?.charging == true ? "bolt.fill" : "laptopcomputer")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(b?.charging == true ? tint : .white.opacity(0.8))
+                }
+                .frame(width: 50, height: 50)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(b.map { "\($0.percent)%" } ?? "—")
+                        .font(.system(size: 24, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                    Text(b == nil ? "No battery" : b!.charging ? "Charging" : b!.pluggedIn ? "Plugged in" : "On battery")
+                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted)
+                }
+            }
+            Spacer(minLength: 0)
+            ForEach(store.devices.prefix(2)) { d in
+                HStack(spacing: 6) {
+                    Image(systemName: d.parts.first?.symbol ?? "headphones")
+                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.75)).frame(width: 16)
+                    Text(d.name).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(d.parts.map { ($0.label.isEmpty ? "" : $0.label + " ") + "\($0.percent)%" }.joined(separator: "  "))
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit()).foregroundStyle(Glass.muted).lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onAppear { store.refreshDevices() }
+    }
+}
+
+/// Do Not Disturb: a big moon to switch it, and which Focus is on.
+private struct DNDCard: View {
+    @State private var focus = FocusToggle.shared
+
+    private static let violet = Color(red: 0.55, green: 0.45, blue: 1.0)
+
+    var body: some View {
+        let on = focus.isOn
+        VStack(alignment: .leading, spacing: 0) {
+            Button { focus.toggle() } label: {
+                ZStack {
+                    Circle().fill(on ? Self.violet : .white.opacity(0.1))
+                    if focus.busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: on ? "moon.fill" : "moon")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(on ? .white : .white.opacity(0.8))
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .shadow(color: on ? Self.violet.opacity(0.6) : .clear, radius: 10)
+            }
+            .buttonStyle(PressableStyle())
+            .help(on ? "Turn off Do Not Disturb" : "Turn on Do Not Disturb")
+            Spacer(minLength: 6)
+            Text(on ? focus.name : "Do Not Disturb")
+                .font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+            if focus.problem == .noShortcuts {
+                Button("Make Shortcuts “Do Not Disturb On” and “Off” (Set Focus) once") { focus.openShortcuts() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Glass.amber)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(3)
+            } else {
+                Text(focus.problem == .failed ? "Shortcuts didn't run it" : on ? "On · silencing notifications" : "Off")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(focus.problem == nil ? Glass.muted : Glass.rose)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(.spring(response: 0.3, dampingFraction: 0.75), value: on)
     }
 }

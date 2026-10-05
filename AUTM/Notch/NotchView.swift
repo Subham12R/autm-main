@@ -159,7 +159,15 @@ struct NotchView: View {
         let timer = hub.timers.soonest ?? hub.timers.timers.first
         let rightBusy = hub.music.playing || ActivityCenter.shared.call != nil || NoticeWing.showing(hub.notices)
         return HStack(spacing: 0) {
-            Group {
+            HStack(spacing: 6) {
+                if FocusToggle.shared.isOn {
+                    Satellite(tint: Color(red: 0.55, green: 0.45, blue: 1.0)) {
+                        Image(systemName: "moon.fill").font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color(red: 0.62, green: 0.52, blue: 1.0))
+                    }
+                    .help("\(FocusToggle.shared.name) is on")
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
                 if awake {
                     Satellite(tint: Glass.amber) {
                         Image(systemName: "cup.and.saucer.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Glass.amber)
@@ -169,7 +177,7 @@ struct NotchView: View {
                     .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
-            .frame(width: 40, alignment: .leading)
+            .frame(width: 76, alignment: .trailing)
             Spacer().frame(width: width + 12)
             Group {
                 if let timer, rightBusy {
@@ -177,11 +185,12 @@ struct NotchView: View {
                         .transition(.scale(scale: 0.4).combined(with: .opacity))
                 }
             }
-            .frame(width: 40, alignment: .trailing)
+            .frame(width: 76, alignment: .leading)
         }
         .frame(height: height, alignment: .center)
         .offset(y: state.topInset)
         .animation(.spring(response: 0.4, dampingFraction: 0.65), value: awake)
+        .animation(.spring(response: 0.4, dampingFraction: 0.65), value: FocusToggle.shared.isOn)
         .animation(.spring(response: 0.4, dampingFraction: 0.65), value: timer?.id)
     }
 
