@@ -5,6 +5,34 @@ import SwiftUI
 /// an offscreen window, for design review without capturing the screen. To-dos and timers get sample
 /// data in a scratch store; everything else is live.
 enum HubSnapshot {
+    /// The orb sheet only (`-AUTMOrbSnapshot <dir>`), for tuning the shader.
+    static func renderOrbs(to dir: URL) async {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? await BlobView.precompile()
+        // the orb: every state, every palette, at notch and hero sizes (ImageRenderer draws Metal shaders;
+        // a window's cached display doesn't)
+        let sheet = VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                ForEach(BlobState.allCases) { s in
+                    VStack(spacing: 4) {
+                        BlobView(size: 72, state: s, paused: true, level: s == .listening ? 0.7 : 0, followsPointer: false)
+                        Text(s.rawValue).font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+            }
+            HStack(spacing: 14) {
+                ForEach(AgentStyle.all) { st in BlobView(style: st, size: 56, paused: true, followsPointer: false) }
+                BlobView(size: 20, paused: true, followsPointer: false)
+                BlobView(size: 16, state: .thinking, paused: true, followsPointer: false)
+            }
+        }.padding(20).background(Color.black)
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2
+        if let img = renderer.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("orbs.png"))
+        }
+    }
+
     static func render(to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let state = NotchState()
@@ -51,6 +79,8 @@ enum HubSnapshot {
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
         }
+
+        await renderOrbs(to: dir)
 
         await save("closed")
         // live notifications: a delivery and a ride in progress, plus an ordinary one

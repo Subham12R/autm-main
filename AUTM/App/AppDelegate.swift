@@ -40,6 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { try? await BlobView.precompile() }                      // the orb's shader, before its first frame
         NSApp.setActivationPolicy(.accessory)
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "AUTMNoticeTest") {   // -AUTMNoticeTest YES: check the parser, quit
@@ -99,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             permissions.observe { _ in keys.start() }               // once Accessibility is granted
         }
         bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
+        speaker.onSpeaking = { [notch] on in notch.state.speaking = on }
         bridge.onSpeak = { [speaker, notch, voiceSettings] text in
             // never over your own voice, and only if you want Autm to talk back
             guard voiceSettings.talkBack != .off, !notch.state.isVoiceActive else { return }
@@ -227,6 +229,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         // -AUTMHubSnapshot <dir>: render every notch hub tab to PNGs, then quit
+        if let dir = UserDefaults.standard.string(forKey: "AUTMOrbSnapshot") {
+            Task {
+                await HubSnapshot.renderOrbs(to: URL(fileURLWithPath: dir))
+                NSApp.terminate(nil)
+            }
+        }
         if let dir = UserDefaults.standard.string(forKey: "AUTMHubSnapshot") {
             Task { await HubSnapshot.render(to: URL(fileURLWithPath: dir)) }
         }

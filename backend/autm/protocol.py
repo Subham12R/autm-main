@@ -23,6 +23,7 @@ class Model(BaseModel):
 class BlobState(StrEnum):
     IDLE = "idle"
     LISTENING = "listening"
+    SPEAKING = "speaking"
     THINKING = "thinking"
     WINK = "wink"
     HAPPY = "happy"

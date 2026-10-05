@@ -66,7 +66,7 @@ struct NotchView: View {
         let notchWidth = state.collapsedSize.width - 2 * Theme.wing
         return HStack(spacing: 0) {
             // the mascot on the left; what's happening on the right
-            BlobView(size: 20, state: state.blob, paused: state.expanded)
+            BlobView(size: 20, state: state.blob, paused: state.expanded, level: state.micLevel)
                 .frame(width: Theme.wing)
             Spacer().frame(width: notchWidth)
             ZStack {
@@ -156,7 +156,7 @@ struct NotchView: View {
                     .help("Stop recording and learn it (or say “done”)")
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             } else {
-                BlobView(size: 44, state: state.blob, paused: !state.expanded)
+                BlobView(size: 44, state: state.blob, paused: !state.expanded, level: state.micLevel)
             }
         }
         .animation(Theme.textSwap, value: state.task?.app?.bundleID)

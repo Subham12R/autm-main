@@ -299,6 +299,7 @@
       "enum": [
         "idle",
         "listening",
+        "speaking",
         "thinking",
         "wink",
         "happy",

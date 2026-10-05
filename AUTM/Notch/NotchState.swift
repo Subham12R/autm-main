@@ -67,6 +67,7 @@ final class NotchState {
     var task: AgentTask?
     var backendConnected = false                         // false -> mascot sleeps
     var blobOverride: BlobState?                         // set by `ui_state`
+    var speaking = false                                  // Autm's own voice is talking (the orb pulses)
     var statusLabel: String?                             // `ui_state.label`, shown when there's no task
 
     // voice (push-to-talk)
@@ -95,6 +96,7 @@ final class NotchState {
     /// `ui_state`, then the task phase.
     var blob: BlobState {
         if voice == .listening { return .listening }
+        if speaking { return .speaking }
         if !backendConnected { return .sleep }
         if let blobOverride { return blobOverride }
         switch task?.phase {

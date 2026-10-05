@@ -443,8 +443,8 @@ private struct WeatherPage: View {
     }
 }
 
-/// The live mascot next to one swatch per face color. The choice is saved right away and
-/// every mascot (notch included) follows it; the preview cheers when you pick a new one.
+/// The live orb next to one swatch per palette. The choice is saved right away and
+/// every orb (notch included) follows it; the preview lights up when you pick a new one.
 private struct MascotPicker: View {
     @AppStorage(AgentStyle.storageKey) private var chosen = AgentStyle.default.name
     @State private var cheer = 0                       // > 0 while the preview is happy
@@ -458,7 +458,7 @@ private struct MascotPicker: View {
                     .strokeBorder(.white.opacity(0.08), lineWidth: 1))
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Mascot color")
+                    Text("Orb color")
                         .font(.system(size: 13.5, weight: .medium))
                         .tracking(-0.2)
                         .foregroundStyle(Glass.text)
@@ -529,7 +529,7 @@ private struct UsagePage: View {
     }
 }
 
-/// One color choice: the mascot's face in that color, ringed in it when selected.
+/// One palette: the orb in it, ringed in its color when selected.
 private struct MascotSwatch: View {
     let style: AgentStyle
     let selected: Bool
@@ -549,7 +549,7 @@ private struct MascotSwatch: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(style.title)
-        .accessibilityLabel("\(style.title) mascot")
+        .accessibilityLabel("\(style.title) orb")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

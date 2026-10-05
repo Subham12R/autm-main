@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 /// Menu-bar item (spec M8): what Autm is doing, stop, pause listening, settings, quit.
-/// The icon is the mascot's bust: plain while idle, tinted while working or learning, faded when paused.
+/// The icon is the orb: plain while idle, tinted while working or learning, faded when paused.
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let state: NotchState
     private let voice: VoiceSettings
@@ -60,23 +60,21 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
-    /// The mascot's bust: notch-shaped head with a hollow screen, two eyes and a smile.
-    /// Template (adapts to the menu bar) unless tinted; eyes shut to slits while paused.
+    /// The orb: a ring with a soft core and a highlight, like the agent in the notch. Template (adapts to
+    /// the menu bar) unless tinted; dimmed to a thin ring while paused.
     private static func mascot(tint: NSColor?, sleepy: Bool = false) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
-            (tint ?? .black).setFill()
-            NSBezierPath(ovalIn: NSRect(x: 5, y: -4, width: 8, height: 8.5)).fill()                    // shoulders
-            NSBezierPath(roundedRect: NSRect(x: 1, y: 3.8, width: 16, height: 12), xRadius: 5, yRadius: 5).fill()
-            NSGraphicsContext.current?.compositingOperation = .destinationOut
-            NSBezierPath(roundedRect: NSRect(x: 2.8, y: 5.6, width: 12.4, height: 8.4), xRadius: 3.6, yRadius: 3.6).fill()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-            let eyeH: CGFloat = sleepy ? 1 : 3.4
-            for x in [5.9, 10.1] {
-                NSBezierPath(roundedRect: NSRect(x: x, y: 10.9 - eyeH / 2, width: 2, height: eyeH),
-                             xRadius: 1, yRadius: min(1, eyeH / 2)).fill()
-            }
-            NSBezierPath(roundedRect: NSRect(x: 7.6, y: 7.1, width: 2.8, height: 1.3), xRadius: 0.65, yRadius: 0.65).fill()
+            let color = tint ?? .black
+            color.setStroke()
+            let ring = NSBezierPath(ovalIn: NSRect(x: 2.2, y: 2.2, width: 13.6, height: 13.6))
+            ring.lineWidth = sleepy ? 1.2 : 1.7
+            ring.stroke()
+            guard !sleepy else { return true }
+            color.withAlphaComponent(0.55).setFill()
+            NSBezierPath(ovalIn: NSRect(x: 5.2, y: 5.2, width: 7.6, height: 7.6)).fill()     // the core
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 5.6, y: 9.4, width: 3.2, height: 3.2)).fill()     // the highlight
             return true
         }
         image.isTemplate = tint == nil
