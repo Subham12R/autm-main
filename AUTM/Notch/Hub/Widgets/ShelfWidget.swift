@@ -16,7 +16,7 @@ struct ShelfWidget: View {
     var body: some View {
         ZStack {
             if state.fileDrag, let actions {
-                DropZones(shelf: shelf, actions: actions)
+                DropZones(shelf: shelf, actions: actions) { state.fileDrag = false }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else {
                 content
@@ -27,6 +27,19 @@ struct ShelfWidget: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
+        .overlay(alignment: .top) {
+            if let message = actions?.lastDone ?? actions?.lastError {
+                Label(message, systemImage: actions?.lastDone != nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(Capsule().fill(Color(white: 0.14)))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.lastDone)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.fileDrag)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.job)
         .onChange(of: shelf.items.map(\.id)) { _, ids in selected.formIntersection(ids) }
@@ -299,7 +312,7 @@ private struct ActionBar: View {
                 .padding(.horizontal, 8)
             }
             button("dot.radiowaves.left.and.right", "AirDrop") {
-                NSSharingService(named: .sendViaAirDrop)?.perform(withItems: urls)
+                ShelfStore.airDrop(urls)
             }
             .disabled(urls.isEmpty)
             button("folder", "Show") { NSWorkspace.shared.activateFileViewerSelecting(urls) }.disabled(urls.isEmpty)
@@ -337,17 +350,22 @@ private struct ActionBar: View {
 private struct DropZones: View {
     let shelf: ShelfStore
     let actions: ShelfActions
+    /// A drop landed: put the zones away (the drag is over).
+    let done: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            Zone(symbol: "tray.and.arrow.down.fill", title: "Keep", detail: "On the shelf") { shelf.add($0) }
+            Zone(symbol: "tray.and.arrow.down.fill", title: "Keep", detail: "On the shelf") { shelf.add($0); done() }
             Zone(symbol: "dot.radiowaves.left.and.right", title: "AirDrop", detail: "To a nearby device") { providers in
-                Self.urls(providers) { NSSharingService(named: .sendViaAirDrop)?.perform(withItems: $0) }
+                done()
+                Self.urls(providers) { ShelfStore.airDrop($0) }
             }
             Zone(symbol: "doc.zipper", title: "Zip", detail: "Next to the original") { providers in
+                done()
                 Self.urls(providers) { actions.zip($0) }
             }
             Zone(symbol: "arrow.triangle.2.circlepath", title: "Convert", detail: "Images to JPEG, video to MP4") { providers in
+                done()
                 Self.urls(providers) { urls in
                     if let f = ShelfActions.formats(for: urls).first { actions.convert(urls, to: f) } else { shelf.add(providers) }
                 }
@@ -362,8 +380,10 @@ private struct DropZones: View {
         for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             group.enter()
             _ = p.loadObject(ofClass: URL.self) { url, _ in
-                if let url { DispatchQueue.main.async { found.append(url) } }
-                group.leave()
+                DispatchQueue.main.async {
+                    if let url { found.append(url) }
+                    group.leave()
+                }
             }
         }
         group.notify(queue: .main) { MainActor.assumeIsolated { if !found.isEmpty { then(found) } } }

@@ -41,6 +41,19 @@ final class ShelfActions {
 
     private(set) var job: Job?
     private(set) var lastError: String?
+    /// What just finished ("Saved Lyre.jpg next to the original"), shown for a moment.
+    private(set) var lastDone: String?
+    @ObservationIgnored private var doneTask: Task<Void, Never>?
+
+    private func finished(_ message: String) {
+        lastDone = message
+        doneTask?.cancel()
+        doneTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            self?.lastDone = nil
+        }
+    }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var export: AVAssetExportSession?
 
@@ -85,7 +98,7 @@ final class ShelfActions {
             await MainActor.run {
                 guard let self, !Task.isCancelled else { return }
                 self.job = nil
-                if ok { self.shelf.addFile(out) } else { self.lastError = "Couldn't make the zip" }
+                if ok { self.shelf.addFile(out); self.finished("Saved \(out.lastPathComponent)") } else { self.lastError = "Couldn't make the zip" }
             }
         }
     }
@@ -120,6 +133,9 @@ final class ShelfActions {
                 self.job = nil
                 for url in made { self.shelf.addFile(url) }
                 if made.isEmpty && !Task.isCancelled { self.lastError = "Couldn't convert to \(format.rawValue)" }
+                if !made.isEmpty {
+                    self.finished(made.count == 1 ? "Saved \(made[0].lastPathComponent)" : "Saved \(made.count) \(format.rawValue) files")
+                }
             }
         }
     }

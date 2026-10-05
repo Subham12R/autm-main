@@ -164,11 +164,29 @@ final class NotchController {
         let carrying = pb.changeCount != dragSeen && !(pb.types ?? []).isEmpty
         Basket.shared.dragMoved(to: NSEvent.mouseLocation, carrying: carrying && (pb.types ?? []).contains(.fileURL))
         guard carrying, state.hovering, !state.editingHome else { return }
-        if !state.fileDrag { state.fileDrag = true }
+        if !state.fileDrag {
+            state.fileDrag = true
+            watchDragEnd(pb)
+        }
         if !(state.showsHub && state.tab == .shelf) {
             state.tab = .shelf
             state.hubShown = true
             hub.activate(.shelf)
+        }
+    }
+
+    /// macOS doesn't tell other apps when someone else's drag ends, so watch the mouse button: once it's
+    /// up (dropped anywhere, or cancelled), the drop zones go away and the notch can close.
+    private func watchDragEnd(_ pb: NSPasteboard) {
+        Task { [weak self] in
+            while NSEvent.pressedMouseButtons & 1 != 0 {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            try? await Task.sleep(for: .milliseconds(300))          // let a drop in a zone land first
+            guard let self else { return }
+            self.dragSeen = pb.changeCount
+            self.state.fileDrag = false
+            Basket.shared.dragEnded()
         }
     }
 
