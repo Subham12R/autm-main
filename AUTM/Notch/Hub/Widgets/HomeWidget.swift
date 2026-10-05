@@ -9,7 +9,7 @@ struct HomeWidget: View {
     var body: some View {
         HStack(alignment: .center, spacing: 24) {
             VStack(alignment: .leading, spacing: 8) {
-                BlobView(style: state.agent, size: 62, state: state.blob, paused: false)
+                BlobView(size: 62, state: state.blob, paused: false)
                     .frame(width: 66, height: 66, alignment: .leading)
                 Text("Hi, \(Self.firstName)")
                     .font(.system(size: 24, weight: .bold))

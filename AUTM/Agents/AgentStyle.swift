@@ -1,29 +1,44 @@
 import SwiftUI
 
-/// The mascot's palette: one hue, every color a tint or shade of it (monochromatic).
-/// A lit screen face in a shell nearly as dark as the notch it lives in; saturation 0 is grayscale.
-struct AgentStyle: Identifiable {
-    let id = UUID()
+/// The mascot's colors: a graphite shell (the notch's black) around a vivid screen face.
+/// The face color is the user's choice (Settings › General › Appearance); graphite is the default.
+struct AgentStyle: Identifiable, Equatable {
     let name: String
+    let title: String
     let hue: Double
-    var saturation: Double = 1
+    let saturation: Double               // 0 = graphite (neutral screen)
 
-    private func tone(_ s: Double, _ b: Double) -> Color {
-        Color(hue: hue, saturation: s * saturation, brightness: b)
+    var id: String { name }
+
+    var face: Color {                    // the screen, top
+        saturation == 0 ? Color(white: 0.95) : Color(hue: hue, saturation: saturation, brightness: 1)
     }
-
-    var face: Color { tone(0.80, 0.99) }          // the screen, top
-    var faceDeep: Color { tone(0.92, 0.80) }      // the screen, bottom
-    var shellLit: Color { tone(0.60, 0.30) }      // head and shoulders, where the light hits
-    var shellDeep: Color { tone(0.70, 0.12) }     // ... and in shade
-    var eyeColor: Color { tone(0.80, 0.16) }      // eyes, mouth, screen marks
-    var shine: Color { tone(0.25, 1.00) }         // highlights
+    var faceDeep: Color {                // the screen, bottom: deeper, never muddy
+        saturation == 0 ? Color(white: 0.74)
+            : Color(hue: hue, saturation: min(1, saturation + 0.12), brightness: 0.9)
+    }
+    var shellLit: Color { Color(white: 0.27) }      // head and shoulders, where the light hits
+    var shellDeep: Color { Color(white: 0.08) }     // ... and in shade
+    var eyeColor: Color { Color(white: 0.08) }      // eyes, mouth, screen marks
+    var shine: Color { .white }                     // catchlights, glare
 
     static let all: [AgentStyle] = [
-        .init(name: "orange", hue: 0.075),
-        .init(name: "graphite", hue: 0.075, saturation: 0),
-        .init(name: "pink", hue: 0.93),
-        .init(name: "green", hue: 0.38),
-        .init(name: "violet", hue: 0.72),
+        .init(name: "graphite", title: "Graphite", hue: 0, saturation: 0),
+        .init(name: "orange", title: "Orange", hue: 0.07, saturation: 0.85),
+        .init(name: "yellow", title: "Yellow", hue: 0.13, saturation: 0.85),
+        .init(name: "green", title: "Green", hue: 0.33, saturation: 0.75),
+        .init(name: "mint", title: "Mint", hue: 0.47, saturation: 0.75),
+        .init(name: "blue", title: "Blue", hue: 0.58, saturation: 0.8),
+        .init(name: "violet", title: "Violet", hue: 0.74, saturation: 0.65),
+        .init(name: "pink", title: "Pink", hue: 0.93, saturation: 0.7),
     ]
+
+    static let `default` = all[0]
+
+    /// UserDefaults key for the chosen color's `name`.
+    static let storageKey = "AUTMAgentColor"
+
+    static func named(_ name: String) -> AgentStyle {
+        all.first { $0.name == name } ?? .default
+    }
 }

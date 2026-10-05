@@ -129,7 +129,7 @@ private struct Sidebar: View {
         VStack(alignment: .leading, spacing: 0) {
             Spacer().frame(height: 50)                     // traffic lights
             HStack(spacing: 10) {
-                BlobView(style: AgentStyle.all[0], size: 30, state: voice.paused ? .sleep : .idle)
+                BlobView(size: 30, state: voice.paused ? .sleep : .idle)
                     .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Autm")
@@ -271,6 +271,9 @@ private struct GeneralPage: View {
     @Bindable var model: SettingsModel
 
     var body: some View {
+        GlassSection(title: "Appearance", footer: "The notch, the menu bar's Settings and onboarding all follow this color.") {
+            MascotPicker()
+        }
         GlassSection(title: "Startup") {
             GlassRow(title: "Launch at login", detail: "Autm starts quietly in the menu bar and notch") {
                 Toggle("", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
@@ -397,6 +400,53 @@ private struct WeatherPage: View {
     }
 }
 
+/// The live mascot next to one swatch per face color. The choice is saved right away and
+/// every mascot (notch included) follows it; the preview cheers when you pick a new one.
+private struct MascotPicker: View {
+    @AppStorage(AgentStyle.storageKey) private var chosen = AgentStyle.default.name
+    @State private var cheer = 0                       // > 0 while the preview is happy
+
+    var body: some View {
+        HStack(spacing: 20) {
+            BlobView(size: 96, state: cheer > 0 ? .happy : .idle)
+                .frame(width: 112, height: 112)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.black.opacity(0.4)))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Mascot color")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .tracking(-0.2)
+                        .foregroundStyle(Glass.text)
+                    Text(AgentStyle.named(chosen).title)
+                        .font(.system(size: 11.5))
+                        .tracking(-0.05)
+                        .foregroundStyle(Glass.muted)
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 10), count: 4),
+                          alignment: .leading, spacing: 10) {
+                    ForEach(AgentStyle.all) { style in
+                        MascotSwatch(style: style, selected: style.name == chosen) { pick(style) }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+    }
+
+    private func pick(_ style: AgentStyle) {
+        guard style.name != chosen else { return }
+        chosen = style.name
+        cheer += 1
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            cheer -= 1
+        }
+    }
+}
+
 private struct UsagePage: View {
     @Bindable var hub: HubSettings
 
@@ -412,6 +462,31 @@ private struct UsagePage: View {
                 Toggle("", isOn: $hub.cloudUsage).toggleStyle(GlassToggleStyle())
             }
         }
+    }
+}
+
+/// One color choice: the mascot's face in that color, ringed in it when selected.
+private struct MascotSwatch: View {
+    let style: AgentStyle
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            BlobView(style: style, size: 40, paused: true)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(.white.opacity(hovering ? 0.12 : 0.05)))
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(selected ? style.face : .white.opacity(0.1), lineWidth: selected ? 2.5 : 1))
+                .scaleEffect(hovering && !selected ? 1.06 : 1)
+                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(style.title)
+        .accessibilityLabel("\(style.title) mascot")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -507,7 +582,7 @@ private struct SkillsPage: View {
         let skills = model.info?.skills ?? []
         if skills.isEmpty {
             VStack(spacing: 14) {
-                BlobView(style: AgentStyle.all[0], size: 56, state: .idle)
+                BlobView(size: 56, state: .idle)
                     .frame(width: 64, height: 64)
                 Text("No skills yet")
                     .font(.system(size: 15, weight: .semibold))
@@ -638,7 +713,7 @@ private struct AboutPage: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            BlobView(style: AgentStyle.all[0], size: 76, state: .happy)
+            BlobView(size: 76, state: .happy)
                 .frame(width: 84, height: 84)
             Text("Autm")
                 .font(.system(size: 26, weight: .bold))

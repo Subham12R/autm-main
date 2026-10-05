@@ -1,28 +1,29 @@
 # Brand: the mascot and the logo
 
-<img src="brand/autm-logo.png" width="220" alt="Autm logo: the mascot rising from the lower right"> <img src="brand/autm-app-icon.png" width="220" alt="Autm app icon">
+<img src="brand/autm-logo.png" width="220" alt="Autm logo: the mascot peeking up, head tilted"> <img src="brand/autm-app-icon.png" width="220" alt="Autm app icon">
 
-Autm lives in the notch, so the mascot **is** a notch: a dark, wider-than-tall head with a lit screen for a face. When it sits in the real notch, the shell melts into the black and only the glowing face shows. On its own (logo, app icon, Settings) you see the whole character: head, side sensor pods and shoulders with a status light, a small operator that does things on your Mac.
+Autm lives in the notch, so the mascot **is** a notch: a graphite, wider-than-tall head with a vivid screen for a face. It is mostly face, with a small dome of shoulders underneath. When it sits in the real notch, the shell melts into the black and only the glowing face shows. On its own (logo, app icon, Settings) you see the whole character: the head, its side sensor pods and the shoulders.
 
 The same character is the in-app mascot (`AUTM/Agents/`), the menu-bar icon (`AUTM/App/StatusMenu.swift`), the app icon (`AUTM/Assets.xcassets/AppIcon.appiconset`) and the logo (`docs/brand/`). `scripts/brand.py` renders the static assets from the same geometry and palette as the Swift renderer.
 
-## Palette: one hue
+## Colors
 
-Every color is a tint or shade of **one hue** (`AgentStyle`, HSB). The default is orange (hue 0.075 ≈ 27°). `saturation: 0` gives a grayscale **graphite** variant from the same code.
+The shell, eyes and mouth are always neutral graphite. Only the screen takes a color. **Graphite is the default and the brand color**, and users pick another face color in **Settings › General › Appearance**. The choice is saved under `AUTMAgentColor` in UserDefaults, and every mascot follows it live: the notch, Settings, onboarding and About.
 
-| Role | Saturation × | Brightness | Orange |
+<img src="brand/mascot-colors.png" width="900" alt="The eight face colors">
+
+| Color | Hue | Saturation | Screen (top → bottom) |
 |---|---|---|---|
-| `face`: screen, top | 0.80 | 0.99 | `#FC8D32` |
-| `faceDeep`: screen, bottom | 0.92 | 0.80 | `#CC6510` |
-| `shellLit`: head and shoulders in light | 0.60 | 0.30 | `#4C331F` |
-| `shellDeep`: head and shoulders in shade | 0.70 | 0.12 | `#1F1309` |
-| `eyeColor`: eyes, mouth, screen marks | 0.80 | 0.16 | `#291708` |
-| `shine`: highlights, catchlights, glare | 0.25 | 1.00 | `#FFDCBF` |
-| Logo / icon background | 0.10 → 0.16 | 0.98 → 0.93 | `#FAECE1` → `#EDD8C7` |
+| Graphite (default) | n/a | 0 | white 0.95 → 0.74 |
+| Orange | 0.07 | 0.85 | brightness 1.0, then saturation +0.12 at brightness 0.9 |
+| Yellow | 0.13 | 0.85 | 〃 |
+| Green | 0.33 | 0.75 | 〃 |
+| Mint | 0.47 | 0.75 | 〃 |
+| Blue | 0.58 | 0.80 | 〃 |
+| Violet | 0.74 | 0.65 | 〃 |
+| Pink | 0.93 | 0.70 | 〃 |
 
-The shadows under the head are neutral black at 50%, the only color outside the hue.
-
-<img src="brand/mascot-states.png" width="440" alt="The mascot's eight states, orange"> <img src="brand/mascot-states-graphite.png" width="440" alt="The mascot's eight states, graphite">
+The faces stay vivid: full brightness at the top, and a deeper version of the same hue at the bottom, never darkened toward brown or grey. The shell runs from white 0.27 (lit) to 0.08 (shade). Eyes and mouth are white 0.08, and highlights are white. Adding a color means one line in `AgentStyle.all` (and in `PALETTES` in `scripts/brand.py`).
 
 ## Geometry
 
@@ -30,28 +31,29 @@ Units: 1 = half the mascot's square frame, y down.
 
 | Part | Shape |
 |---|---|
-| Screen (face) | Superellipse, half-size 0.68 × 0.40, power 3.6 (`Silhouette.screen`), centered 0.16 above the frame center |
-| Shell rim | The screen outline stroked 2 × 0.14 wide with round joins: a true offset, so the corners stay round at any thickness |
-| Sensor pods | Rounded rects 0.11 × 0.28 on both sides of the head, darker than the shell |
-| Shoulders | Ellipse 1.44 × 1.4, top at +0.30, cut off by the frame's bottom edge (a bust) |
-| Status light | Capsule 0.16 × 0.06 on the chest, in the screen color, with a soft glow |
+| Screen (face) | Superellipse, half-size 0.70 × 0.44, power 3 (`Silhouette.screen`), centered just below the frame center (+0.02) |
+| Shell rim | The screen outline stroked 2 × 0.13 wide with round joins: a true offset, so the corners stay round at any thickness |
+| Sensor pods | Rounded rects 0.09 × 0.26 on both sides of the head |
+| Shoulders | Small dome: ellipse 1.04 × 1.24, top at +0.58, cut off by the frame's bottom edge |
 | Eyes | Upright rounded capsules 0.095 × 0.15 of the frame, 24° apart on a virtual sphere 0.82 wide, so gaze turns move and foreshorten them |
-| Mouth | Flat-topped smile 0.15 × 0.065 of the frame, 0.27 below the face center |
+| Mouth | Flat-topped smile 0.15 × 0.065 of the frame, 0.29 below the face center |
 
-## Light and depth
+## Light and shadow
 
-The light comes from the upper left, and the mascot is drawn back to front:
+The light comes from the upper left. Shading adds depth without dulling the colors:
 
 1. **Shoulders:** radial gradient, lit near the upper left.
-2. **Head:** the pods plus the shell, as one layer with a soft drop shadow (blur 0.05, offset 0.04) that falls on the shoulders. Vertical gradient from `shellLit` to `shellDeep`.
-3. **Sheen:** a blurred highlight along the top of the rim.
-4. **Screen:** vertical gradient from `face` to `faceDeep`, dimmed toward the shell by the pose's `glow`. A blurred inner shadow along the top edge makes the screen look set into the shell.
-5. **Eyes, mouth, screen marks:** clipped to the screen. Open eyes get a catchlight.
+2. **Head:** the pods plus the shell, as one layer with a soft drop shadow (blur 0.05, offset 0.04) that falls on the shoulders. Vertical gradient on the shell.
+3. **Sheen:** a faint highlight along the top of the rim.
+4. **Screen:** the face gradient, dimmed toward the shell only while asleep (`glow`). A light inner shadow along the top edge sets the screen into the shell.
+5. **Eyes, mouth, screen marks:** clipped to the screen. Open eyes get a white catchlight.
 6. **Glass glare:** a soft highlight at the upper left that slides against the gaze, so the screen reads as curved glass.
 
 ## States
 
 The head stays put. The screen does the expressing, so the mascot reads at notch size (20 pt).
+
+<img src="brand/mascot-states.png" width="660" alt="The mascot's eight states">
 
 | State | Screen | Head |
 |---|---|---|
@@ -66,14 +68,18 @@ The head stays put. The screen does the expressing, so the mascot reads at notch
 
 Changing states morphs every value with a slight overshoot. Poses are plain data (`BlobPose`), so any two states blend. Tune them on the dev board (`BlobDevBoard`, Xcode preview).
 
+## Settings picker
+
+The Appearance card (`MascotPicker` in `SettingsView.swift`) shows a large live mascot next to a 4 × 2 grid of swatches. Each swatch is the mascot itself in that color, inside a circle. Hovering lifts a swatch, the selected one is ringed in its face color, and the live preview cheers (`happy`) when you pick a new color.
+
 ## Menu-bar icon
 
 An 18 pt template image (`StatusMenu.mascot`) shows the bust in outline: the head with a hollow screen, two eyes, a smile and the shoulders. macOS colors it for the menu bar. It is tinted green while working and red while learning, and faded while paused.
 
 ## Logo and app icon
 
-- **Logo** (`docs/brand/autm-logo.png`, plus `autm-logo-graphite.png`): square, with the character rising from the lower right and filling most of the frame on a pale tint of the hue. This follows the [ip-as-logo](https://github.com/s1dashu/ip-as-logo-skill) composition: one cute, simple character, two character tones plus one background, readable at 32 × 32.
-- **App icon** (`AUTM/Assets.xcassets/AppIcon.appiconset`, `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`): the bust on a squircle tile (824/1024 grid) with its own soft drop shadow. It reads at 16 px.
+- **Logo** (`docs/brand/autm-logo.png`): graphite, square, with the character centered and peeking up from the bottom edge, its head tilted 10° and its eyes looking up, on a light neutral background. In the spirit of [ip-as-logo](https://github.com/s1dashu/ip-as-logo-skill): one cute, simple character, readable at 32 × 32. `brand.py` renders the character with alpha and tilts it around the head's center, so the background gradient stays straight.
+- **App icon** (`AUTM/Assets.xcassets/AppIcon.appiconset`, `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`): the graphite bust on a light squircle tile (824/1024 grid) with its own soft drop shadow. It reads at 16 px.
 
 ### Regenerating
 

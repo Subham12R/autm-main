@@ -84,7 +84,7 @@ struct NotchView: View {
                     Equalizer(paused: state.expanded)
                         .transition(.opacity)
                 } else {
-                    BlobView(style: state.agent, size: 20, state: state.blob, paused: state.expanded)
+                    BlobView(size: 20, state: state.blob, paused: state.expanded)
                         .transition(.opacity)
                 }
             }
@@ -151,7 +151,7 @@ struct NotchView: View {
                     .help("Stop recording and learn it (or say “done”)")
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             } else {
-                BlobView(style: state.agent, size: 44, state: state.blob, paused: !state.expanded)
+                BlobView(size: 44, state: state.blob, paused: !state.expanded)
             }
         }
         .animation(Theme.textSwap, value: state.task?.app?.bundleID)

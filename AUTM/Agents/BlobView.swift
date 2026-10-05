@@ -1,26 +1,29 @@
 import SwiftUI
 
-/// Mascot renderer. A dark head and shoulders with a lit, recessed screen for a face, shaded so it
-/// reads as a small solid object: light from above, the head casting a shadow onto the shoulders.
+/// Mascot renderer. A graphite head with a vivid, recessed screen for a face over a small dome of
+/// shoulders, lit from above: the head casts a soft shadow, the screen sits in the shell.
+/// Without an explicit `style` it draws in the color chosen in Settings.
 /// Each frame: pose for the current state, morphed from the previous state's last frame, plus idle
 /// life. Eyes sit on a virtual sphere behind the screen, so gaze turns shift and foreshorten them.
 struct BlobView: View {
-    let style: AgentStyle
+    var style: AgentStyle?
     let size: CGFloat
     var state: BlobState = .idle
     var paused = false
 
     @State private var clock = Clock()
+    @AppStorage(AgentStyle.storageKey) private var chosen = AgentStyle.default.name
 
     /// Shell thickness around the screen, in units (1 = half the frame).
-    private static let rim = 0.14
+    private static let rim = 0.13
 
     var body: some View {
         // 30 fps is plenty for this motion and halves the cost
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused)) { ctx in
+            let style = self.style ?? .named(chosen)
             let pose = clock.pose(for: state, style: style, at: ctx.date)
             Canvas { gc, canvasSize in
-                draw(pose, in: &gc, size: canvasSize)
+                draw(pose, style: style, in: &gc, size: canvasSize)
             }
         }
         .frame(width: size, height: size)
@@ -28,7 +31,7 @@ struct BlobView: View {
 
     // MARK: Drawing
 
-    private func draw(_ f: Frame, in gc: inout GraphicsContext, size s: CGSize) {
+    private func draw(_ f: Frame, style: AgentStyle, in gc: inout GraphicsContext, size s: CGSize) {
         gc.clip(to: Path(CGRect(origin: .zero, size: s)))        // shoulders end at the frame's bottom
         let side = min(s.width, s.height)
         let p = f.pose
@@ -50,19 +53,12 @@ struct BlobView: View {
         let roll = (p.gaze.roll + f.life.dRoll) * rad + p.sil.rot
         let sphere = 0.82 * p.sil.sx                      // eyes ride a sphere about the face's width
 
-        // shoulders, lit from the upper left, with a status light glowing in the screen's color
-        let chest = CGRect(x: center.x - 0.72 * unit, y: center.y + 0.3 * unit, width: 1.44 * unit, height: 1.4 * unit)
+        // shoulders: a small dome under the head, lit from the upper left
+        let chest = CGRect(x: center.x - 0.52 * unit, y: center.y + 0.58 * unit, width: 1.04 * unit, height: 1.24 * unit)
         gc.fill(Path(ellipseIn: chest),
                 with: .radialGradient(Gradient(colors: [style.shellLit, style.shellDeep]),
-                                      center: CGPoint(x: chest.midX - 0.25 * unit, y: chest.minY + 0.1 * unit),
-                                      startRadius: 0, endRadius: 0.95 * unit))
-        let led = CGRect(x: center.x - 0.08 * unit, y: center.y + 0.66 * unit, width: 0.16 * unit, height: 0.06 * unit)
-        var ledGlow = gc
-        ledGlow.addFilter(.blur(radius: 0.05 * unit))
-        ledGlow.opacity = 0.7 * p.glow
-        ledGlow.fill(Path(roundedRect: led.insetBy(dx: -0.03 * unit, dy: -0.03 * unit), cornerRadius: 0.06 * unit),
-                     with: .color(style.face))
-        gc.fill(Path(roundedRect: led, cornerRadius: led.height / 2), with: .color(style.face.opacity(0.4 + 0.6 * p.glow)))
+                                      center: CGPoint(x: chest.midX - 0.2 * unit, y: chest.minY + 0.08 * unit),
+                                      startRadius: 0, endRadius: 0.7 * unit))
 
         // head: side sensor pods, then the screen plus a rim stroked around it (a true offset, so the
         // corners stay round at any thickness), shaded top to bottom and casting a soft shadow
@@ -76,8 +72,8 @@ struct BlobView: View {
                 pods.translateBy(x: faceCenter.x, y: faceCenter.y)
                 pods.rotate(by: .radians(p.sil.rot))
                 let outer = (halfW + Self.rim) * unit
-                for x in [-outer - 0.07 * unit, outer - 0.04 * unit] {
-                    let pod = CGRect(x: x, y: -0.14 * unit, width: 0.11 * unit, height: 0.28 * unit)
+                for x in [-outer - 0.05 * unit, outer - 0.04 * unit] {
+                    let pod = CGRect(x: x, y: -0.13 * unit, width: 0.09 * unit, height: 0.26 * unit)
                     pods.fill(Path(roundedRect: pod, cornerRadius: 0.05 * unit), with: .color(style.shellDeep))
                 }
                 shell.fill(face, with: shellShade)
@@ -90,7 +86,7 @@ struct BlobView: View {
         sheen.addFilter(.blur(radius: 0.04 * unit))
         sheen.fill(Path(ellipseIn: CGRect(x: faceCenter.x - 0.55 * unit, y: at(0, -halfH - Self.rim).y - 0.02 * unit,
                                           width: 1.1 * unit, height: 0.16 * unit)),
-                   with: .color(style.shine.opacity(0.22)))
+                   with: .color(style.shine.opacity(0.14)))
 
         // the screen: lit top to bottom, dimmed by `glow`, set into the shell (inner shadow at the top)
         var screen = gc
@@ -101,7 +97,7 @@ struct BlobView: View {
         screen.drawLayer { inset in
             inset.addFilter(.blur(radius: 0.05 * unit))
             inset.translateBy(x: 0, y: 0.04 * unit)
-            inset.stroke(face, with: .color(style.shellDeep.opacity(0.55)), lineWidth: 0.12 * unit)
+            inset.stroke(face, with: .color(style.shellDeep.opacity(0.35)), lineWidth: 0.1 * unit)
         }
 
         // everything below is lit on the screen, so it never spills onto the shell
@@ -154,7 +150,7 @@ struct BlobView: View {
         glare.translateBy(x: faceCenter.x - (0.3 + sin(yaw) * 0.12) * unit, y: at(0, -halfH + 0.12).y)
         glare.rotate(by: .degrees(-12))
         glare.fill(Path(ellipseIn: CGRect(x: -0.22 * unit, y: -0.05 * unit, width: 0.44 * unit, height: 0.1 * unit)),
-                   with: .color(style.shine.opacity(0.3 * p.glow)))
+                   with: .color(style.shine.opacity(0.22 * p.glow)))
     }
 
     /// Flat top, round bottom, centered on the origin.

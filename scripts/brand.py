@@ -10,22 +10,27 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 SS = 4                       # supersampling
-RIM = 0.14                   # shell thickness around the screen, units (1 = half the frame)
+RIM = 0.13                   # shell thickness around the screen, units (1 = half the frame)
 
 
 class Palette:
-    """AgentStyle: one hue, every color a tint or shade of it. sat=0 is grayscale."""
-    def __init__(self, hue, sat=1.0):
-        def tone(s, b):
-            return tuple(round(c * 255) for c in colorsys.hsv_to_rgb(hue, s * sat, b))
-        self.face, self.face_deep = tone(0.80, 0.99), tone(0.92, 0.80)
-        self.shell_lit, self.shell_deep = tone(0.60, 0.30), tone(0.70, 0.12)
-        self.ink, self.shine = tone(0.80, 0.16), tone(0.25, 1.00)
-        self.paper, self.paper_deep = tone(0.10, 0.98), tone(0.16, 0.93)    # logo / icon backgrounds
+    """AgentStyle: a graphite shell around a vivid screen. sat=0 is graphite (the default)."""
+    def __init__(self, name, hue, sat):
+        def hsb(h, s_, b):
+            return tuple(round(c * 255) for c in colorsys.hsv_to_rgb(h, s_, b))
+        grey = lambda w: (round(w * 255),) * 3
+        self.name = name
+        self.face = grey(0.95) if sat == 0 else hsb(hue, sat, 1.0)
+        self.face_deep = grey(0.74) if sat == 0 else hsb(hue, min(1, sat + 0.12), 0.9)
+        self.shell_lit, self.shell_deep = grey(0.27), grey(0.08)
+        self.ink, self.shine = grey(0.08), (255, 255, 255)
+        self.paper, self.paper_deep = hsb(hue, sat * 0.12, 0.98), hsb(hue, sat * 0.2, 0.9)   # logo / icon background
 
 
-ORANGE = Palette(0.075)
-GRAPHITE = Palette(0.075, sat=0)
+PALETTES = [Palette('graphite', 0, 0), Palette('orange', 0.07, 0.85), Palette('yellow', 0.13, 0.85),
+            Palette('green', 0.33, 0.75), Palette('mint', 0.47, 0.75), Palette('blue', 0.58, 0.8),
+            Palette('violet', 0.74, 0.65), Palette('pink', 0.93, 0.7)]
+GRAPHITE = PALETTES[0]
 
 def superellipse(a, b, n=3.6, samples=256, sx=1, sy=1, rot=0, cx=0, cy=0):
     pts = []
@@ -55,7 +60,7 @@ def smile(w, h):
     return pts
 
 def pose(state, t=0.3):
-    p = dict(a=0.68, b=0.40, sx=1, sy=1, rot=0, cy=-0.16, eyes=[[0.095, 0.15, 1]] * 2, split=24,
+    p = dict(a=0.70, b=0.44, sx=1, sy=1, rot=0, cy=0.02, eyes=[[0.095, 0.15, 1]] * 2, split=24,
              pitch=4, yaw=0, roll=0, eyeAlpha=1, mouth=(0.15, 0.065), dots=[], glow=1, scale=1)
     p['eyes'] = [list(e) for e in p['eyes']]
     if state == 'listening':
@@ -75,7 +80,7 @@ def pose(state, t=0.3):
         p['dots'] = [(0, -0.08, 0.07, 0.1), (0, 0.24, 0.07, 0)]
     elif state == 'sleep':
         p['cy'] += 0.05; p['eyes'] = [[0.1, 0.15, 0.04], [0.1, 0.15, 0.04]]
-        p['mouth'] = (0.06, 0.03); p['mouthY'] = 0.16; p['pitch'] = -8; p['glow'] = 0.45
+        p['mouth'] = (0.06, 0.03); p['mouthY'] = 0.18; p['pitch'] = -8; p['glow'] = 0.45
     return p
 
 def mask(size):
@@ -107,11 +112,14 @@ def rounded(d, box, r, fill):
     d.rounded_rectangle([min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)], radius=r, fill=fill)
 
 
-def draw_mascot(img, box, state='idle', pal=ORANGE, ox=0.0, oy=0.0, k=1.0, led=True):
-    """Draw onto RGB `img`. box = (x, y, side) px; ox/oy shift the character in units, k scales it."""
+def draw_mascot(img, box, state='idle', pal=GRAPHITE, ox=0.0, oy=0.0, k=1.0, look=None):
+    """Draw onto RGB `img`. box = (x, y, side) px; ox/oy shift the character in units, k scales it;
+    look = (yaw, pitch) degrees overrides the gaze."""
     X, Y, side = box
     size = img.size
     p = pose(state)
+    if look:
+        p['yaw'], p['pitch'] = look
     unit = side / 2 * p['scale'] * k
     cx0, cy0 = X + side / 2 + ox * side / 2, Y + side / 2 + oy * side / 2
     P = lambda x, y: (cx0 + x * unit, cy0 + y * unit)
@@ -119,17 +127,12 @@ def draw_mascot(img, box, state='idle', pal=ORANGE, ox=0.0, oy=0.0, k=1.0, led=T
     half_w, half_h = p['a'] * p['sx'], p['b'] * p['sy']
     blur = lambda m, r: m.filter(ImageFilter.GaussianBlur(r * unit))
 
-    # shoulders, lit from the upper left, and the chest status light
-    m = mask(size); ImageDraw.Draw(m).ellipse([P(-0.72, 0.3), P(0.72, 1.7)], fill=255)
-    img.paste(rgrad(size, P(-0.25, 0.4), 0.95 * unit, pal.shell_lit, pal.shell_deep), (0, 0), m)
-    if led:                                       # left out where a crop would cut it in half
-        m = mask(size); rounded(ImageDraw.Draw(m), [*P(-0.11, 0.63), *P(0.11, 0.75)], 0.06 * unit, 255)
-        img.paste(pal.face, (0, 0), fade(blur(m, 0.05), 0.7 * p['glow']))
-        m = mask(size); rounded(ImageDraw.Draw(m), [*P(-0.08, 0.66), *P(0.08, 0.72)], 0.03 * unit, 255)
-        img.paste(pal.face, (0, 0), fade(m, 0.4 + 0.6 * p['glow']))
+    # shoulders: a small dome under the head, lit from the upper left
+    m = mask(size); ImageDraw.Draw(m).ellipse([P(-0.52, 0.58), P(0.52, 1.82)], fill=255)
+    img.paste(rgrad(size, P(-0.2, 0.66), 0.7 * unit, pal.shell_lit, pal.shell_deep), (0, 0), m)
 
     # head: screen outline dilated by the rim (a true offset), plus the side sensor pods
-    face_pts = [P(*q) for q in superellipse(p['a'], p['b'], sx=p['sx'], sy=p['sy'], rot=p['rot'], cy=p['cy'])]
+    face_pts = [P(*q) for q in superellipse(p['a'], p['b'], n=3, sx=p['sx'], sy=p['sy'], rot=p['rot'], cy=p['cy'])]
     face_m = mask(size); ImageDraw.Draw(face_m).polygon(face_pts, fill=255)
     head_m = face_m.copy(); hd = ImageDraw.Draw(head_m)
     r = RIM * unit
@@ -137,8 +140,8 @@ def draw_mascot(img, box, state='idle', pal=ORANGE, ox=0.0, oy=0.0, k=1.0, led=T
         hd.ellipse([q[0] - r, q[1] - r, q[0] + r, q[1] + r], fill=255)
     pods_m = mask(size); pd = ImageDraw.Draw(pods_m)
     outer = half_w + RIM
-    for x in (-outer - 0.07, outer - 0.04):
-        rounded(pd, [*P(x, p['cy'] - 0.14), *P(x + 0.11, p['cy'] + 0.14)], 0.05 * unit, 255)
+    for x in (-outer - 0.05, outer - 0.04):
+        rounded(pd, [*P(x, p['cy'] - 0.13), *P(x + 0.09, p['cy'] + 0.13)], 0.05 * unit, 255)
     if p['rot']:
         pods_m = pods_m.rotate(-math.degrees(p['rot']), center=fc)
     shell_m = ImageChops.lighter(head_m, pods_m)
@@ -151,15 +154,15 @@ def draw_mascot(img, box, state='idle', pal=ORANGE, ox=0.0, oy=0.0, k=1.0, led=T
     img.paste(vgrad(size, top, bottom, pal.shell_lit, pal.shell_deep), (0, 0), head_m)
     m = mask(size); ImageDraw.Draw(m).ellipse([fc[0] - 0.55 * unit, top - 0.02 * unit, fc[0] + 0.55 * unit, top + 0.14 * unit], fill=255)
     ring = ImageChops.subtract(head_m, face_m)
-    img.paste(pal.shine, (0, 0), ImageChops.multiply(fade(blur(m, 0.04), 0.22), ring))
+    img.paste(pal.shine, (0, 0), ImageChops.multiply(fade(blur(m, 0.04), 0.14), ring))
 
     # the screen: lit top to bottom, dimmed by glow, recessed (inner shadow along the top)
     ftop, fbottom = P(0, p['cy'] - half_h)[1], P(0, p['cy'] + half_h)[1]
     img.paste(vgrad(size, ftop, fbottom, pal.face, pal.face_deep), (0, 0), face_m)
     if p['glow'] < 0.99:
         img.paste(pal.shell_deep, (0, 0), fade(face_m, 1 - p['glow']))
-    m = mask(size); ImageDraw.Draw(m).line(face_pts + face_pts[:1], fill=255, width=int(0.12 * unit), joint='curve')
-    img.paste(pal.shell_deep, (0, 0), ImageChops.multiply(fade(blur(ImageChops.offset(m, 0, int(0.04 * unit)), 0.05), 0.55), face_m))
+    m = mask(size); ImageDraw.Draw(m).line(face_pts + face_pts[:1], fill=255, width=int(0.1 * unit), joint='curve')
+    img.paste(pal.shell_deep, (0, 0), ImageChops.multiply(fade(blur(ImageChops.offset(m, 0, int(0.04 * unit)), 0.05), 0.35), face_m))
 
     # eyes, mouth, screen marks, on a layer clipped to the screen
     layer = Image.new('RGBA', size, (0, 0, 0, 0)); ld = ImageDraw.Draw(layer)
@@ -185,7 +188,7 @@ def draw_mascot(img, box, state='idle', pal=ORANGE, ox=0.0, oy=0.0, k=1.0, led=T
         mw, mh = p['mouth']
         w, h = mw * side * k * math.cos(yaw), mh * side * k
         mx = math.sin(yaw) * math.cos(pitch) * sphere * unit
-        my = (p.get('mouthY', 0.27) - math.sin(pitch) * sphere) * unit
+        my = (p.get('mouthY', 0.29) - math.sin(pitch) * sphere) * unit
         ld.polygon([rotp(x + mx, y + my) for x, y in smile(w, h)], fill=pal.ink + (255,))
     for (dx, dy, dr, dh) in p['dots']:
         rr, hh = dr * unit, dh * unit
@@ -198,14 +201,14 @@ def draw_mascot(img, box, state='idle', pal=ORANGE, ox=0.0, oy=0.0, k=1.0, led=T
     gx, gy = fc[0] - (0.3 + math.sin(yaw) * 0.12) * unit, ftop + 0.12 * unit
     ImageDraw.Draw(m).ellipse([gx - 0.22 * unit, gy - 0.05 * unit, gx + 0.22 * unit, gy + 0.05 * unit], fill=255)
     m = m.rotate(12, center=(gx, gy))
-    img.paste(pal.shine, (0, 0), ImageChops.multiply(fade(blur(m, 0.03), 0.3 * p['glow']), face_m))
+    img.paste(pal.shine, (0, 0), ImageChops.multiply(fade(blur(m, 0.03), 0.22 * p['glow']), face_m))
 
 
 def finish(img, size):
     return img.resize((size, size) if isinstance(size, int) else size, Image.LANCZOS)
 
 
-def states_sheet(path, pal=ORANGE, bg=(0, 0, 0)):
+def states_sheet(path, pal=GRAPHITE, bg=(0, 0, 0)):
     states = ['idle', 'listening', 'thinking', 'wink', 'happy', 'done', 'alert', 'sleep']
     cell, f = 220, 160
     W, H = cell * 4, cell * 2
@@ -220,22 +223,54 @@ def states_sheet(path, pal=ORANGE, bg=(0, 0, 0)):
     out.save(path, optimize=True)
 
 
-def logo(path, pal=ORANGE, size=1024):
-    """Square mark: the character emerging from the lower right (ip-as-logo composition)."""
+def colors_sheet(path, bg=(0, 0, 0)):
+    """Every face color, as the Settings picker shows them."""
+    cell, f = 150, 120
+    out = Image.new('RGB', (cell * len(PALETTES), cell + 24), bg)
+    d = ImageDraw.Draw(out)
+    for i, pal in enumerate(PALETTES):
+        tile = Image.new('RGB', (f * SS, f * SS), bg)
+        draw_mascot(tile, (0, 0, f * SS), 'idle', pal)
+        x = i * cell + (cell - f) // 2
+        out.paste(finish(tile, f), (x, 10))
+        d.text((x + f / 2 - 3 * len(pal.name), f + 16), pal.name, fill=(170, 170, 170))
+    out.save(path, optimize=True)
+
+
+def render_rgba(size, height=None, **kw):
+    """The character alone, with alpha: drawn on black and on white, alpha from the difference
+    (every layer is a plain alpha blend, so this is exact, soft shadows included)."""
+    dims = (size, height or size)                         # taller than wide: shoulders carry on below the frame
+    on_black, on_white = Image.new('RGB', dims, (0, 0, 0)), Image.new('RGB', dims, (255, 255, 255))
+    for img in (on_black, on_white):
+        draw_mascot(img, (0, 0, size), **kw)
+    b = np.asarray(on_black, np.float32)
+    w = np.asarray(on_white, np.float32)
+    alpha = np.clip(255 - (w - b).mean(axis=2), 0, 255)
+    rgb = np.clip(b * 255 / np.maximum(alpha, 1)[..., None], 0, 255)
+    return Image.fromarray(np.dstack([rgb, alpha]).astype(np.uint8), 'RGBA')
+
+
+def logo(path, pal=GRAPHITE, size=1024, tilt=10):
+    """Square mark: the character centered, peeking up from the bottom edge with its head tilted."""
     S = size * SS
-    img = vgrad((S, S), 0, S, pal.paper, pal.paper_deep)
-    draw_mascot(img, (0, 0, S), 'idle', pal, ox=0.12, oy=0.30, k=1.06, led=False)
-    finish(img, size).save(path, optimize=True)
+    img = vgrad((S, S), 0, S, pal.paper, pal.paper_deep).convert('RGBA')
+    oy, k = 0.32, 0.92
+    char = render_rgba(S, height=2 * S, state='idle', pal=pal, oy=oy, k=k, look=(0, 7))
+    head = (S / 2, S / 2 + (oy + 0.02 * k) * S / 2)          # tilt around the head's center, so it stays centered
+    char = char.rotate(-tilt, resample=Image.BICUBIC, center=head).crop((0, 0, S, S))
+    img.alpha_composite(char)
+    finish(img.convert('RGB'), size).save(path, optimize=True)
 
 
-def app_icon(path, pal=ORANGE, size=1024):
+def app_icon(path, pal=GRAPHITE, size=1024):
     """macOS app icon: squircle tile on the 824/1024 grid, mascot rising from its bottom edge."""
     S = size * SS
     m = 0.1 * S
     tile_pts = [(S / 2 + x * (S - 2 * m), S / 2 + y * (S - 2 * m)) for x, y in superellipse(0.5, 0.5, n=5, samples=512)]
     tile_m = mask((S, S)); ImageDraw.Draw(tile_m).polygon(tile_pts, fill=255)
     art = vgrad((S, S), m, S - m, pal.paper, pal.paper_deep)
-    draw_mascot(art, (0, 0, S), 'idle', pal, oy=0.24, k=0.86, led=False)
+    draw_mascot(art, (0, 0, S), 'idle', pal, oy=0.1, k=0.9)
     # the tile's own drop shadow, so it sits on the Dock like the system icons
     out = Image.new('RGBA', (S, S), (0, 0, 0, 0))
     shadow = fade(ImageChops.offset(tile_m, 0, int(0.012 * S)).filter(ImageFilter.GaussianBlur(0.012 * S)), 0.35)
@@ -254,11 +289,13 @@ if __name__ == '__main__':
     os.makedirs(brand, exist_ok=True)
     os.makedirs(iconset, exist_ok=True)
 
+    for old in ('autm-logo-graphite.png', 'mascot-states-graphite.png'):
+        if os.path.exists(f'{brand}/{old}'):
+            os.remove(f'{brand}/{old}')
     logo(f'{brand}/autm-logo.png')
-    logo(f'{brand}/autm-logo-graphite.png', GRAPHITE)
     app_icon(f'{brand}/autm-app-icon.png')
     states_sheet(f'{brand}/mascot-states.png')
-    states_sheet(f'{brand}/mascot-states-graphite.png', GRAPHITE)
+    colors_sheet(f'{brand}/mascot-colors.png')
 
     big = Image.open(f'{brand}/autm-app-icon.png')
     images = []
