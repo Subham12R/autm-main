@@ -162,3 +162,12 @@ async def test_short_dictation_skips_the_model():
     from autm.voice import polish
     w = Writes("anything")
     assert await polish.polish(w, "uh yes", [], None) == "Yes." and w.asked == []
+
+
+def test_voice_models_unload_when_idle():
+    from autm.voice.cache import IdleCache
+    c = IdleCache(idle_s=0)
+    loads = []
+    assert c.get("parakeet", lambda: loads.append(1) or "model") == "model"
+    assert c.get("parakeet", lambda: loads.append(1) or "other") == "model" and loads == [1]
+    assert c.sweep() == ["parakeet"] and "parakeet" not in c

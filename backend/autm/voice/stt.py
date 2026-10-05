@@ -23,20 +23,24 @@ from typing import Any
 
 from ..models.providers import Provider
 
+from .cache import IdleCache
+
 log = logging.getLogger("autm.stt")
 
 LOCAL = {"parakeet": "mlx-community/parakeet-tdt-0.6b-v3", "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16"}
-_models: dict[str, Any] = {}
+_models = IdleCache()
 
 
 def _local(kind: str, model: str | None):
     repo = model or LOCAL[kind]
-    if repo not in _models:
+
+    def load():
         from mlx_audio.stt.utils import load_model
         t = time.perf_counter()
-        _models[repo] = load_model(repo)
+        m = load_model(repo)
         log.info("%s loaded in %.1fs", repo, time.perf_counter() - t)
-    return _models[repo]
+        return m
+    return _models.get(repo, load)
 
 
 def _local_sync(path: str, kind: str, model: str | None, terms: list[str], language: str | None) -> str:

@@ -22,6 +22,8 @@ from typing import Any
 
 from ..models.providers import Provider
 
+from .cache import IdleCache
+
 log = logging.getLogger("autm.tts")
 
 PIPER_VOICES = {   # voice id -> path in rhasspy/piper-voices
@@ -33,7 +35,7 @@ PIPER_VOICES = {   # voice id -> path in rhasspy/piper-voices
 }
 KOKORO_VOICES = ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"]
 OPENAI_VOICES = ["alloy", "ash", "coral", "echo", "sage", "shimmer", "verse"]
-_cache: dict[str, Any] = {}
+_cache = IdleCache()
 
 
 def _out(suffix: str) -> str:
@@ -50,14 +52,15 @@ def _piper_sync(text: str, voice: str, speed: float) -> str:
     from huggingface_hub import hf_hub_download
     from piper import PiperVoice, SynthesisConfig
     voice = voice if voice in PIPER_VOICES else "en_US-lessac-medium"
-    if voice not in _cache:
+    def load():
         base = PIPER_VOICES[voice]
         model = hf_hub_download("rhasspy/piper-voices", base + ".onnx")
         hf_hub_download("rhasspy/piper-voices", base + ".onnx.json")
-        _cache[voice] = PiperVoice.load(model)
+        return PiperVoice.load(model)
+    piper = _cache.get(voice, load)
     path = _out(".wav")
     with wave.open(path, "wb") as w:
-        _cache[voice].synthesize_wav(text, w, syn_config=SynthesisConfig(length_scale=1.0 / max(0.5, speed)))
+        piper.synthesize_wav(text, w, syn_config=SynthesisConfig(length_scale=1.0 / max(0.5, speed)))
     return path
 
 
@@ -65,9 +68,7 @@ def _kokoro_sync(text: str, voice: str, speed: float) -> str:
     import numpy as np
     import soundfile as sf
     from mlx_audio.tts.utils import load_model
-    if "kokoro" not in _cache:
-        _cache["kokoro"] = load_model("mlx-community/Kokoro-82M-bf16")
-    m = _cache["kokoro"]
+    m = _cache.get("kokoro", lambda: load_model("mlx-community/Kokoro-82M-bf16"))
     chunks = [np.array(r.audio) for r in m.generate(text=text, voice=voice if voice in KOKORO_VOICES else "af_heart",
                                                     speed=speed)]
     path = _out(".wav")
