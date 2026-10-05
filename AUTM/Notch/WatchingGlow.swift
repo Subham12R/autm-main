@@ -55,7 +55,9 @@ final class WatchingGlow {
             p.level = .screenSaver
             p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             p.sharingType = .none
-            p.contentView = NSHostingView(rootView: GlowEdges(visible: false))
+            let host = NSHostingView(rootView: GlowEdges(visible: false))
+            host.sizingOptions = []                        // a fixed, full-screen window
+            p.contentView = host
             p.setFrame(screen.frame, display: false)
             return p
         }

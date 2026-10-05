@@ -65,9 +65,18 @@ final class SystemStore {
     func startBattery() {
         guard batteryPoll == nil else { return }
         readBattery()
+        // macOS says when the power source changes (plugged in, a percent gone); the slow loop is a fallback
+        let me = Unmanaged.passUnretained(self).toOpaque()
+        if let source = IOPSNotificationCreateRunLoopSource({ ctx in
+            guard let ctx else { return }
+            let store = Unmanaged<SystemStore>.fromOpaque(ctx).takeUnretainedValue()
+            MainActor.assumeIsolated { store.readBattery() }
+        }, me)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        }
         batteryPoll = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
+                try? await Task.sleep(for: .seconds(60))
                 self?.readBattery()
             }
         }

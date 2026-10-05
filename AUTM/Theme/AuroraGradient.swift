@@ -6,9 +6,11 @@ struct AuroraGradient: View {
     var intensity: Double = 0.9
 
     @State private var start = Date()
+    @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+        // flows only while its window is in front; a still frame behind other windows
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: active == .inactive)) { ctx in
             let t = Float(ctx.date.timeIntervalSince(start))
             Rectangle()
                 .fill(.black)

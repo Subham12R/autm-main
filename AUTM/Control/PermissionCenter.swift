@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Observation
 
 /// Live permission status. macOS sends no notification when these change, so it polls.
@@ -49,12 +49,16 @@ final class PermissionCenter {
         observers.forEach { $0(snapshot) }
     }
 
-    func startPolling(every seconds: Double = 1.5) {
+    /// Quick checks while something is missing or Autm's own window is in front (you're likely
+    /// granting one right now); otherwise a slow check, since permissions rarely change.
+    func startPolling(every seconds: Double = 1.5, resting: Double = 20) {
         poll?.cancel()
         poll = Task { [weak self] in
             while !Task.isCancelled {
-                self?.refresh()
-                try? await Task.sleep(for: .seconds(seconds))
+                guard let self else { return }
+                self.refresh()
+                let missing = self.statuses.contains { $0.key.isRequired && $0.value != .granted }
+                try? await Task.sleep(for: .seconds(missing || NSApp.isActive ? seconds : resting))
             }
         }
     }
