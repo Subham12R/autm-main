@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 /// Menu-bar item (spec M8): what Autm is doing, stop, pause listening, settings, quit.
-/// The icon is a tiny mascot: plain while idle, tinted while working or learning, faded when paused.
+/// The icon is the mascot's bust: plain while idle, tinted while working or learning, faded when paused.
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let state: NotchState
     private let voice: VoiceSettings
@@ -60,26 +60,21 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
-    /// The mascot itself: its soft pebble body (the white agent's radii, smoothed like BlobView)
-    /// with the two slanted pill eyes cut out. Template (adapts to the menu bar) unless tinted;
-    /// eyes shut to slits while paused.
-    private static func mascot(tint: NSColor?, sleepy: Bool = false) -> NSImage {
+    /// The mascot's bust: notch-shaped head with a hollow screen, two eyes and a smile.
+    /// Template (adapts to the menu bar) unless tinted.
+    private static func mascot(tint: NSColor?) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
-            let c = CGPoint(x: 9, y: 9)
             (tint ?? .black).setFill()
-            pebble(center: c, radius: 7.9).fill()
+            NSBezierPath(ovalIn: NSRect(x: 4, y: -4, width: 10, height: 9)).fill()                  // shoulders
+            NSBezierPath(roundedRect: NSRect(x: 1, y: 4.5, width: 16, height: 11), xRadius: 4.5, yRadius: 4.5).fill()
             NSGraphicsContext.current?.compositingOperation = .destinationOut
-            for dx in [-2.7, 2.5] {
-                let t = NSAffineTransform()
-                t.translateX(by: c.x + dx, yBy: c.y + 0.4)
-                t.rotate(byDegrees: -10)
-                let w = 2.0, h = sleepy ? 1.1 : 5.0
-                let eye = NSBezierPath(roundedRect: NSRect(x: -w / 2, y: -h / 2, width: w, height: h),
-                                       xRadius: w / 2, yRadius: min(w, h) / 2)
-                eye.transform(using: t as AffineTransform)
-                eye.fill()
+            NSBezierPath(roundedRect: NSRect(x: 2.8, y: 6.3, width: 12.4, height: 7.4), xRadius: 3, yRadius: 3).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            for x in [5.9, 10.1] {
+                NSBezierPath(roundedRect: NSRect(x: x, y: 9.4, width: 2, height: 3.2), xRadius: 1, yRadius: 1).fill()
             }
+            NSBezierPath(roundedRect: NSRect(x: 7.6, y: 7.5, width: 2.8, height: 1.3), xRadius: 0.65, yRadius: 0.65).fill()
             return true
         }
         image.isTemplate = tint == nil
