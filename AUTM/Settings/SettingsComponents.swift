@@ -1,18 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Building blocks for the Settings window: dark glass, spell.sh-style depth (vertical gradients,
-/// a lit 1px top edge, soft shadows, engraved text), tight tracking, no hard borders.
-enum Glass {
-    static let accent = Color(red: 0.063, green: 0.725, blue: 0.506)        // emerald-500
-    static let accentDeep = Color(red: 0.020, green: 0.588, blue: 0.412)    // emerald-600
-    static let text = Color.white.opacity(0.92)
-    static let muted = Color.white.opacity(0.52)
-    static let faint = Color.white.opacity(0.32)
-    static let hairline = Color.white.opacity(0.07)
-    static let cardTop = Color.white.opacity(0.065)
-    static let cardBottom = Color.white.opacity(0.035)
-}
+/// Building blocks for the Settings window. Tokens and `glassCard` live in Theme/Glass.swift.
 
 // MARK: window background
 
@@ -62,20 +51,6 @@ struct GlassSection<Content: View>: View {
                     .padding(.horizontal, 4)
             }
         }
-    }
-}
-
-extension View {
-    /// Frosted card: faint vertical gradient, lit top edge, soft drop shadow.
-    func glassCard(radius: CGFloat = 14) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        return self
-            .background(shape.fill(LinearGradient(colors: [Glass.cardTop, Glass.cardBottom],
-                                                  startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.03)],
-                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
-            .clipShape(shape)
-            .shadow(color: .black.opacity(0.25), radius: 10, y: 6)
     }
 }
 
@@ -263,7 +238,7 @@ struct SidebarItem: View {
                 Spacer()
             }
             .padding(.horizontal, 8)
-            .frame(height: 34)
+            .frame(height: 30)
             .background {
                 if selected {
                     shape.fill(LinearGradient(colors: [.white.opacity(0.14), .white.opacity(0.07)],
@@ -281,5 +256,49 @@ struct SidebarItem: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.15), value: hovering)
         .animation(.easeOut(duration: 0.18), value: selected)
+    }
+}
+
+// MARK: option cards
+
+/// A row of big selectable cards (a picker with pictures): symbol or glyph on top, title below; the
+/// chosen one gets an emerald edge and a soft glow.
+struct OptionCards<Value: Hashable>: View {
+    struct Option: Identifiable {
+        var id: Value { value }
+        let value: Value
+        let title: String
+        let symbol: String
+        var glyph: String? = nil          // big text instead of the symbol ("°C")
+    }
+
+    @Binding var selection: Value
+    let options: [Option]
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ForEach(options) { o in
+                let on = o.value == selection
+                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                Button { selection = o.value } label: {
+                    VStack(spacing: 8) {
+                        if let glyph = o.glyph {
+                            Text(glyph).font(.system(size: 24, weight: .semibold, design: .rounded))
+                        } else {
+                            Image(systemName: o.symbol).font(.system(size: 20, weight: .medium))
+                        }
+                        Text(o.title).font(.system(size: 12.5, weight: .semibold)).tracking(-0.1)
+                    }
+                    .foregroundStyle(on ? Glass.text : Glass.muted)
+                    .frame(maxWidth: .infinity, minHeight: 78)
+                    .background(shape.fill(on ? Glass.accent.opacity(0.14) : .white.opacity(0.04)))
+                    .overlay(shape.strokeBorder(on ? Glass.accent : .white.opacity(0.08), lineWidth: on ? 1.5 : 1))
+                    .shadow(color: on ? Glass.accent.opacity(0.25) : .clear, radius: 8)
+                    .contentShape(shape)
+                }
+                .buttonStyle(.plain)
+                .animation(.easeOut(duration: 0.18), value: on)
+            }
+        }
     }
 }

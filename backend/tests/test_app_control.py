@@ -320,3 +320,32 @@ def test_spotify_rows_by_title_prefer_the_song_over_versions_and_episodes():
     score = lambda r: _score("rak lo tum chupake by arpit bala", r) - 0.03 * rows.index(r)
     assert max(rows, key=score).row_id == "r0"
     assert score(rows[2]) < score(rows[0]) and score(rows[1]) < score(rows[0])   # episode, instrumental lose
+
+
+async def test_search_for_a_contact_opens_their_chat_then_message_them(scripts):
+    """'search for RG' used to search and stop. Now it opens the chat; 'message him …' goes there."""
+    c = FakeWhatsApp(chats=("Sampad Ghosh AU", "RG Bhaiya"))
+    front = Tree(app=WA, nodes=[])
+    s = FakeSession()
+    await run_loop(s, c, laya=FakeLaya(route="ui_action")).run("open whatsapp and search for RG")
+    assert c.open == "RG Bhaiya" and s.finished().summary == "Opened your chat with RG Bhaiya"
+    s2 = FakeSession()
+    loop2 = run_loop(s2, c)
+    loop2.control = c
+    c.trees = [front]
+    await loop2.run("message him that I'm outside")
+    assert c.sent_text == "I'm outside" and s2.finished().summary == "Sent to RG Bhaiya"
+
+
+async def test_message_open_chat_needs_an_open_chat(scripts):
+    c, s = FakeWhatsApp(), FakeSession()
+    await run_loop(s, c).run("open whatsapp and send see you at 6")
+    assert c.sent_text is None and "Open a chat first" in s.finished().summary
+
+
+async def test_play_a_song_means_spotify_when_nothing_else_is_named(scripts):
+    c, s = FakeSpotify(scripts), FakeSession()
+    c.trees = [Tree(app="com.apple.Safari", nodes=[])]
+    await run_loop(s, c).run("play rehbara")
+    assert any(x.lower().startswith("open spotify:search:rehbara") for x in scripts)
+    assert s.finished().summary.startswith("Playing Rehbara")

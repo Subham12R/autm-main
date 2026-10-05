@@ -50,7 +50,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
             case .working: .systemGreen
             case .learning: .systemRed
         }
-        item.button?.image = Self.mascot(tint: tint)
+        item.button?.image = Self.mascot(tint: tint, sleepy: look == .paused)
         item.button?.alphaValue = look == .paused ? 0.45 : 1
         item.button?.toolTip = switch look {
             case .idle: "Autm"
@@ -79,6 +79,24 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
         image.isTemplate = tint == nil
         return image
+    }
+
+    private static func pebble(center c: CGPoint, radius r: CGFloat) -> NSBezierPath {
+        let coarse = AgentStyle.all[0].radii.map { 1 - (1 - $0) * 0.55 }
+        let n = coarse.count, samples = 64
+        let path = NSBezierPath()
+        for i in 0..<samples {
+            let u = Double(i) / Double(samples) * Double(n)
+            let k = Int(u), f = u - Double(k)
+            let p0 = coarse[(k - 1 + n) % n], p1 = coarse[k % n], p2 = coarse[(k + 1) % n], p3 = coarse[(k + 2) % n]
+            let v = 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f
+                           + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f)
+            let a = Double(i) / Double(samples) * 2 * .pi + 0.35          // a slight tilt, like the notch blob
+            let pt = CGPoint(x: c.x + CGFloat(cos(a) * v) * r, y: c.y + CGFloat(sin(a) * v) * r)
+            i == 0 ? path.move(to: pt) : path.line(to: pt)
+        }
+        path.close()
+        return path
     }
 
     // MARK: menu

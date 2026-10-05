@@ -77,6 +77,14 @@ class DecisionLog:
         })
         return id_
 
+    def route(self, *, kind: str, task: str, options: list[str], choice: int, how: str, confidence: float,
+              **extra: Any) -> str:
+        """A request-level decision (which tool): one choice among labels, plus e.g. the tool's name."""
+        id_ = uuid.uuid4().hex[:12]
+        self._write({"id": id_, "ts": round(time.time(), 3), "kind": kind, "task": guard.redact(task),
+                     "options": options, "choice": choice, "how": how, "confidence": round(confidence, 4), **extra})
+        return id_
+
     def outcome(self, ref: str, outcome: str, **extra: Any) -> None:
         entry = {"ref": ref, "ts": round(time.time(), 3), "outcome": outcome}
         for k, v in extra.items():

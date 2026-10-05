@@ -23,7 +23,7 @@ RISK_WORDS = RISK_WORDS_SHARED
 
 COMPOSE_VERBS = ("write", "draft", "compose", "reply", "rewrite", "rephrase", "summarize", "summarise",
                  "translate", "fix the grammar", "make it", "shorten", "expand")
-TERMINAL_HINTS = ("terminal", "shell", "command", "how big", "disk space", "folder size", "file size",
+TERMINAL_HINTS = ("terminal", "shell", "command", "ghostty", "iterm", "how big", "disk space", "folder size", "file size",
                   "how many files", "list files", "list the files", "git ", "which process", "my ip",
                   "free space", "find all", "find files", "how much space", "largest files")
 FORM_HINTS = ("fill in", "fill out", "fill the", "in the form", "into the form", " field")
@@ -36,6 +36,19 @@ UI_VERBS = ("click", "press the", "tap the", "select", "choose", "archive", "go 
 class RuleMatch:
     skill: str
     args: dict = field(default_factory=dict)
+
+
+def default_browser() -> str:
+    """The bundle id that opens https links (System Settings › Desktop & Dock › Default web browser)."""
+    p = Path.home() / "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist"
+    try:
+        with open(p, "rb") as f:
+            for h in plistlib.load(f).get("LSHandlers", []):
+                if h.get("LSHandlerURLScheme") == "https" and h.get("LSHandlerRoleAll"):
+                    return h["LSHandlerRoleAll"]
+    except Exception:
+        pass
+    return "com.apple.safari"
 
 
 class AppIndex:
@@ -72,6 +85,12 @@ class AppIndex:
         key = re.sub(r"\s+(?:app|application)$", "", key).strip(" .!?")
         if not key:
             return None
+        if key in ("browser", "web browser", "internet", "default browser"):     # "open my browser"
+            bid = default_browser()
+            name = next((n for n, b in self.apps.items() if b == bid), "browser")
+            return name, bid
+        if key.endswith(" browser") and (found := self.find(key[: -len(" browser")])):   # "dia browser"
+            return found
         if key in self.apps:
             return key, self.apps[key]
         squashed = {n.replace(" ", "").replace("'", ""): n for n in self.apps}
@@ -80,6 +99,10 @@ class AppIndex:
         starts = [n for n in self.apps if n.startswith(key)]
         if len(starts) == 1:
             return starts[0], self.apps[starts[0]]
+        named = [n for n in self.apps if len(n) >= 4 and re.search(rf"\b{re.escape(n)}\b", key)]
+        if named:                                             # "the music in spotify" -> Spotify
+            best = max(named, key=len)
+            return best, self.apps[best]
         return self._fuzzy(key)
 
     def _fuzzy(self, key: str) -> tuple[str, str] | None:
@@ -115,7 +138,7 @@ _FILLER = re.compile(r"^(?:(?:hey|hi)\s+autm[,.!]?\s+)?(?:(?:ok(?:ay)?|so|um+|uh
 _TRAILING = re.compile(r"[,\s]+(?:for me|please|now|right now|thanks|thank you)[.!?]*$", re.I)
 GENERIC_APP_WORDS = {"app", "application", "window", "terminal", "browser", "the app", "this app", "client", "editor"}
 _FILLER_WORDS = {"a", "an", "the", "my", "new", "up"}
-_OPEN = re.compile(r"^(?:open|launch|start|switch to|go to|bring up|show)\s+(?:up\s+)?(?:the\s+|a\s+|an\s+|my\s+)?"
+_OPEN = re.compile(r"^(?:open|launch|start|switch to|go to|bring up|pull up|fire up|open up|show)\s+(?:up\s+)?(?:the\s+|a\s+|an\s+|my\s+)?"
                    r"(?P<app>[\w .&'+-]{2,40}?)(?:\s+app(?:lication)?)?[.!]?$", re.I)
 # app lifecycle: never let "close Spotify" fall through to an app's own actions (it used to pause)
 _QUIT = re.compile(r"^(?:close|quit|exit|kill|shut down|force quit)\s+(?:up\s+)?(?:the\s+|my\s+)?"
@@ -157,11 +180,17 @@ def sound_key(s: str) -> str:
     return s[0] + re.sub(r"[aeiouy]", "", s[1:])
 
 
+# "a to do", "my to do list", "new to do": speech writes the noun as two words ("I have to do X" stays)
+_TODO_SPOKEN = re.compile(r"\b(an?|my|the|new|your|this|that|first|next)\s+to\s+do\b", re.I)
+
+
 def clean(text: str) -> str:
     """Drop wake words, fillers and politeness so rules see the command itself:
     'Okay, so can you open a ghostie terminal for me' -> 'open a ghostie terminal'."""
     t = _FILLER.sub("", text.strip()).strip()
+    t = re.sub(r"\byt\b", "YouTube", t, flags=re.I)             # people say "YT"
     t = _TRAILING.sub("", t).strip()
+    t = _TODO_SPOKEN.sub(lambda m: m.group(1) + " to-do", t)       # dictation writes "to do"
     return t.rstrip(".!?").strip() if t.endswith((".", "!", "?")) and not t.endswith("...") else t
 
 
@@ -240,13 +269,16 @@ def hint(text: str) -> str | None:
     """Deterministic skill from keywords; checked before Laya, which only sees what's left."""
     t = clean(text).lower()
     padded = f" {t} "
+    if literal_command(clean(text)):
+        return "terminal"
     if any(v in t for v in TERMINAL_HINTS):
         return "terminal"
     if any(v in padded for v in FORM_HINTS):
         return "form_fill"
     if any(t.startswith(v) or f" {v} " in padded for v in COMPOSE_VERBS):
         return "compose_text"
-    if any(t.startswith(v) or f" {v}" in padded for v in UI_VERBS) or re.search(r"\bopen the \w+ (tab|menu|panel|page)\b", t):
+    if any(t.startswith(v) or f" {v}" in padded for v in UI_VERBS) or re.search(
+            r"\bopen the \w+ (tab|menu|panel|page|view|section|settings)\b|\b(?:chat|conversation|thread) with\b", t):
         return "ui_action"
     return None
 
@@ -269,3 +301,20 @@ def canonical_combo(combo: str) -> str:
 
 def is_risky_combo(combo: str) -> bool:
     return canonical_combo(combo) in {canonical_combo(k) for k in RISKY_KEYS}
+
+
+SHELL_WORDS = {"ls", "cd", "pwd", "cat", "echo", "git", "du", "df", "grep", "find", "brew", "npm", "pnpm", "yarn",
+                "python", "python3", "pip", "uv", "node", "make", "docker", "kubectl", "top", "ps", "open", "mkdir",
+                "touch", "cp", "mv", "rm", "curl", "wget", "ssh", "code", "head", "tail", "wc", "which", "say"}
+
+
+def literal_command(task: str) -> str | None:
+    """'run `npm test`' / 'run the command ls -la in the terminal' / 'execute git status' -> the command."""
+    m = re.search(r"[`\"“](?P<cmd>[^`\"”]{2,200})[`\"”]", task)
+    if m and re.match(r"^(?:run|execute|type)\b", task, re.I):
+        return m["cmd"].strip()
+    m = re.match(r"^(?:run|execute)\s+(?:the\s+)?(?:command\s+)?(?P<cmd>.+?)"
+                 r"(?:\s+(?:in|into|on|using)\s+(?:the\s+|a\s+|my\s+)?(?:terminal|ghostty|iterm|warp))?$", task, re.I)
+    if m and m["cmd"].split()[0].lower() in SHELL_WORDS:
+        return m["cmd"].strip()
+    return None
