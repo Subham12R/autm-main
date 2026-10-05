@@ -1,6 +1,6 @@
 # Brand: the mascot and the logo
 
-<img src="brand/autm-logo.png" width="220" alt="Autm logo: the mascot rising from the lower right"> <img src="brand/autm-app-icon.png" width="220" alt="Autm app icon">
+<img src="brand/autm-logo.png" width="220" alt="Autm logo: the mascot peeking up, head tilted"> <img src="brand/autm-app-icon.png" width="220" alt="Autm app icon">
 
 Autm lives in the notch, so the mascot **is** a notch: a graphite, wider-than-tall head with a vivid screen for a face. It is mostly face, with a small dome of shoulders underneath. When it sits in the real notch, the shell melts into the black and only the glowing face shows. On its own (logo, app icon, Settings) you see the whole character: the head, its side sensor pods and the shoulders.
 
@@ -78,7 +78,7 @@ An 18 pt template image (`StatusMenu.mascot`) shows the bust in outline: the hea
 
 ## Logo and app icon
 
-- **Logo** (`docs/brand/autm-logo.png`): graphite, square, with the character rising from the lower right on a light neutral background. This follows the [ip-as-logo](https://github.com/s1dashu/ip-as-logo-skill) composition: one cute, simple character, readable at 32 × 32.
+- **Logo** (`docs/brand/autm-logo.png`): graphite, square, with the character centered and peeking up from the bottom edge, its head tilted 10° and its eyes looking up, on a light neutral background. In the spirit of [ip-as-logo](https://github.com/s1dashu/ip-as-logo-skill): one cute, simple character, readable at 32 × 32. `brand.py` renders the character with alpha and tilts it around the head's center, so the background gradient stays straight.
 - **App icon** (`AUTM/Assets.xcassets/AppIcon.appiconset`, `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`): the graphite bust on a light squircle tile (824/1024 grid) with its own soft drop shadow. It reads at 16 px.
 
 ### Regenerating

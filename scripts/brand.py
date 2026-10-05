@@ -112,11 +112,14 @@ def rounded(d, box, r, fill):
     d.rounded_rectangle([min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)], radius=r, fill=fill)
 
 
-def draw_mascot(img, box, state='idle', pal=GRAPHITE, ox=0.0, oy=0.0, k=1.0):
-    """Draw onto RGB `img`. box = (x, y, side) px; ox/oy shift the character in units, k scales it."""
+def draw_mascot(img, box, state='idle', pal=GRAPHITE, ox=0.0, oy=0.0, k=1.0, look=None):
+    """Draw onto RGB `img`. box = (x, y, side) px; ox/oy shift the character in units, k scales it;
+    look = (yaw, pitch) degrees overrides the gaze."""
     X, Y, side = box
     size = img.size
     p = pose(state)
+    if look:
+        p['yaw'], p['pitch'] = look
     unit = side / 2 * p['scale'] * k
     cx0, cy0 = X + side / 2 + ox * side / 2, Y + side / 2 + oy * side / 2
     P = lambda x, y: (cx0 + x * unit, cy0 + y * unit)
@@ -234,12 +237,30 @@ def colors_sheet(path, bg=(0, 0, 0)):
     out.save(path, optimize=True)
 
 
-def logo(path, pal=GRAPHITE, size=1024):
-    """Square mark: the character emerging from the lower right (ip-as-logo composition)."""
+def render_rgba(size, height=None, **kw):
+    """The character alone, with alpha: drawn on black and on white, alpha from the difference
+    (every layer is a plain alpha blend, so this is exact, soft shadows included)."""
+    dims = (size, height or size)                         # taller than wide: shoulders carry on below the frame
+    on_black, on_white = Image.new('RGB', dims, (0, 0, 0)), Image.new('RGB', dims, (255, 255, 255))
+    for img in (on_black, on_white):
+        draw_mascot(img, (0, 0, size), **kw)
+    b = np.asarray(on_black, np.float32)
+    w = np.asarray(on_white, np.float32)
+    alpha = np.clip(255 - (w - b).mean(axis=2), 0, 255)
+    rgb = np.clip(b * 255 / np.maximum(alpha, 1)[..., None], 0, 255)
+    return Image.fromarray(np.dstack([rgb, alpha]).astype(np.uint8), 'RGBA')
+
+
+def logo(path, pal=GRAPHITE, size=1024, tilt=10):
+    """Square mark: the character centered, peeking up from the bottom edge with its head tilted."""
     S = size * SS
-    img = vgrad((S, S), 0, S, pal.paper, pal.paper_deep)
-    draw_mascot(img, (0, 0, S), 'idle', pal, ox=0.12, oy=0.2, k=1.06)
-    finish(img, size).save(path, optimize=True)
+    img = vgrad((S, S), 0, S, pal.paper, pal.paper_deep).convert('RGBA')
+    oy, k = 0.32, 0.92
+    char = render_rgba(S, height=2 * S, state='idle', pal=pal, oy=oy, k=k, look=(0, 7))
+    head = (S / 2, S / 2 + (oy + 0.02 * k) * S / 2)          # tilt around the head's center, so it stays centered
+    char = char.rotate(-tilt, resample=Image.BICUBIC, center=head).crop((0, 0, S, S))
+    img.alpha_composite(char)
+    finish(img.convert('RGB'), size).save(path, optimize=True)
 
 
 def app_icon(path, pal=GRAPHITE, size=1024):
