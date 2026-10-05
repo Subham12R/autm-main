@@ -14,7 +14,11 @@ struct NotchView: View {
         ZStack(alignment: .top) {
             shape.fill(Theme.notchBlack)
             Group {
-                if let level = state.level { LevelBar(level: level, state: state) } else { collapsedContent }
+                if let level = state.level {
+                    LevelBar(level: level, state: state).transition(.opacity.combined(with: .offset(y: -6)))
+                } else {
+                    collapsedContent.transition(.opacity)
+                }
             }
                 .opacity(e || !shown ? 0 : 1)
                 .animation(e ? Theme.contentOut : Theme.contentIn, value: e)

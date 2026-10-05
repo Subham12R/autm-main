@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from ...agent import osa
+from ...agent.apps.notch import own_level
 from ..spec import Param, Tool
 from .common import Ctx, WidgetFailure
 
@@ -18,11 +19,25 @@ async def _key(code: int, times: int) -> None:
         await osa.run(f'tell application "System Events" to key code {code}')
 
 
+def _brightness_target(ctx: Ctx, level) -> str:
+    """The change as Autm's own control takes it: "40" (percent) or "+19" / "-19"."""
+    if re.search(r"\b(?:full|max(?:imum)?|all the way up|completely)\b", ctx.task, re.I) and not _DOWN.search(ctx.task):
+        return "100"
+    if re.search(r"\b(?:min(?:imum)?|lowest|all the way down)\b", ctx.task, re.I):
+        return "0"
+    if level is not None:
+        return str(max(0, min(100, int(level))))
+    return "-19" if _DOWN.search(ctx.task) and not _UP.search(ctx.task) else "+19"
+
+
 async def brightness(ctx: Ctx) -> str:
-    """macOS has no public brightness API for other apps; the brightness keys work everywhere."""
+    """Autm sets the built-in display itself and shows its bar in the notch; when it can't (an
+    external display), the brightness keys, which work everywhere (with the macOS overlay)."""
     level = ctx.args.get("level") if re.search(r"\d", ctx.task) else None    # a number Gemma made up isn't one
     if level is None and (m := re.search(r"\b(\d{1,3})\s*(?:%|percent)", ctx.task)):
         level = int(m.group(1))
+    if done := await own_level(ctx, "brightness", _brightness_target(ctx, level)):
+        return done
     if re.search(r"\b(?:full|max(?:imum)?|all the way up|completely)\b", ctx.task, re.I) and not _DOWN.search(ctx.task):
         await _key(144, 16)
         return "Brightness full"

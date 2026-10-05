@@ -89,6 +89,8 @@ class WidgetKind(StrEnum):
     BATTERIES = "batteries"
     PROMPTER = "prompter"
     CLIPBOARD = "clipboard"
+    VOLUME = "volume"
+    BRIGHTNESS = "brightness"
 
 
 class WidgetActionKind(StrEnum):
@@ -237,7 +239,7 @@ class Widget(Model):
     at: float | None = None  # Calendar event start, Unix time (seconds)
     minutes: float | None = None  # Calendar event length
     all_day: bool | None = None  # Calendar event lasts all day
-    value: str | None = None  # Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off
+    value: str | None = None  # Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off; volume / brightness: 40 (percent), +12 / -12 (by percent), mute / unmute
 
 
 class Hello(Model):

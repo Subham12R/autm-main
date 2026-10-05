@@ -41,6 +41,8 @@ struct DictationPage: View {
             RowDivider()
             option("Style", DictationSettings.Style.allCases, $s.style)
             RowDivider()
+            option("Size", DictationSettings.Size.allCases, $s.size)
+            RowDivider()
             option("Theme", DictationSettings.Theme.allCases, $s.theme)
             RowDivider()
             option("Visibility", DictationSettings.Visibility.allCases, $s.visibility)

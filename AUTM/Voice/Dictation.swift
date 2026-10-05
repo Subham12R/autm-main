@@ -15,6 +15,7 @@ final class DictationSettings {
     enum Display: String, CaseIterable { case active = "Active screen", main = "Main screen" }
     enum Position: String, CaseIterable { case top = "Top", bottom = "Bottom" }
     enum RightSide: String, CaseIterable { case waveform = "Waveform", timer = "Timer" }
+    enum Size: String, CaseIterable { case compact = "Compact", regular = "Regular" }
 
     var enabled: Bool { didSet { save("enabled", enabled) } }
     var mode: Mode { didSet { save("mode", mode.rawValue) } }
@@ -27,10 +28,14 @@ final class DictationSettings {
     var display: Display { didSet { save("display", display.rawValue) } }
     var position: Position { didSet { save("position", position.rawValue) } }
     var rightSide: RightSide { didSet { save("rightSide", rightSide.rawValue) } }
+    var size: Size { didSet { save("size", size.rawValue) } }
     /// Days of history kept: 0 = none, -1 = forever.
     var historyDays: Int { didSet { save("historyDays", historyDays); DictationHistory.shared.prune() } }
-    /// Settings › Dictation is open: the indicator shows as a live preview.
+    /// Settings › Dictation is the page shown, and the Settings window is in front: the indicator
+    /// shows as a live preview. (The window is kept when closed, so the page alone isn't enough.)
     var previewing = false
+    var settingsFront = false
+    var showsPreview: Bool { previewing && settingsFront }
 
     @ObservationIgnored var onChange: (() -> Void)?
 
@@ -50,6 +55,7 @@ final class DictationSettings {
         display = pick("display", Display.active)
         position = pick("position", Position.bottom)
         rightSide = pick("rightSide", RightSide.waveform)
+        size = pick("size", Size.compact)
         historyDays = d.object(forKey: "dictation.historyDays") as? Int ?? 7
     }
 

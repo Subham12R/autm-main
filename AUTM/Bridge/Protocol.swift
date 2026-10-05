@@ -60,6 +60,8 @@ nonisolated enum WidgetKind: String, Codable, Sendable, CaseIterable {
     case batteries
     case prompter
     case clipboard
+    case volume
+    case brightness
 }
 
 nonisolated enum WidgetActionKind: String, Codable, Sendable, CaseIterable {
@@ -260,7 +262,7 @@ nonisolated struct Widget: Codable, Sendable, Equatable {
     var minutes: Double?
     /// Calendar event lasts all day
     var allDay: Bool?
-    /// Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off
+    /// Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off; volume / brightness: 40 (percent), +12 / -12 (by percent), mute / unmute
     var value: String?
 
     enum CodingKeys: String, CodingKey {

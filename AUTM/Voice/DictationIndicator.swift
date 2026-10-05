@@ -7,6 +7,8 @@ import SwiftUI
 final class DictationIndicator {
     private var panel: NSPanel?
     private let size = CGSize(width: 460, height: 90)
+    private let presence = DictationPresence()
+    private var hiding: Task<Void, Never>?
 
     func start() {
         track()
@@ -22,17 +24,31 @@ final class DictationIndicator {
     private func update() {
         let s = DictationSettings.shared
         let live = DictationLive.shared
-        let wanted = s.enabled && (s.previewing || (s.style != .notch &&
+        let wanted = s.enabled && (s.showsPreview || (s.style != .notch &&
             (live.phase != .idle || s.visibility == .always)))
         _ = (s.display, s.position, s.style, s.theme, s.rightSide)       // re-place when these change
         guard wanted else {
-            panel?.orderOut(nil)
+            // play the exit, then take the window away (unless it was wanted again meanwhile)
+            guard presence.visible else { return }
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.9)) { presence.visible = false }
+            hiding?.cancel()
+            hiding = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(380))
+                guard let self, !Task.isCancelled, !self.presence.visible else { return }
+                self.panel?.orderOut(nil)
+            }
             return
         }
+        hiding?.cancel()
         let p = panel ?? makePanel()
         panel = p
-        place(p, settings: s)
+        if !presence.visible { place(p, settings: s) }        // don't jump screens mid-dictation
         p.orderFrontRegardless()
+        if !presence.visible {
+            DispatchQueue.main.async { [presence] in            // after the window is up, so the entry animates
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { presence.visible = true }
+            }
+        }
     }
 
     private func makePanel() -> NSPanel {
@@ -44,7 +60,7 @@ final class DictationIndicator {
         p.ignoresMouseEvents = true
         p.level = .statusBar
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        let host = NSHostingView(rootView: DictationBadge())
+        let host = NSHostingView(rootView: DictationBadge(presence: presence))
         host.sizingOptions = []
         p.contentView = host
         return p
@@ -60,9 +76,17 @@ final class DictationIndicator {
     }
 }
 
+/// Whether the floating indicator is in (drives its entry and exit animation).
+@Observable
+final class DictationPresence {
+    var visible = false
+}
+
 /// The indicator itself (also used as the preview in Settings).
 struct DictationBadge: View {
     var forceStyle: DictationSettings.Style?
+    /// The floating window's; nil in the Settings preview (always shown).
+    var presence: DictationPresence?
     private let s = DictationSettings.shared
     private let live = DictationLive.shared
 
@@ -70,43 +94,51 @@ struct DictationBadge: View {
         let style = forceStyle ?? (s.style == .notch ? .overlay : s.style)
         VStack {
             if s.position == .bottom { Spacer(minLength: 0) }
+            let shown = presence?.visible ?? true
             Group {
                 if style == .indicator { dot } else { pill }
             }
             .environment(\.colorScheme, s.theme == .light ? .light : .dark)
+            // in: grows from its edge with a little bounce; out: shrinks back and fades
+            .scaleEffect(shown ? 1 : 0.6, anchor: s.position == .bottom ? .bottom : .top)
+            .offset(y: shown ? 0 : (s.position == .bottom ? 18 : -18))
+            .opacity(shown ? 1 : 0)
+            .blur(radius: shown ? 0 : 4)
             if s.position == .top { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.spring(duration: 0.3), value: live.phase)
     }
 
-    private var listening: Bool { live.phase == .listening || (live.phase == .idle && s.previewing) }
+    private var small: Bool { s.size == .compact }
+
+    private var listening: Bool { live.phase == .listening || (live.phase == .idle && s.showsPreview) }
 
     private var pill: some View {
         HStack(spacing: 10) {
             status
             Text(caption)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: small ? 11.5 : 13, weight: .medium))
                 .foregroundStyle(ink.opacity(live.text.isEmpty ? 0.6 : 0.95))
                 .lineLimit(1)
                 .truncationMode(.head)                      // the newest words stay visible
-                .frame(maxWidth: 260, alignment: .leading)
+                .frame(maxWidth: small ? 150 : 260, alignment: .leading)
             Spacer(minLength: 0)
-            if s.rightSide == .waveform { Waveform(levels: live.levels, active: listening, ink: ink) }
+            if s.rightSide == .waveform { Waveform(levels: live.levels, active: listening, ink: ink, small: small) }
             else { Elapsed(since: live.started, running: live.phase == .listening, ink: ink) }
         }
-        .padding(.horizontal, 14)
-        .frame(width: 380, height: 40)
+        .padding(.horizontal, small ? 10 : 14)
+        .frame(width: small ? 250 : 380, height: small ? 30 : 40)
         .background(backdrop(Capsule()))
     }
 
     private var dot: some View {
         ZStack {
             Circle().stroke(Color.red.opacity(listening ? 0.25 + live.level * 0.75 : 0), lineWidth: 3)
-                .frame(width: 36, height: 36)
+                .frame(width: small ? 24 : 36, height: small ? 24 : 36)
             status
         }
-        .frame(width: 44, height: 44)
+        .frame(width: small ? 30 : 44, height: small ? 30 : 44)
         .background(backdrop(Circle()))
     }
 
@@ -115,7 +147,7 @@ struct DictationBadge: View {
             ProgressView().controlSize(.small).tint(ink)
         } else {
             Image(systemName: "mic.fill")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: small ? 11 : 13, weight: .semibold))
                 .foregroundStyle(listening ? Color.red : ink.opacity(0.7))
         }
     }
@@ -123,7 +155,7 @@ struct DictationBadge: View {
     private var caption: String {
         if live.phase == .finishing { return s.mindCleanup ? "Cleaning up…" : "Typing…" }
         if !live.text.isEmpty { return live.text }
-        if live.phase == .idle { return s.previewing ? "Dictation preview" : "Dictation ready" }
+        if live.phase == .idle { return s.showsPreview ? "Dictation preview" : "Dictation ready" }
         return "Listening…"
     }
 
@@ -143,12 +175,13 @@ private struct Waveform: View {
     let levels: [Double]
     let active: Bool
     let ink: Color
+    var small = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
-            ForEach(Array(levels.suffix(18).enumerated()), id: \.offset) { _, v in
+            ForEach(Array(levels.suffix(small ? 12 : 18).enumerated()), id: \.offset) { _, v in
                 Capsule().fill(ink.opacity(active ? 0.85 : 0.35))
-                    .frame(width: 2.5, height: max(3, CGFloat(active ? v : 0.1) * 22))
+                    .frame(width: small ? 2 : 2.5, height: max(3, CGFloat(active ? v : 0.1) * (small ? 15 : 22)))
             }
         }
         .frame(height: 24)

@@ -24,6 +24,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var devBoard: NSWindow?
 
     /// The Swift demo drives the notch without Python (debug builds only).
+    /// Rendering snapshots (-AUTMHubSnapshot / -AUTMSettingsSnapshot): never act like a second live
+    /// Autm (no hotkeys, media-key tap, notch panel or indicator) while the real one is running.
+    private static var snapshotting: Bool {
+        let d = UserDefaults.standard
+        return d.string(forKey: "AUTMHubSnapshot") != nil || d.string(forKey: "AUTMSettingsSnapshot") != nil
+    }
+
     private static var uiOnlyDemo: Bool {
         #if DEBUG
         DemoTimeline.isEnabled
@@ -34,7 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        notch.start()
+        let live = !Self.snapshotting
+        if live { notch.start() }
         permissions.startPolling()
         ScreenCapture.clearAll()           // stale captures from a previous run
         Task.detached(priority: .utility) { ScreenCapture.warmUpOCR() }   // eyes ready before they're needed
@@ -78,11 +86,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.hub.skills = { [settingsModel] in settingsModel.info?.skills ?? [] }
         notch.hub.refreshSkills = { [settingsModel] in settingsModel.perform(.refresh) }
         watchingGlow = WatchingGlow(state: notch.state)
-        dictationIndicator.start()
+        if live { dictationIndicator.start() }
         let keys = MediaKeys(state: notch.state)                    // volume / brightness in the notch
         mediaKeys = keys
-        keys.start()
-        permissions.observe { _ in keys.start() }                   // once Accessibility is granted
+        if live {
+            keys.start()
+            permissions.observe { _ in keys.start() }               // once Accessibility is granted
+        }
         bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
         bridge.onSpeak = { [speaker, notch, voiceSettings] text in
             // never over your own voice, and only if you want Autm to talk back
@@ -119,8 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let goLive = { [weak self] in
             guard let self else { return }
             notch.reveal()
-            if !uiOnly { voice.start() }      // ⌥Space only once the notch is live
-            if !uiOnly {
+            if !uiOnly && live { voice.start() }      // ⌥Space only once the notch is live
+            if !uiOnly && live {
                 let center = ShortcutCenter(state: notch.state, hub: notch.hub)
                 center.start()
                 shortcuts = center

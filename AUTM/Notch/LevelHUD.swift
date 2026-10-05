@@ -35,7 +35,7 @@ struct LevelBar: View {
             Spacer(minLength: 0)
         }
         .frame(width: state.restingSize.width, height: state.restingSize.height)
-        .animation(.easeOut(duration: 0.12), value: level.value)
+        .transition(.opacity.combined(with: .offset(y: -6)))
     }
 
     private var symbol: String {
@@ -51,21 +51,36 @@ struct LevelBar: View {
     private struct Track: View {
         let value: Double
         let set: (Double) -> Void
+        @State private var shown = 0.0              // what's drawn: glides to `value`
+        @State private var dragging = false
 
         var body: some View {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(.white.opacity(0.18))
-                    Capsule().fill(.white).frame(width: max(6, g.size.width * value))
+                    Capsule().fill(.white).frame(width: max(6, g.size.width * shown))
                 }
-                .frame(height: 6)
+                .frame(height: dragging ? 8 : 6)
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0).onChanged { d in
-                    set(Double(d.location.x / max(1, g.size.width)))
-                })
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { d in
+                        dragging = true
+                        let v = max(0, min(1, Double(d.location.x / max(1, g.size.width))))
+                        shown = v                                     // follows the finger exactly
+                        set(v)
+                    }
+                    .onEnded { _ in dragging = false })
             }
             .frame(height: 22)
+            .animation(.spring(response: 0.22, dampingFraction: 0.9), value: dragging)
+            .onAppear {
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { shown = value }   // fills in as it opens
+            }
+            .onChange(of: value) { _, v in
+                guard !dragging else { return }
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.86)) { shown = v }      // key presses glide
+            }
         }
     }
 

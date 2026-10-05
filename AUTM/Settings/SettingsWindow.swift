@@ -39,4 +39,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
+
+    // the dictation indicator's preview shows only while Settings is in front
+    func windowDidBecomeKey(_ notification: Notification) { DictationSettings.shared.settingsFront = true }
+    func windowDidResignKey(_ notification: Notification) { DictationSettings.shared.settingsFront = false }
+    func windowWillClose(_ notification: Notification) { DictationSettings.shared.settingsFront = false }
 }

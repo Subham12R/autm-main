@@ -56,6 +56,10 @@ struct ShortcutRecorder: View {
         .onDisappear(perform: stop)
     }
 
+    private static let functionKeys: Set<UInt32> = Set([kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8,
+                                                         kVK_F9, kVK_F10, kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15,
+                                                         kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20].map { UInt32($0) })
+
     private func toggle() { recording ? stop() : start() }
 
     private func start() {
@@ -84,8 +88,8 @@ struct ShortcutRecorder: View {
             stop()
             return
         }
-        let isFKey = (UInt32(kVK_F1)...UInt32(kVK_F20)).contains(code) || [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
-                     kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12].map { UInt32($0) }.contains(code)
+        // F-key codes aren't in order (F1 is 122, F20 is 90), so a list, never a range
+        let isFKey = Self.functionKeys.contains(code)
         guard mods != 0 || isFKey else {
             warning = "Add ⌥, ⌃, ⇧ or ⌘ (plain keys would fire while you type)"
             return

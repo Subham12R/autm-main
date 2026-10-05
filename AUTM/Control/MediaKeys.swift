@@ -23,6 +23,41 @@ final class MediaKeys {
         Self.current = self
     }
 
+    // MARK: From Autm ("turn the volume down", "brightness 40%")
+
+    /// `value`: "40" (percent), "+12" / "-12" (by percent), "mute" / "unmute". Applies it with
+    /// Autm's own control and shows the bar; ok = false when this output / display isn't one Autm
+    /// controls (the backend then does it the macOS way).
+    func command(_ kind: NotchState.LevelHUD.Kind, _ value: String) -> (ok: Bool, summary: String) {
+        let v = value.trimmingCharacters(in: .whitespaces).lowercased()
+        switch kind {
+        case .volume:
+            guard SystemVolume.available else { return (false, "This output's volume is controlled by macOS") }
+            if v == "mute" || v == "unmute" {
+                SystemVolume.muted = v == "mute"
+                show(.init(kind: .volume, value: Double(SystemVolume.level ?? 0), muted: SystemVolume.muted,
+                           micMuted: SystemVolume.micMuted))
+                return (true, v == "mute" ? "Muted" : "Unmuted")
+            }
+            guard let target = Self.target(v, current: Double(SystemVolume.level ?? 0.5)) else { return (false, "How loud?") }
+            set(.volume, to: target)
+            return (true, "Volume \(Int((target * 100).rounded()))%")
+        case .brightness:
+            guard Brightness.available else { return (false, "This display's brightness is controlled by macOS") }
+            guard let target = Self.target(v, current: Double(Brightness.level ?? 0.5)) else { return (false, "How bright?") }
+            set(.brightness, to: target)
+            return (true, "Brightness \(Int((target * 100).rounded()))%")
+        }
+    }
+
+    private static func target(_ v: String, current: Double) -> Double? {
+        let digits = v.trimmingCharacters(in: CharacterSet(charactersIn: "+-% "))
+        guard let n = Double(digits) else { return nil }
+        if v.hasPrefix("+") { return min(1, current + n / 100) }
+        if v.hasPrefix("-") { return max(0, current - n / 100) }
+        return max(0, min(1, n / 100))
+    }
+
     // MARK: From the bar (drag, buttons)
 
     func set(_ kind: NotchState.LevelHUD.Kind, to value: Double) {

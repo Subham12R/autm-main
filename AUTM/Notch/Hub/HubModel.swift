@@ -174,6 +174,13 @@ final class HubModel {
 
     /// `widget` from the backend: show a tab, or change something in it, and answer in one line.
     func handle(_ w: Widget) async -> WidgetResult {
+        if w.widget == .volume || w.widget == .brightness {         // Autm's own control, its bar in the notch
+            guard let keys = MediaKeys.current, MediaKeys.enabled else {
+                return WidgetResult(ok: false, summary: "Volume and brightness in the notch are off")
+            }
+            let r = keys.command(w.widget == .volume ? .volume : .brightness, w.value ?? "")
+            return WidgetResult(ok: r.ok, summary: r.summary)
+        }
         if w.widget == .clipboard {                               // no tab: answered in words
             if w.action == .set {
                 guard let item = clipboard.restore(Int(w.seconds ?? 2)) else { return WidgetResult(ok: false, summary: "I don't have that many copies") }

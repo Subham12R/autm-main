@@ -379,7 +379,9 @@
         "coding",
         "batteries",
         "prompter",
-        "clipboard"
+        "clipboard",
+        "volume",
+        "brightness"
       ]
     },
     "WidgetActionKind": {
@@ -713,7 +715,7 @@
         },
         "value": {
           "type": "string",
-          "description": "Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off"
+          "description": "Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off; volume / brightness: 40 (percent), +12 / -12 (by percent), mute / unmute"
         }
       }
     },
