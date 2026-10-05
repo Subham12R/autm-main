@@ -50,6 +50,16 @@ final class NowPlayingStore {
     @ObservationIgnored private var lyricsKey = ""
     private(set) var shuffle = false
     private(set) var looping = false
+    /// The song is a favourite (Music only; Spotify keeps Likes to itself).
+    private(set) var favorited = false
+    /// What plays next (Music: the rest of the playlist; Spotify doesn't share its queue).
+    private(set) var upNext: [QueueItem] = []
+
+    struct QueueItem: Identifiable, Equatable {
+        let id: String                   // the track's persistent ID
+        let title: String
+        let artist: String
+    }
     /// Position at `positionAt`; use `position(at:)` for "now".
     private(set) var position: TimeInterval = 0
     private(set) var positionAt = Date.now
@@ -105,6 +115,54 @@ final class NowPlayingStore {
         looping.toggle()
         let set = p == .spotify ? "set repeating to \(looping)" : "set song repeat to \(looping ? "all" : "off")"
         run("tell application \"\(p.scriptName)\" to \(set)") { _ in }
+    }
+
+    var canFavorite: Bool { track?.source == .music }
+    var hasQueue: Bool { track?.source == .music }
+
+    func toggleFavorite() {
+        guard track?.source == .music else { return }
+        favorited.toggle()
+        run("tell application \"Music\" to set favorited of current track to \(favorited)") { _ in }
+    }
+
+    /// The next few songs of the playlist Music is playing.
+    func loadQueue() {
+        guard track?.source == .music else { upNext = []; return }
+        run("""
+            tell application "Music"
+                set out to {}
+                try
+                    set pl to current playlist
+                    set i to index of current track
+                    set n to count of tracks of pl
+                    set last to i + 8
+                    if last > n then set last to n
+                    repeat with k from (i + 1) to last
+                        set t to track k of pl
+                        set end of out to {persistent ID of t, name of t, artist of t}
+                    end repeat
+                end try
+                return out
+            end tell
+            """) { [weak self] d in
+            guard let self, let d else { return }
+            var items: [QueueItem] = []
+            for i in stride(from: 1, through: min(d.numberOfItems, 8), by: 1) {
+                guard let row = d.atIndex(i), row.numberOfItems >= 3 else { continue }
+                items.append(QueueItem(id: row.atIndex(1)?.stringValue ?? "\(i)", title: row.atIndex(2)?.stringValue ?? "",
+                                       artist: row.atIndex(3)?.stringValue ?? ""))
+            }
+            self.upNext = items
+        }
+    }
+
+    /// Jump to a song in Up Next.
+    func play(_ item: QueueItem) {
+        run("tell application \"Music\" to play (first track of current playlist whose persistent ID is \"\(item.id)\")") { [weak self] _ in
+            self?.refresh(prefer: .music)
+            self?.loadQueue()
+        }
     }
 
     private func command(_ verb: String) {
@@ -189,7 +247,7 @@ final class NowPlayingStore {
         tell application "\(p.scriptName)"
           if player state is stopped then return {"stopped"}
           set t to current track
-          return {player state as text, name of t, artist of t, album of t, \(duration), player position, \(art), \(p == .spotify ? "shuffling, repeating" : "shuffle enabled, (song repeat is not off)")}
+          return {player state as text, name of t, artist of t, album of t, \(duration), player position, \(art), \(p == .spotify ? "shuffling, repeating, false" : "shuffle enabled, (song repeat is not off), favorited of t")}
         end tell
         """
     }
@@ -205,7 +263,8 @@ final class NowPlayingStore {
                          album: d.atIndex(4)?.stringValue ?? "",
                          duration: d.atIndex(5)?.doubleValue ?? 0,
                          source: p)
-        if next != track {
+        let changed = next != track
+        if changed {
             track = next
             loadLyrics(next)
         }
@@ -215,7 +274,9 @@ final class NowPlayingStore {
         if d.numberOfItems >= 9 {
             shuffle = d.atIndex(8)?.booleanValue ?? false
             looping = d.atIndex(9)?.booleanValue ?? false
+            favorited = d.atIndex(10)?.booleanValue ?? false
         }
+        if changed { if p == .music { loadQueue() } else { upNext = [] } }
         loadArtwork(next, url: d.atIndex(7)?.stringValue)
     }
 

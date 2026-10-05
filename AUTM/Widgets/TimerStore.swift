@@ -186,7 +186,7 @@ final class TimerStore {
                 if !done.isEmpty {
                     self.timers.removeAll { t in done.contains { $0.id == t.id } }
                     for t in done {
-                        NSSound(named: "Glass")?.play()
+                        if UserDefaults.standard.object(forKey: "AUTMTimerSound") as? Bool ?? true { NSSound(named: "Glass")?.play() }
                         self.onFinish?(t)
                         if t.isPomodoro { self.advancePomodoro() }
                         else if let rest = t.breakAfter { self.start(seconds: rest, label: "Break") }

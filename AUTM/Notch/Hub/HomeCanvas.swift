@@ -1,0 +1,580 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A card you can put on Home. Each one is a small view of a store the hub already keeps.
+enum HomeCard: String, CaseIterable, Identifiable, Codable {
+    case agent, today, nowPlaying, focus, weather, system, clipboard, shelf, usage, highAlert
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .agent: "Autm"
+        case .today: "Calendar"
+        case .nowPlaying: "Now Playing"
+        case .focus: "Focus"
+        case .weather: "Weather"
+        case .system: "System"
+        case .clipboard: "Clipboard"
+        case .shelf: "File Tray"
+        case .usage: "AI Usage"
+        case .highAlert: "High Alert"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .agent: "sparkle"
+        case .today: "calendar"
+        case .nowPlaying: "music.note"
+        case .focus: "timer"
+        case .weather: "cloud.sun.fill"
+        case .system: "gauge.with.dots.needle.33percent"
+        case .clipboard: "doc.on.clipboard"
+        case .shelf: "tray.full.fill"
+        case .usage: "chart.pie.fill"
+        case .highAlert: "cup.and.saucer.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .agent: Color(red: 0.45, green: 0.5, blue: 1.0)
+        case .today: Color(red: 1.0, green: 0.3, blue: 0.3)
+        case .nowPlaying: Color(red: 1.0, green: 0.28, blue: 0.42)
+        case .focus: Color(red: 1.0, green: 0.6, blue: 0.15)
+        case .weather: Color(red: 0.25, green: 0.6, blue: 1.0)
+        case .system: Color(red: 0.4, green: 0.8, blue: 0.5)
+        case .clipboard: Color(red: 0.3, green: 0.62, blue: 1.0)
+        case .shelf: Color(red: 0.35, green: 0.55, blue: 1.0)
+        case .usage: Color(red: 0.6, green: 0.45, blue: 1.0)
+        case .highAlert: Color(red: 0.95, green: 0.6, blue: 0.2)
+        }
+    }
+
+    /// Cards that need the whole width to read well.
+    var wide: Bool { self == .nowPlaying || self == .usage }
+
+    static let `default`: [HomeCard] = [.agent, .today, .nowPlaying]
+    static let maxOnHome = 3
+}
+
+/// Which cards are on Home, in order. Saved in UserDefaults.
+@Observable
+final class HomeLayout {
+    var cards: [HomeCard] { didSet { UserDefaults.standard.set(cards.map(\.rawValue), forKey: Self.key) } }
+    private static let key = "AUTMHomeCards"
+
+    init() {
+        let saved = (UserDefaults.standard.stringArray(forKey: Self.key) ?? []).compactMap(HomeCard.init(rawValue:))
+        cards = saved.isEmpty ? HomeCard.default : saved
+    }
+}
+
+/// Home: your cards side by side. The pencil in the header turns on editing: each card gets a dashed
+/// outline and a − to take it off, a row of every card sits below to add one, cards drag to reorder,
+/// and ✕ / ✓ cancel or keep the change.
+struct HomeCanvas: View {
+    let state: NotchState
+    let hub: HubModel
+    @State private var draft: [HomeCard] = []
+    @State private var dragging: HomeCard?
+
+    private var layout: HomeLayout { hub.home }
+    private var editing: Bool { state.editingHome }
+
+    var body: some View {
+        let cards = editing ? draft : layout.cards
+        VStack(spacing: 10) {
+            if cards.isEmpty {
+                HomeWidget(state: state, hub: hub)
+            } else {
+                HStack(spacing: 12) {
+                    ForEach(cards) { card in
+                        cell(card)
+                            .frame(maxWidth: card.wide && cards.count > 1 ? .infinity : nil)
+                            .layoutPriority(card.wide ? 1 : 0)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scaleEffect(editing ? 0.84 : 1, anchor: .top)
+            }
+            if editing {
+                palette
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: editing)
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: draft)
+        .onChange(of: editing, initial: true) { _, on in if on { draft = layout.cards } }
+    }
+
+    @ViewBuilder private func cell(_ card: HomeCard) -> some View {
+        let content = HomeCardView(card: card, state: state, hub: hub)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(!editing)
+        if editing {
+            content
+                .padding(8)
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(.white.opacity(dragging == card ? 0.7 : 0.45), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5])))
+                .overlay(alignment: .topTrailing) {
+                    Button { draft.removeAll { $0 == card } } label: {
+                        Image(systemName: "minus")
+                            .font(.system(size: 10, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(Circle().fill(Color(red: 0.75, green: 0.18, blue: 0.2)))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .offset(x: 7, y: -7)
+                    .help("Take \(card.title) off Home")
+                }
+                .contentShape(Rectangle())
+                .onDrag {
+                    dragging = card
+                    return NSItemProvider(object: card.rawValue as NSString)
+                }
+                .onDrop(of: [.plainText], delegate: Reorder(card: card, draft: $draft, dragging: $dragging))
+                .transition(.scale(scale: 0.8).combined(with: .opacity))
+        } else {
+            content
+        }
+    }
+
+    /// Every card as a tile (a check on the ones on Home), then cancel and keep.
+    private var palette: some View {
+        HStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(HomeCard.allCases) { card in
+                        let on = draft.contains(card)
+                        Button { toggle(card) } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: card.symbol)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 38, height: 38)
+                                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .fill(LinearGradient(colors: [card.tint, card.tint.blend(.black, 0.35)],
+                                                             startPoint: .top, endPoint: .bottom)))
+                                    .overlay(alignment: .bottomTrailing) {
+                                        if on {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundStyle(.white, Color(red: 0.2, green: 0.5, blue: 1.0))
+                                                .offset(x: 4, y: 4)
+                                        }
+                                    }
+                                    .opacity(on ? 0.6 : 1)
+                                Text(card.title)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(on ? Glass.muted : Glass.text)
+                                    .lineLimit(1)
+                                    .frame(width: 54)
+                            }
+                        }
+                        .buttonStyle(PressableStyle())
+                        .help(on ? "Remove \(card.title)" : "Add \(card.title)")
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            Spacer(minLength: 4)
+            Button { state.editingHome = false } label: {
+                Image(systemName: "xmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 34, height: 34).background(Circle().fill(.white.opacity(0.12)))
+            }
+            .buttonStyle(PressableStyle()).help("Cancel")
+            Button {
+                layout.cards = draft
+                state.editingHome = false
+            } label: {
+                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 34, height: 34).background(Circle().fill(Color(red: 0.2, green: 0.5, blue: 1.0)))
+            }
+            .buttonStyle(PressableStyle()).help("Keep")
+        }
+        .frame(height: 60)
+    }
+
+    private func toggle(_ card: HomeCard) {
+        if let i = draft.firstIndex(of: card) {
+            draft.remove(at: i)
+        } else {
+            if draft.count >= HomeCard.maxOnHome { draft.removeFirst() }
+            draft.append(card)
+        }
+    }
+
+    /// Dragging one card over another swaps their places.
+    private struct Reorder: DropDelegate {
+        let card: HomeCard
+        @Binding var draft: [HomeCard]
+        @Binding var dragging: HomeCard?
+
+        func dropEntered(info: DropInfo) {
+            guard let d = dragging, d != card, let from = draft.firstIndex(of: d), let to = draft.firstIndex(of: card) else { return }
+            draft.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+
+        func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+        func performDrop(info: DropInfo) -> Bool {
+            dragging = nil
+            return true
+        }
+    }
+}
+
+// MARK: The cards
+
+struct HomeCardView: View {
+    let card: HomeCard
+    let state: NotchState
+    let hub: HubModel
+
+    var body: some View {
+        switch card {
+        case .agent: AgentCard(state: state)
+        case .today: DayStrip(state: state, hub: hub)
+        case .nowPlaying: MusicRow(state: state, hub: hub)
+        case .focus: FocusCard(timers: hub.timers)
+        case .weather: WeatherCard(store: hub.weather, settings: hub.settings)
+        case .system: SystemCard(store: hub.system)
+        case .clipboard: ClipboardCard(store: hub.clipboard)
+        case .shelf: ShelfCard(store: hub.shelf) { state.tab = .shelf; hub.activate(.shelf) }
+        case .usage: UsageRingsCard(store: hub.usage)
+        case .highAlert: HighAlertCard()
+        }
+    }
+}
+
+/// The orb, a hello and what it's up to.
+private struct AgentCard: View {
+    let state: NotchState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            BlobView(size: 58, state: state.blob, level: state.micLevel)
+                .frame(width: 62, height: 62, alignment: .leading)
+            Text("Hi, \(HomeWidget.firstName)")
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.6)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            TimelineView(.periodic(from: .now, by: 6)) { ctx in
+                let line = state.headline(at: ctx.date)
+                Text(line)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(Glass.muted)
+                    .lineLimit(2)
+                    .id(line)
+                    .transition(.opacity)
+                    .animation(Theme.textSwap, value: line)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A running timer with pause and stop; else Focus / Break and three quick starts.
+private struct FocusCard: View {
+    let timers: TimerStore
+    @State private var breakMode = false
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            VStack(alignment: .leading, spacing: 10) {
+                if let t = timers.timers.first {
+                    HStack(spacing: 10) {
+                        CircleButton(symbol: t.isPaused ? "play.fill" : "pause.fill", tint: Glass.amber) { timers.togglePause(t.id) }
+                        CircleButton(symbol: "xmark", tint: .white) { timers.cancel(t.id) }
+                    }
+                    Spacer(minLength: 0)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(t.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Glass.amber.opacity(0.85))
+                            .lineLimit(1)
+                        Text(TimerStore.format(t.remaining(at: ctx.date)))
+                            .font(.system(size: 34, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Glass.amber)
+                            .contentTransition(.numericText(countsDown: true))
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        Chip(title: "Focus", on: !breakMode) { breakMode = false }
+                        Chip(title: "Break", on: breakMode) { breakMode = true }
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        ForEach(breakMode ? [5, 10, 15] : [15, 25, 45], id: \.self) { m in
+                            Button { timers.start(seconds: Double(m) * 60, label: breakMode ? "Break" : "Focus") } label: {
+                                Text("\(m)m")
+                                    .font(.system(size: 14, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(Glass.amber)
+                                    .frame(width: 50, height: 34)
+                                    .background(Capsule().fill(Glass.amber.opacity(0.16)))
+                            }
+                            .buttonStyle(PressableStyle())
+                        }
+                    }
+                }
+            }
+            .animation(.smooth, value: timers.timers.first?.remaining(at: ctx.date))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct Chip: View {
+    let title: String
+    let on: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12.5, weight: .bold))
+                .foregroundStyle(on ? Glass.amber : .white.opacity(0.6))
+                .padding(.horizontal, 12).frame(height: 26)
+                .background(Capsule().fill(on ? Glass.amber.opacity(0.22) : .white.opacity(0.08)))
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+/// A round control in the card style (pause, stop).
+struct CircleButton: View {
+    let symbol: String
+    var tint: Color = .white
+    var size: CGFloat = 36
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.38, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: size, height: size)
+                .background(Circle().fill(tint.opacity(tint == .white ? 0.12 : 0.22)))
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+private struct WeatherCard: View {
+    let store: WeatherStore
+    let settings: HubSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let now = store.now {
+                HStack(spacing: 8) {
+                    Image(systemName: WeatherStore.symbol(now.code, day: now.isDay))
+                        .symbolRenderingMode(.multicolor)
+                        .font(.system(size: 26))
+                    Text(now.city).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Glass.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Text("\(Int(now.temperature.rounded()))°")
+                    .font(.system(size: 44, weight: .bold).monospacedDigit())
+                    .tracking(-1.5)
+                    .foregroundStyle(.white)
+                if let d = now.days.first {
+                    Text("\(WeatherStore.describe(now.code)) · H \(Int(d.high.rounded()))° L \(Int(d.low.rounded()))°")
+                        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted).lineLimit(1)
+                }
+            } else {
+                Image(systemName: "cloud.sun").font(.system(size: 26)).foregroundStyle(Glass.faint)
+                Text("Weather").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .task { await store.refreshIfNeeded() }
+    }
+}
+
+private struct SystemCard: View {
+    let store: SystemStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            bar("CPU", store.cpu, "cpu")
+            bar("Memory", Double(store.memoryUsed) / Double(max(1, store.memoryTotal)), "memorychip")
+            if let b = store.battery {
+                bar(b.charging ? "Charging" : "Battery", Double(b.percent) / 100, b.charging ? "bolt.fill" : "battery.75percent")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .onAppear { store.sample() }
+    }
+
+    private func bar(_ title: String, _ value: Double, _ symbol: String) -> some View {
+        let v = min(1, max(0, value))
+        return ZStack(alignment: .leading) {
+            Capsule().fill(.white.opacity(0.08))
+            GeometryReader { g in
+                Capsule().fill(.white.opacity(0.28)).frame(width: max(30, g.size.width * v))
+            }
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 10.5, weight: .semibold))
+                Text(title).font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text("\(Int(v * 100))%").font(.system(size: 12, weight: .bold).monospacedDigit())
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 10)
+        }
+        .frame(height: 28)
+    }
+}
+
+private struct ClipboardCard: View {
+    let store: ClipboardStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Clipboard", systemImage: "doc.on.clipboard")
+                .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Glass.muted)
+            if store.items.isEmpty {
+                Text("Copy something and it shows up here").font(.system(size: 12.5)).foregroundStyle(Glass.faint)
+            }
+            ForEach(store.items.prefix(3)) { item in
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(item.text, forType: .string)
+                } label: {
+                    Text(item.text.replacingOccurrences(of: "\n", with: " "))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.07)))
+                }
+                .buttonStyle(PressableStyle())
+                .help("Copy again")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct ShelfCard: View {
+    let store: ShelfStore
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: -10) {
+                    ForEach(store.items.prefix(4)) { item in
+                        Group {
+                            if let url = item.url, item.kind == .file {
+                                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable()
+                            } else {
+                                Image(systemName: item.kind == .link ? "link" : "text.alignleft")
+                                    .font(.system(size: 16)).foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.1)))
+                            }
+                        }
+                        .frame(width: 40, height: 40)
+                    }
+                    if store.items.isEmpty {
+                        Image(systemName: "tray.and.arrow.down")
+                            .font(.system(size: 26, weight: .medium)).foregroundStyle(Glass.faint)
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(store.items.isEmpty ? "Drop files on the notch" : "\(store.items.count) on your shelf")
+                    .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Each coding agent's plan as a ring: how much is left.
+struct UsageRingsCard: View {
+    let store: UsageStore
+
+    var body: some View {
+        HStack(spacing: 18) {
+            ForEach(store.providers) { p in
+                let used = p.limits.map(\.used).max()
+                VStack(spacing: 5) {
+                    ZStack {
+                        Circle().stroke(.white.opacity(0.1), lineWidth: 5)
+                        Circle().trim(from: 0, to: 1 - (used ?? 0))
+                            .stroke(Self.color(p.id), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        BrandMark(id: p.id).frame(width: 22, height: 22)
+                    }
+                    .frame(width: 52, height: 52)
+                    Text(p.name).font(.system(size: 11.5, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                    Text(used.map { "\(Int(((1 - $0) * 100).rounded()))% left" } ?? "\(Self.short(p.todayTokens)) today")
+                        .font(.system(size: 10.5, weight: .medium).monospacedDigit()).foregroundStyle(Glass.muted)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task { await store.refreshIfNeeded() }
+    }
+
+    static func color(_ id: String) -> Color {
+        switch id {
+        case "claude": Color(red: 0.95, green: 0.55, blue: 0.3)
+        case "codex": Color(red: 0.35, green: 0.6, blue: 1.0)
+        case "cursor": Color(white: 0.75)
+        case "antigravity": Color(red: 0.45, green: 0.6, blue: 1.0)
+        default: Color(red: 0.6, green: 0.45, blue: 1.0)
+        }
+    }
+
+    static func short(_ n: Int) -> String {
+        n >= 1_000_000 ? String(format: "%.1fM", Double(n) / 1e6) : n >= 1000 ? "\(n / 1000)K" : "\(n)"
+    }
+}
+
+/// Keep the Mac awake: a big cup, on/off, and how long.
+private struct HighAlertCard: View {
+    @State private var awake = KeepAwake.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { ctx in
+            VStack(alignment: .leading, spacing: 8) {
+                Button { awake.toggle() } label: {
+                    Image(systemName: awake.isOn ? "cup.and.saucer.fill" : "cup.and.saucer")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(awake.isOn ? Glass.amber : .white.opacity(0.7))
+                        .frame(width: 46, height: 46)
+                        .background(Circle().fill(awake.isOn ? Glass.amber.opacity(0.2) : .white.opacity(0.08)))
+                        .overlay(Circle().strokeBorder(awake.isOn ? Glass.amber.opacity(0.7) : .clear, lineWidth: 2))
+                }
+                .buttonStyle(PressableStyle())
+                Spacer(minLength: 0)
+                Text(awake.isOn ? "Staying awake" : "High Alert")
+                    .font(.system(size: 13.5, weight: .bold)).foregroundStyle(.white)
+                HStack(spacing: 6) {
+                    ForEach(KeepAwake.presets, id: \.0) { name, seconds in
+                        Button { awake.start(for: seconds) } label: {
+                            Text(name).font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 8).frame(height: 22)
+                                .background(Capsule().fill(.white.opacity(0.09)))
+                        }
+                        .buttonStyle(PressableStyle())
+                    }
+                }
+                if let left = awake.remainingText(at: ctx.date), awake.until != .distantFuture {
+                    Text("\(left) left").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Glass.muted)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+    }
+}

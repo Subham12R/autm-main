@@ -69,6 +69,8 @@ final class NotchController {
             MainActor.assumeIsolated { self?.placePanel() }   // delivered on .main
         }
 
+        watchAppearance()
+
         #if DEBUG
         if DemoTimeline.isEnabled {
             demo = Task { [feed] in await DemoTimeline.run(feed) }
@@ -81,14 +83,36 @@ final class NotchController {
         let screen = NSScreen.screens.first { $0.safeAreaInsets.top > 0 }
             ?? NSScreen.main ?? NSScreen.screens[0]
         let notch = screen.notchSize ?? Theme.fallbackNotch
+        let floating = Appearance.shared.mode == .floating
         state.hasHardwareNotch = screen.notchSize != nil
-        state.collapsedSize = CGSize(width: notch.width + 2 * Theme.wing, height: notch.height)
+        state.floating = floating
+        if floating {                                          // an island under the menu bar
+            let menuBar = screen.frame.maxY - screen.visibleFrame.maxY
+            state.topInset = max(menuBar, notch.height) + Theme.floatGap
+            state.collapsedSize = CGSize(width: Theme.floatingNotch.width + 2 * Theme.wing, height: Theme.floatingNotch.height)
+        } else {
+            state.topInset = 0
+            state.collapsedSize = CGSize(width: notch.width + 2 * Theme.wing, height: notch.height)
+        }
 
         panel.setFrame(CGRect(x: screen.frame.midX - Theme.panelSize.width / 2,
                               y: screen.frame.maxY - Theme.panelSize.height,
                               width: Theme.panelSize.width,
                               height: Theme.panelSize.height),
                        display: true)
+    }
+
+    /// Notch or floating island: re-place it when that changes in Settings.
+    private func watchAppearance() {
+        withObservationTracking {
+            _ = Appearance.shared.mode
+        } onChange: { [weak self] in
+            let controller = self           // a let, so the hop to the main actor captures no var
+            Task { @MainActor in
+                controller?.placePanel()
+                controller?.watchAppearance()
+            }
+        }
     }
 
     /// Bring the notch to life (after onboarding). A short beat first so it reads as an entrance.
@@ -105,9 +129,10 @@ final class NotchController {
         let m = NSEvent.mouseLocation
         let f = panel.frame
         let size = state.expanded ? state.expandedSize : state.restingSize
+        let below = state.showsCapsule ? Theme.capsuleGap + Theme.capsuleHeight : 0     // the tab capsule
         let rect = CGRect(x: f.midX - size.width / 2,
-                          y: f.maxY - size.height,
-                          width: size.width, height: size.height)
+                          y: f.maxY - state.topInset - size.height - below,
+                          width: size.width, height: size.height + below)
             .insetBy(dx: -Theme.hoverTolerance, dy: -Theme.hoverTolerance)   // also covers the top pixel row
 
         let inside = rect.contains(m)

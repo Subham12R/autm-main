@@ -42,7 +42,22 @@ final class HubSettings {
         didSet { UserDefaults.standard.set(lyrics, forKey: Self.lyricsKey) }
     }
 
-    var tabs: [WidgetID] { WidgetID.tabs.filter { $0 == .home || !hiddenTabs.contains($0) } }
+    /// Your own order for the tabs (Settings › Notch › Widgets); tabs not in it keep their place after it.
+    var tabOrder: [WidgetID] {
+        didSet { UserDefaults.standard.set(tabOrder.map(\.rawValue), forKey: Self.orderKey) }
+    }
+
+    var tabs: [WidgetID] {
+        if Appearance.shared.layout == .droppy { return WidgetID.droppyTabs }
+        let shown = WidgetID.tabs.filter { $0 == .home || !hiddenTabs.contains($0) }
+        let ordered = tabOrder.filter(shown.contains)
+        return ordered + shown.filter { !ordered.contains($0) }
+    }
+
+    /// Everything in the Grid tab: every widget but Home and the ones in the bar.
+    var gridTabs: [WidgetID] {
+        WidgetID.tabs.filter { !WidgetID.droppyTabs.contains($0) && !hiddenTabs.contains($0) }
+    }
 
     private static let hiddenKey = "AUTMHubHiddenTabs"
     private static let cityKey = "AUTMWeatherCity"
@@ -53,6 +68,7 @@ final class HubSettings {
     private static let leadKey = "AUTMMeetingLead"
     private static let tintKey = "AUTMArtworkTint"
     private static let lyricsKey = "AUTMLyrics"
+    private static let orderKey = "AUTMHubTabOrder"
 
     init() {
         let d = UserDefaults.standard
@@ -66,5 +82,6 @@ final class HubSettings {
         meetingLead = d.object(forKey: Self.leadKey) as? Int ?? 10
         artworkTint = d.object(forKey: Self.tintKey) as? Bool ?? true
         lyrics = d.object(forKey: Self.lyricsKey) as? Bool ?? true
+        tabOrder = (d.stringArray(forKey: Self.orderKey) ?? []).compactMap(WidgetID.init(rawValue:))
     }
 }

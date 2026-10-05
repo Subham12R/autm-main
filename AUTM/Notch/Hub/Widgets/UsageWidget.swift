@@ -143,9 +143,20 @@ struct BrandMark: View {
         return out
     }()
 
+    /// Tools without a logo file use their app's own icon (Cursor, Antigravity).
+    private static func appIcon(_ id: String) -> NSImage? {
+        let names = ["cursor": "Cursor", "antigravity": "Antigravity"]
+        guard let name = names[id] else { return nil }
+        let path = "/Applications/\(name).app"
+        guard FileManager.default.fileExists(atPath: path) else { return nil }
+        return NSWorkspace.shared.icon(forFile: path)
+    }
+
     var body: some View {
         if let img = Self.cache[id] {
             Image(nsImage: img).resizable().scaledToFit().foregroundStyle(.white)
+        } else if let icon = Self.appIcon(id) {
+            Image(nsImage: icon).resizable().scaledToFit()
         } else {
             Image(systemName: "sparkles").resizable().scaledToFit().foregroundStyle(Glass.muted)
         }

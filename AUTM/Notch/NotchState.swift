@@ -10,15 +10,25 @@ final class NotchState {
     /// Open while hovered, peeking, talking to it, waiting for your approval, or showing a widget.
     var expanded: Bool {
         // hovering the volume / brightness bar keeps it a bar instead of opening the notch
-        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown)
+        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown || editingHome)
     }
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
     var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
-    var expandedSize: CGSize { hasPrompt ? Theme.confirmSize : showsHub ? Theme.hubSize : Theme.expandedSize }
+    var expandedSize: CGSize {
+        hasPrompt ? Theme.confirmSize : showsHub ? CGSize(width: Theme.hubSize.width, height: hubHeight) : Theme.expandedSize
+    }
+    /// The hub's own height: shorter when its tabs float in a capsule below it.
+    var hubHeight: CGFloat { Theme.hubSize.height - (Appearance.shared.tabBar == .floating ? Theme.tabBand : 0) }
+    /// The floating tab capsule shows under the open hub.
+    var showsCapsule: Bool { expanded && showsHub && Appearance.shared.tabBar == .floating && !capsuleHidden }
+    /// The teleprompter reading: everything goes to the script, no tabs.
+    var capsuleHidden = false
 
     // hub (widgets)
     var tab: WidgetID = .home
+    /// Editing Home's cards (stays open until ✕ or ✓).
+    var editingHome = false
     /// Pin button in the hub header: stays open until unpinned.
     var hubPinned = false
     /// Laya opened a widget ("what's the weather"); closes on its own.
@@ -52,15 +62,29 @@ final class NotchState {
     static let hudRow: CGFloat = 38            // and a row taller, for the bar and its buttons
     /// The closed notch's size right now: a little bigger while the volume / brightness bar shows.
     var restingSize: CGSize {
-        level == nil ? collapsedSize
-            : CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height + Self.hudRow)
+        if level != nil {
+            return CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height + Self.hudRow)
+        }
+        if showsBanner {                                   // a two-line moment: VPN, a drive, the battery
+            return CGSize(width: max(collapsedSize.width + 150, 420), height: bannerTop + Self.bannerRow)
+        }
+        return collapsedSize
     }
+    static let bannerRow: CGFloat = 58
+    /// A banner shows in the closed notch (never over the volume bar or the open notch).
+    var showsBanner: Bool { ActivityCenter.shared.banner != nil && level == nil && !expanded && revealed }
+    /// Where a banner's row starts: under the hardware notch, or at the island's top.
+    var bannerTop: CGFloat { floating ? 0 : collapsedSize.height }
     var hasHardwareNotch = false
+    /// A free-standing island below the menu bar (Settings › Appearance) instead of the notch itself.
+    var floating = false
+    /// How far below the screen's top edge the notch starts (the menu bar and a gap, when floating).
+    var topInset: CGFloat = 0
 
     /// Before the reveal: exactly the hardware notch (invisible), or the pill itself on
     /// screens without one (it's slid up out of view instead).
     var hiddenSize: CGSize {
-        hasHardwareNotch
+        hasHardwareNotch && !floating
             ? CGSize(width: collapsedSize.width - 2 * Theme.wing, height: collapsedSize.height)
             : collapsedSize
     }

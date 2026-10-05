@@ -3,11 +3,19 @@ import SwiftUI
 /// Timers: plain countdowns, or a Pomodoro (focus, break, rounds). A switch picks which.
 struct TimersWidget: View {
     let store: TimerStore
-    @State private var mode: Mode = .timer
+    @State private var mode: Mode = .focus
 
-    enum Mode: String, CaseIterable { case timer = "Timer", pomodoro = "Pomodoro" }
+    enum Mode: String, CaseIterable { case focus = "Focus", timer = "Timers", pomodoro = "Pomodoro" }
 
     var body: some View {
+        if mode == .focus {
+            FocusDial(store: store, mode: $mode)
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 GlassSegments(options: Mode.allCases, title: \.rawValue, selection: $mode)
@@ -156,5 +164,144 @@ private struct TimerCard: View {
             .padding(12)
             .glassCard(radius: 14)
         }
+    }
+}
+
+/// Focus, Droppy style: Focus / Break, a ruler you drag to the minutes you want, Start, the chime and
+/// the stopwatch, and the time in big amber digits. While it runs: pause, stop, and the countdown.
+private struct FocusDial: View {
+    let store: TimerStore
+    @Binding var mode: TimersWidget.Mode
+    @AppStorage("focus.minutes") private var focusMinutes = 25
+    @AppStorage("focus.breakMinutes") private var breakMinutes = 5
+    @AppStorage("AUTMTimerSound") private var sound = true
+    @State private var resting = false
+    @State private var dragStart: Int?
+
+    private var minutes: Int { resting ? breakMinutes : focusMinutes }
+    private static let spacing: CGFloat = 12          // points per minute on the ruler
+    private var running: NotchTimer? { store.timers.first { $0.label == "Focus" || $0.label == "Break" } }
+
+    var body: some View {
+        if let t = running {
+            TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                HStack(spacing: 14) {
+                    CircleButton(symbol: t.isPaused ? "play.fill" : "pause.fill", tint: Glass.amber, size: 52) { store.togglePause(t.id) }
+                    CircleButton(symbol: "xmark", size: 52) { store.cancel(t.id) }
+                    Spacer()
+                    Text(t.label)
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(Glass.amber.opacity(0.9))
+                    Text(TimerStore.format(t.remaining(at: ctx.date)))
+                        .font(.system(size: 64, weight: .bold).monospacedDigit())
+                        .tracking(-2)
+                        .foregroundStyle(Glass.amber)
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(.smooth, value: Int(t.remaining(at: ctx.date)))
+                }
+                .frame(maxHeight: .infinity)
+            }
+        } else {
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Spacer()
+                    pill("Focus", on: !resting) { resting = false }
+                    pill("Break", on: resting) { resting = true }
+                    Spacer()
+                }
+                .overlay(alignment: .trailing) {
+                    Button("Timers") { mode = .timer }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Glass.faint)
+                }
+                ruler
+                HStack(spacing: 12) {
+                    Button { store.start(seconds: Double(minutes * 60), label: resting ? "Break" : "Focus") } label: {
+                        Text("Start Timer")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(Glass.amber)
+                            .padding(.horizontal, 26).frame(height: 44)
+                            .background(Capsule().fill(Glass.amber.opacity(0.2)))
+                    }
+                    .buttonStyle(PressableStyle())
+                    CircleButton(symbol: sound ? "speaker.wave.2.fill" : "speaker.slash.fill", tint: Glass.amber, size: 44) { sound.toggle() }
+                        .help(sound ? "Chime when it ends" : "No chime")
+                    CircleButton(symbol: store.stopwatchRunning ? "stopwatch.fill" : "stopwatch", size: 44) {
+                        store.stopwatchRunning ? _ = store.stopStopwatch() : store.startStopwatch()
+                    }
+                    .help("Stopwatch")
+                    Spacer()
+                    Text(String(format: "%d:00", minutes))
+                        .font(.system(size: 48, weight: .bold).monospacedDigit())
+                        .tracking(-1.5)
+                        .foregroundStyle(Glass.amber)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: minutes)
+                }
+            }
+        }
+    }
+
+    private func pill(_ title: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(on ? Glass.amber : .white.opacity(0.6))
+                .padding(.horizontal, 16).frame(height: 30)
+                .background(Capsule().fill(on ? Glass.amber.opacity(0.22) : .white.opacity(0.08)))
+        }
+        .buttonStyle(PressableStyle())
+    }
+
+    /// Ticks a minute apart, labels every five; drag sideways to pick, the ▲ marks the choice.
+    private var ruler: some View {
+        GeometryReader { g in
+            let mid = g.size.width / 2
+            ZStack(alignment: .topLeading) {
+                ForEach(1...120, id: \.self) { m in
+                    let x = mid + CGFloat(m - minutes) * Self.spacing
+                    if x > -10 && x < g.size.width + 10 {
+                        let dist = abs(x - mid) / mid
+                        let fade = max(0, 1 - dist * dist)
+                        VStack(spacing: 4) {
+                            Text(m % 5 == 0 ? "\(m)" : " ")
+                                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                .foregroundStyle(m == minutes ? .white : Glass.amber.opacity(0.8))
+                                .fixedSize()
+                            Capsule()
+                                .fill(m == minutes ? .white : Glass.amber)
+                                .frame(width: 2.5, height: m % 5 == 0 ? 26 : 20)
+                        }
+                        .opacity(m == minutes ? 1 : 0.25 + 0.75 * fade)
+                        .position(x: x, y: 24)
+                        .onTapGesture { set(m) }
+                    }
+                }
+                Image(systemName: "triangle.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(Glass.amber)
+                    .position(x: mid, y: 52)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .onChanged { v in
+                    let start = dragStart ?? minutes
+                    dragStart = start
+                    set(start - Int((v.translation.width / Self.spacing).rounded()))
+                }
+                .onEnded { _ in dragStart = nil })
+        }
+        .frame(height: 58)
+        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12),
+                                     .init(color: .black, location: 0.88), .init(color: .clear, location: 1)],
+                             startPoint: .leading, endPoint: .trailing))
+    }
+
+    private func set(_ m: Int) {
+        let v = min(120, max(1, m))
+        guard v != minutes else { return }
+        if resting { breakMinutes = v } else { focusMinutes = v }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 }

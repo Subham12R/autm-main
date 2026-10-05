@@ -48,7 +48,7 @@ struct HomeWidget: View {
 }
 
 /// Artwork with the player's round badge, the track, small controls; or a nudge to start some music.
-private struct MusicRow: View {
+struct MusicRow: View {
     let state: NotchState
     let hub: HubModel
 
@@ -98,7 +98,7 @@ private struct MusicRow: View {
 }
 
 /// "Oct" and the days around today (today in the accent, with its weekday), then today's events.
-private struct DayStrip: View {
+struct DayStrip: View {
     let state: NotchState
     let hub: HubModel
     private let cal = Calendar.current

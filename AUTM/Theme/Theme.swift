@@ -5,7 +5,13 @@ enum Theme {
     static let confirmSize  = CGSize(width: 440, height: 160)   // prompt + detail + Approve / Deny
     static let iconTile: CGFloat = 52                           // glass app-icon tile in the expanded row
     static let hubSize      = CGSize(width: 640, height: 280)   // widgets: header + one widget + tab bar
-    static let panelSize    = CGSize(width: 680, height: 320)   // fixed; only SwiftUI content animates
+    static let panelSize    = CGSize(width: 760, height: 440)   // fixed; only SwiftUI content animates (room for the
+                                                                // floating island's gap, the tab capsule, satellites)
+    static let tabBand: CGFloat = 44                            // the inline tab bar's share of the hub's height
+    static let capsuleGap: CGFloat = 8                          // floating tab capsule: below the notch
+    static let capsuleHeight: CGFloat = 40
+    static let floatGap: CGFloat = 6                            // floating island: below the menu bar
+    static let floatingNotch = CGSize(width: 120, height: 34)   // the island's middle, between its wings
     static let wing: CGFloat = 56                               // visible black beside the notch, each side
     static let fallbackNotch = CGSize(width: 160, height: 32)   // fake notch on screens without one
     static let hoverTolerance: CGFloat = 6

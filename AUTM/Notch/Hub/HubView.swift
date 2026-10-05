@@ -25,13 +25,14 @@ struct HubView: View {
                 .padding(.horizontal, Self.inset)
                 .padding(.top, 8)
                 .padding(.bottom, 6)
-            if !reading {
+            if !reading && Appearance.shared.tabBar == .inline {
                 HubTabBar(tabs: hub.settings.tabs, selected: state.tab) { select($0) }
                     .padding(.bottom, 10)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .frame(width: Theme.hubSize.width, height: Theme.hubSize.height)
+        .frame(width: Theme.hubSize.width, height: state.hubHeight)
+        .onChange(of: reading, initial: true) { _, r in state.capsuleHidden = r }
         .animation(Theme.textSwap, value: state.tab)
         .animation(.smooth(duration: 0.3), value: reading)
         .animation(Theme.textSwap, value: state.task?.label)
@@ -44,6 +45,7 @@ struct HubView: View {
 
     private func select(_ tab: WidgetID) {
         guard tab != state.tab else { return }
+        state.editingHome = false
         state.tab = tab
         hub.activate(tab)
     }
@@ -58,6 +60,10 @@ struct HubView: View {
                 .id(state.tab)
                 .transition(.opacity)
             Spacer()
+            if state.tab == .home && !state.editingHome {
+                HubIconButton(symbol: "square.and.pencil", size: 11.5) { state.editingHome = true }
+                    .help("Choose the cards on Home")
+            }
             HubIconButton(symbol: "gearshape", size: 11.5) { hub.openSettings?() }
                 .help("Settings")
             HubIconButton(symbol: state.hubPinned ? "pin.fill" : "pin", size: 11.5, filled: state.hubPinned) {
@@ -71,25 +77,27 @@ struct HubView: View {
 
     @ViewBuilder private var widget: some View {
         switch state.tab {
-        case .home: HomeWidget(state: state, hub: hub)
+        case .home: HomeCanvas(state: state, hub: hub)
         case .ask: AskWidget(state: state, hub: hub)
         case .skills: SkillsWidget(hub: hub)
         case .prompter:
             PrompterWidget(store: hub.prompter, write: { hub.writeScript(about: $0, minutes: $1) },
                            canWrite: hub.canSendTasks)
-        case .music: MusicWidget(store: hub.music, settings: hub.settings)
+        case .music: MusicWidget(store: hub.music, settings: hub.settings, output: hub.output)
         case .weather: WeatherWidget(store: hub.weather, settings: hub.settings)
         case .calendar: CalendarWidget(store: hub.calendar)
         case .todos, .reminders: TasksWidget(todos: hub.todos, calendar: hub.calendar)
         case .system: SystemWidget(store: hub.system)
         case .usage: UsageWidget(store: hub.usage, settings: hub.settings)
         case .screentime: ScreenTimeWidget(store: hub.screenTime)
-        case .coding: CodingWidget(store: hub.coding)
+        case .coding: CodingWidget(store: hub.coding, usage: hub.usage)
         case .batteries: BatteriesWidget(store: hub.system)
         case .timers: TimersWidget(store: hub.timers)
-        case .shelf: ShelfWidget(shelf: hub.shelf, clipboard: hub.clipboard)
+        case .shelf: ShelfWidget(shelf: hub.shelf, clipboard: hub.clipboard, actions: hub.shelfActions)
         case .mirror: MirrorWidget()
         case .notices: NoticesWidget(center: hub.notices)
+        case .grid: GridWidget(tabs: hub.settings.gridTabs) { select($0) }
+        case .clipboard: ClipboardWidget(store: hub.clipboard)
         }
     }
 }
@@ -115,6 +123,77 @@ private struct LayaLine: View {
     }
 }
 
+/// The tab bar in its own glass capsule, floating under the open notch.
+struct FloatingTabBar: View {
+    let state: NotchState
+    let hub: HubModel
+
+    var body: some View {
+        HubTabBar(tabs: hub.settings.tabs, selected: state.tab) { tab in
+            guard tab != state.tab else { return }
+            state.tab = tab
+            hub.activate(tab)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: Theme.capsuleHeight)
+        .background {
+            ZStack {
+                GlassBackdrop()
+                Capsule().fill(Color.black.opacity(0.32))
+            }
+            .clipShape(Capsule())
+        }
+        .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.22), .white.opacity(0.06)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
+        .shadow(color: .black.opacity(0.3), radius: 12, y: 6)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Every widget not in the bar, as app-style tiles (the Home · Shelf · Music · Grid layout).
+struct GridWidget: View {
+    let tabs: [WidgetID]
+    let open: (WidgetID) -> Void
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 7), spacing: 12) {
+                ForEach(tabs) { tab in
+                    Button { open(tab) } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: tab.symbol)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 46, height: 46)
+                                .background(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(LinearGradient(colors: [tab.tint.opacity(0.95), tab.tint.blend(.black, 0.35)],
+                                                         startPoint: .top, endPoint: .bottom)))
+                                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                            Text(tab.title)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Glass.text)
+                                .lineLimit(1)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+}
+
+/// Shrinks a touch while pressed.
+struct PressableStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
 /// Icon tabs; the selected one sits on a small glass tile that slides between them.
 struct HubTabBar: View {
     let tabs: [WidgetID]
@@ -125,12 +204,14 @@ struct HubTabBar: View {
     var body: some View {
         // narrower once there are many tabs, so every one fits
         let dense = tabs.count > 15
+        // a widget opened from the grid lights the grid tab
+        let lit = tabs.contains(selected) ? selected : tabs.contains(.grid) ? .grid : selected
         HStack(spacing: dense ? 2 : 4) {
             ForEach(tabs) { tab in
-                TabButton(tab: tab, selected: tab == selected, ns: ns, width: dense ? 30 : 34) { select(tab) }
+                TabButton(tab: tab, selected: tab == lit, ns: ns, width: dense ? 30 : 34) { select(tab) }
             }
         }
-        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: selected)
+        .animation(.spring(response: 0.32, dampingFraction: 0.8), value: lit)
     }
 
     private struct TabButton: View {

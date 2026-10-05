@@ -1,14 +1,36 @@
 import AppKit
 import Observation
+import SwiftUI
 
 /// Recent text you copied, in memory only (never saved, never sent anywhere). Anything a password
 /// manager marks as concealed or transient is skipped.
 @Observable
 final class ClipboardStore {
     struct Item: Identifiable, Equatable {
+        enum Kind: Equatable { case text, link, color, image }
         let id = UUID()
-        let text: String
+        let text: String                 // the text, or "Image" for a picture
         let copied: Date
+        var kind: Kind = .text
+        var image: NSImage? = nil
+        var app: String? = nil           // the app it was copied from
+        var pinned = false
+
+        /// A hex color ("#1219ED", "1219ed", "#fff"), as a color.
+        var color: Color? {
+            guard kind == .color else { return nil }
+            return Self.parseHex(text)
+        }
+
+        static func parseHex(_ s: String) -> Color? {
+            var h = s.trimmingCharacters(in: .whitespaces)
+            if h.hasPrefix("#") { h.removeFirst() }
+            if h.count == 3 { h = h.map { "\($0)\($0)" }.joined() }
+            guard h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
+            return Color(red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+        }
+
+        static func == (a: Item, b: Item) -> Bool { a.id == b.id && a.pinned == b.pinned }
     }
 
     private(set) var items: [Item] = []
@@ -31,22 +53,55 @@ final class ClipboardStore {
         guard pb.changeCount != lastChange else { return }
         lastChange = pb.changeCount
         let types = Set((pb.types ?? []).map(\.rawValue))
-        guard types.isDisjoint(with: Self.skipped),
-              let text = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
-        else { return }
-        items.removeAll { $0.text == text }
-        items.insert(Item(text: String(text.prefix(4000)), copied: .now), at: 0)
-        if items.count > Self.limit { items.removeLast(items.count - Self.limit) }
+        guard types.isDisjoint(with: Self.skipped) else { return }
+        let app = NSWorkspace.shared.frontmostApplication?.localizedName
+        if let text = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+            let kind: Item.Kind = Item.parseHex(text) != nil && text.count <= 7 ? .color
+                : (text.hasPrefix("http://") || text.hasPrefix("https://")) && !text.contains(" ") ? .link : .text
+            let pinned = items.first { $0.text == text }?.pinned ?? false
+            items.removeAll { $0.text == text }
+            items.insert(Item(text: String(text.prefix(4000)), copied: .now, kind: kind, app: app, pinned: pinned), at: 0)
+        } else if types.contains(NSPasteboard.PasteboardType.png.rawValue) || types.contains(NSPasteboard.PasteboardType.tiff.rawValue),
+                  let image = NSImage(pasteboard: pb) {
+            items.insert(Item(text: "Image", copied: .now, kind: .image, image: image, app: app), at: 0)
+            // pictures are big: keep the newest few
+            let pictures = items.indices.filter { items[$0].kind == .image && !items[$0].pinned }
+            for i in pictures.dropFirst(8).reversed() { items.remove(at: i) }
+        } else {
+            return
+        }
+        // the oldest unpinned ones go first
+        while items.count > Self.limit, let i = items.lastIndex(where: { !$0.pinned }) { items.remove(at: i) }
     }
 
     /// Put copy `n` (1 = latest) back on the clipboard.
     func restore(_ n: Int) -> Item? {
         guard items.indices.contains(n - 1) else { return nil }
         let item = items[n - 1]
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(item.text, forType: .string)
+        copy(item)
         return item
     }
+
+    /// Put an item back on the clipboard (Autm's own copy isn't recorded again).
+    func copy(_ item: Item) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        if item.kind == .image, let image = item.image {
+            pb.writeObjects([image])
+        } else {
+            pb.setString(item.text, forType: .string)
+        }
+        lastChange = pb.changeCount
+    }
+
+    func togglePin(_ item: Item) {
+        guard let i = items.firstIndex(where: { $0.id == item.id }) else { return }
+        items[i].pinned.toggle()
+    }
+
+    func remove(_ item: Item) { items.removeAll { $0.id == item.id } }
+
+    func clearUnpinned() { items.removeAll { !$0.pinned } }
 
     func summary(_ count: Int) -> String {
         guard !items.isEmpty else { return "Nothing copied since Autm started" }

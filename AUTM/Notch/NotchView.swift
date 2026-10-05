@@ -8,14 +8,22 @@ struct NotchView: View {
         let e = state.expanded
         let shown = state.revealed
         let size = e ? state.expandedSize : (shown ? state.restingSize : state.hiddenSize)
-        let r = e ? (state.showsHub ? Theme.hubRadii : Theme.expandedRadii) : Theme.collapsedRadii
-        let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom)
+        let activity = ActivityCenter.shared
+        let r = e ? (state.showsHub ? Theme.hubRadii : Theme.expandedRadii)
+            : state.showsBanner ? Theme.expandedRadii : Theme.collapsedRadii
+        let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom, floating: state.floating)
 
         ZStack(alignment: .top) {
-            shape.fill(Theme.notchBlack)
+            NotchSurface(shape: shape, open: e)
             Group {
                 if let level = state.level {
                     LevelBar(level: level, state: state).transition(.opacity.combined(with: .offset(y: -6)))
+                } else if state.showsBanner, let banner = activity.banner {
+                    ActivityBannerView(banner: banner, center: activity)
+                        .frame(height: NotchState.bannerRow)
+                        .padding(.top, state.bannerTop)
+                        .id(banner.id)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
                 } else {
                     collapsedContent.transition(.opacity)
                 }
@@ -51,11 +59,28 @@ struct NotchView: View {
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(shape)
+        // the tab capsule floats under the open hub, outside the notch's own shape
+        .overlay(alignment: .bottom) {
+            if state.showsCapsule {
+                FloatingTabBar(state: state, hub: hub)
+                    .offset(y: Theme.capsuleGap + Theme.capsuleHeight)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -14)).combined(with: .scale(scale: 0.92, anchor: .top))
+                                                .animation(Theme.open.delay(0.06)),
+                                            removal: .opacity.animation(.easeIn(duration: 0.12))))
+            }
+        }
         // reveal: grow out of the hardware notch, or slide down from the top edge without one
-        .offset(y: shown || state.hasHardwareNotch ? 0 : -size.height - 2)
+        .offset(y: shown || (state.hasHardwareNotch && !state.floating) ? state.topInset : -size.height - 2)
         .animation(Theme.reveal, value: shown)
         .animation(e ? Theme.open : Theme.close, value: e)
         .animation(.spring(duration: 0.28, bounce: 0.2), value: state.level == nil)
+        .animation(Theme.open, value: state.showsBanner)
+        // satellites: small round activities beside the closed notch
+        .overlay(alignment: .top) {
+            if !e && shown && !state.showsBanner && state.level == nil && Appearance.shared.satellites {
+                satellites(width: size.width, height: size.height)
+            }
+        }
         // fixed window size; only the content above animates
         .frame(width: Theme.panelSize.width, height: Theme.panelSize.height, alignment: .top)
     }
@@ -66,7 +91,7 @@ struct NotchView: View {
         let notchWidth = state.collapsedSize.width - 2 * Theme.wing
         return HStack(spacing: 0) {
             // the mascot on the left; what's happening on the right
-            BlobView(size: 20, state: state.blob, paused: state.expanded, level: state.micLevel)
+            leadingWing
                 .frame(width: Theme.wing)
             Spacer().frame(width: notchWidth)
             ZStack {
@@ -79,6 +104,9 @@ struct NotchView: View {
                 } else if let task = state.task {
                     WorkGlyph(task: task)
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                } else if hub.settings.liveActivities, ActivityCenter.shared.call != nil {
+                    CallWaveform()                                     // a call: its sound, in green
+                        .transition(.opacity)
                 } else if hub.settings.liveActivities, NoticeWing.showing(hub.notices) {
                     NoticeWing(center: hub.notices)                    // a delivery / ride, or who just notified
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -97,6 +125,60 @@ struct NotchView: View {
             .animation(Theme.textSwap, value: hub.music.playing)
         }
         .frame(width: state.collapsedSize.width, height: state.collapsedSize.height)
+    }
+
+    /// The left wing: what's happening, when it has a face (a call, the song's art), else the orb.
+    @ViewBuilder private var leadingWing: some View {
+        let live = hub.settings.liveActivities && !state.learning && !state.isVoiceActive && state.task == nil
+        ZStack {
+            if live, let call = ActivityCenter.shared.call {
+                CallWing(since: call.since)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            } else if live, hub.music.playing, !NoticeWing.showing(hub.notices), let art = hub.music.artwork {
+                Image(nsImage: art).resizable().scaledToFill()
+                    .frame(width: 20, height: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            } else {
+                BlobView(size: 20, state: state.blob, paused: state.expanded, level: state.micLevel)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Theme.textSwap, value: ActivityCenter.shared.call?.app)
+        .animation(Theme.textSwap, value: hub.music.playing)
+    }
+
+    /// Keep-awake on the left of the closed notch, a running timer on the right (when the right wing is
+    /// busy with something else).
+    private func satellites(width: CGFloat, height: CGFloat) -> some View {
+        let awake = KeepAwake.shared.isOn
+        let timer = hub.timers.soonest ?? hub.timers.timers.first
+        let rightBusy = hub.music.playing || ActivityCenter.shared.call != nil || NoticeWing.showing(hub.notices)
+        return HStack(spacing: 0) {
+            Group {
+                if awake {
+                    Satellite(tint: Glass.amber) {
+                        Image(systemName: "cup.and.saucer.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Glass.amber)
+                    }
+                    .onTapGesture { KeepAwake.shared.stop() }
+                    .help("High Alert is on. Click to let your Mac sleep")
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
+            .frame(width: 40, alignment: .leading)
+            Spacer().frame(width: width + 12)
+            Group {
+                if let timer, rightBusy {
+                    Satellite(tint: Glass.amber) { TimerRing(timer: timer) }
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
+            .frame(width: 40, alignment: .trailing)
+        }
+        .frame(height: height, alignment: .center)
+        .offset(y: state.topInset)
+        .animation(.spring(response: 0.4, dampingFraction: 0.65), value: awake)
+        .animation(.spring(response: 0.4, dampingFraction: 0.65), value: timer?.id)
     }
 
     // Expanded: one row below the hardware notch, everything on one center line:
