@@ -33,7 +33,7 @@ POLITE = ["", "", "", "can you ", "please ", "hey autm, ", "okay ", "could you "
 # intents on the same widget: the hard negatives ("show my calendar" vs "add an event")
 FAMILIES = [{"show_calendar", "add_event", "delete"}, {"show_reminders", "add_reminder", "delete"},
             {"show_todos", "add_todo", "complete_todo", "add_reminder"}, {"start_timer", "stop_timers", "show_timers"},
-            {"show_system", "show_usage", "show_screentime", "show_coding", "show_batteries"}, {"show_music", "show_home"}]
+            {"show_system", "show_usage", "show_screentime", "show_coding", "show_batteries", "show_notices"}, {"show_music", "show_home"}]
 
 
 # intent key -> (train phrasings, held-out phrasings)
@@ -164,6 +164,13 @@ PHRASES: dict[str, tuple[list[str], list[str]]] = {
         "show my claude code sessions", "what's codex working on", "list my ai agents", "are my agents done",
     ], [
         "how are my coding agents getting on", "anything waiting for me in claude code",
+    ]),
+    "show_notices": ([
+        "tell me my last notification", "read my latest notification", "what was my last notification",
+        "any new notifications", "show my notifications", "check my alerts", "what's my delivery status",
+        "read me the latest alert", "do I have any notifications", "what's my order status",
+    ], [
+        "what did that last ping say", "where's my food order at",
     ]),
     "show_home": ([
         "show the notch", "open the dashboard", "show my widgets", "show me the overview",

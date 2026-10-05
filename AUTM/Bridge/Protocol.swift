@@ -62,6 +62,7 @@ nonisolated enum WidgetKind: String, Codable, Sendable, CaseIterable {
     case clipboard
     case volume
     case brightness
+    case notices
 }
 
 nonisolated enum WidgetActionKind: String, Codable, Sendable, CaseIterable {

@@ -285,7 +285,8 @@ final class NoticeCenter {
             return "\(t.brand.name): \(t.status)\(eta)\(t.otp.map { ". OTP \($0)" } ?? "")"
         }
         guard let n = notices.first else { return "No notifications yet" }
-        return "Latest from \(n.app): \(n.title)"
+        let said = [n.subtitle, n.body].first { !$0.isEmpty }.map { ", “\($0.prefix(90))”" } ?? ""
+        return "Latest from \(n.app): \(n.title)\(said)"
     }
 }
 

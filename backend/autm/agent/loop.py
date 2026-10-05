@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
+import signal
 from typing import Any
 
 from ..actor import intent as intents
@@ -36,6 +38,7 @@ from .apps import notch
 from ..tools import registry as tool_registry
 from ..tools import select as tool_select
 from ..tools.spec import ArgError, Tool
+from ..tools.domains import browser as browser_tools
 from ..tools.domains import page as page_tools
 from ..tools.domains import web as web_tools
 from .policy import Verdict
@@ -107,7 +110,7 @@ WHOLE_FLOW_TOOLS = {"sheets.create", "sheets.fill", "docs.write", "gmail.draft",
 
 # a long voice request that asks something of Autm ("so maybe you can remove the event…") is a request
 _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i want you to|i need you to|for me|"
-                        r"maybe you can|you can|help me|let'?s)\b|^(?:write|open|turn|set|add|remove|delete|play|"
+                        r"maybe you can|you can|help me|let'?s)\b|^(?:(?:in|on) (?:the |my )?[\w ]{1,25}?,?\s+)?(?:write|open|turn|set|add|remove|delete|play|"
                         r"show|find|start|stop|move|make|create|search|send|message|close|put|take)\b", re.I)
 
 
@@ -117,6 +120,15 @@ _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i wan
 # Browser keys (back, close tab...) only make sense with a browser in front: _in_browser picks them.
 LAYA_TOOLS = [t for t in tool_registry.TOOLS
               if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer", "browser")]
+
+
+async def _app_processes(name: str) -> list[int]:
+    """Processes running from inside /Applications/<name>.app (helpers left behind after the app closes)."""
+    proc = await asyncio.create_subprocess_exec("/usr/bin/pgrep", "-if", f"/{re.escape(name)}[^/]*\\.app/",
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await proc.communicate()
+    own = os.getpid()
+    return [int(p) for p in out.split() if p.isdigit() and int(p) != own]
 
 
 class AgentFailure(Exception):
@@ -225,6 +237,8 @@ class AgentLoop:
             return "train", {}
         if teach.is_rollback(self.task):
             return "rollback", {}
+        if (r := teach.routine(self.task)) is not None:    # "when I say start dev, open Cursor and …"
+            return "routine", {"trigger": r[0], "steps": r[1]}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
@@ -233,6 +247,9 @@ class AgentLoop:
         if pick := await self._in_browser():                  # "play the first song", "go back", "close this tab"
             return "tool", self._tool_args(pick)
         if pick := tool_select.by_rule(self.task):          # a tool's exact phrase ("show my calendar")
+            return "tool", self._tool_args(pick)
+        scoped, where = browser_tools.scoped(self.task)      # "in YouTube, play a video of C Bum"
+        if where and (pick := tool_select.by_rule(scoped)) and pick.tool.domain in ("youtube", "web", "browser", "tabs", "page", "media"):
             return "tool", self._tool_args(pick)
         if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
             return "look", {}
@@ -306,8 +323,12 @@ class AgentLoop:
 
     async def _in_browser(self) -> tool_select.Pick | None:
         """With a browser in front, short requests about the page act on it: a result ("play the first
-        song", "play it"), a browser key (back, reload, close tab, scroll), or a search in that browser."""
-        t = self.task
+        song", "play it"), a browser key (back, reload, close tab, scroll), or a search in that browser.
+        Saying where ("in YouTube, play the second video", "in the tab you opened in Dia") brings that
+        browser to the front first."""
+        t, named = browser_tools.scoped(self.task)
+        if not named and re.search(r"\b(?:youtube|shorts|shots|videos?)\b", t, re.I) and page_tools.PAGE_REF.search(t):
+            named = True                                      # "play the first YouTube shorts"
         words = len(t.split())
         cmd = page_tools.browser_command(t) if words <= 6 else None
         ref = words <= 10 and (page_tools.PAGE_REF.search(t) or page_tools.PLAY_IT.match(t))
@@ -328,7 +349,11 @@ class AgentLoop:
             except Exception:
                 return None
         if front not in web_tools.BROWSERS:
-            return None
+            if not named or here or not (bid := await browser_tools.running_browser()):
+                return None
+            await osa.run(f"tell application id {osa.quote(bid)} to activate")
+            await asyncio.sleep(0.35)
+            self._prefetch = None                             # the tree we fetched was the other app's
         if cmd:
             return tool_select.Pick(tool_registry.BY_NAME[cmd[0]], None, "rule", 1.0)
         if ref:
@@ -595,6 +620,9 @@ class AgentLoop:
                 cmd, why = await self.gemma.command(self.task)
         if not cmd:
             raise AgentFailure(why or "That's not something I can do from the terminal")
+        # ending processes only when you said to: "mute the browser" once became `killall -9 Safari`
+        if re.search(r"\b(?:killall|pkill|kill)\b", cmd) and not re.search(r"\b(?:kill|quit|close|stop|end|force)\b", self.task, re.I):
+            raise AgentFailure("That would have closed an app, which isn't what you asked, so I didn't run it")
         check = policy.check_command(cmd)
         log.info("command %r -> %s (%s)", cmd, check.verdict, check.reason)
         if check.verdict is Verdict.BLOCK:
@@ -708,8 +736,34 @@ class AgentLoop:
         name = await jobs.rollback(self.laya)
         return "Back to my original skills" if name == "base" else f"Back to {name}"
 
+    async def _do_routine(self, args: dict, _prefetch) -> str:
+        """Save a spoken routine: its steps are requests, run in order like a chain when you say it."""
+        trigger, said = args["trigger"], args["steps"]
+        parts = [p for p in tool_select.clauses(said) if p.strip()] or \
+            [p for p in re.split(r",\s*(?:and\s+)?|\s+and then\s+|\s+then\s+", said) if p.strip()]
+        # "open Cursor, my terminal and Spotify": a list after one verb is one step per item
+        steps: list[str] = []
+        for p in parts:
+            p = re.sub(r"^(?:you\s+(?:will|should|can)\s+|and\s+|then\s+)", "", p.strip(), flags=re.I)
+            m = re.match(r"^(open|launch|start|close|quit)\s+(.+)$", p, re.I)
+            items = re.split(r",\s*|\s+and\s+", m.group(2)) if m else []
+            if m and len(items) > 1 and all(self.apps.find(i) for i in items):
+                steps += [f"{m.group(1)} {i.strip()}" for i in items]
+            elif steps and not tool_select.instruction(rules.clean(p) or p) and self.apps.find(p):
+                steps.append(f"{steps[-1].split()[0]} {p}")      # "open Cursor, my terminal": the verb carries over
+            else:
+                steps.append(p)
+        if not steps:
+            raise AgentFailure("What should happen when you say it?")
+        wf = workflows.Workflow(name=trigger, description=f"When you say “{trigger}”: {said}"[:200], triggers=[trigger],
+                                steps=[workflows.WStep(kind="request", app="", say=s) for s in steps])
+        self.skills.save(wf)
+        return f"Saved “{trigger}”: {len(steps)} step{'s' if len(steps) != 1 else ''}. Say “{trigger}” to run it"
+
     async def _do_workflow(self, args: dict, _prefetch) -> str:
         wf: workflows.Workflow = args["workflow"]
+        if wf.steps and all(s.kind == "request" for s in wf.steps):   # a spoken routine: each step is a request
+            return await self._do_chain({"parts": [s.say for s in wf.steps]}, _prefetch)
         await self._progress(f"Running {wf.name}"[:40], wf.app)
         return await workflows.run(wf, dict(args.get("params") or {}), self.actor(), self.task,
                                    control=self.control, ask=self._ask)
@@ -730,9 +784,33 @@ class AgentLoop:
             await osa.run('tell application id "com.apple.finder" to close every window')
             return "Closed Finder's windows"
         if await osa.run(f"application id {osa.quote(bid)} is running") != "true":
-            return f"{name} isn't open"
+            # no window, but its helper may still run (Steam, Docker): only when you said so ("close the
+            # process", "it's running in the background"), end what runs from inside the app
+            if not re.search(r"\b(?:process(?:es)?|background|helper)\b", self.task, re.I):
+                return f"{name} isn't open"
+            pids = await _app_processes(name)
+            if not pids:
+                return f"{name} isn't open"
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            return f"Closed {name}'s background process" + ("es" if len(pids) > 1 else "")
         await self._progress(f"Closing {name}", bid)
-        await osa.run(f"tell application id {osa.quote(bid)} to quit", timeout=15)   # the app asks to save, if it needs to
+        try:
+            await osa.run(f"tell application id {osa.quote(bid)} to quit", timeout=15)   # the app asks to save, if it needs to
+        except osa.OsaError as e:
+            if "-128" not in str(e):                        # -128: the app answered "cancelled"
+                raise
+            # Dia (and browsers set to warn before quitting) refuse an Apple Event quit; a browser keeps
+            # its tabs for next time, so ending it the way the Dock's Quit does is safe. Others may hold
+            # unsaved work: leave those to you.
+            if bid.lower() not in web_tools.BROWSERS:
+                raise AgentFailure(f"{name} asked to confirm quitting, so I left it open")
+            pid = await osa.run('tell application "System Events" to get unix id of first process '
+                                f"whose bundle identifier is {osa.quote(bid)}")
+            os.kill(int(pid), signal.SIGTERM)
         return f"Closed {name}"
 
     async def _do_hide_app(self, args: dict, prefetch) -> str:

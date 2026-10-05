@@ -282,7 +282,8 @@ async def add_event(ctx: Ctx) -> str:
 
 _DELETE_FILLER = re.compile(
     r"\b(?:delete|remove|erase|clear|cancel|wipe|get rid of|the|my|an?|this|that|event|events|meeting|meetings|"
-    r"appointment|appointments|reminder|reminders|from|in|on|off|calendar|reminders list|please|for me|called|named|"
+    r"appointment|appointments|reminder|reminders|from|in|on|of|off|calendar|reminders list|please|for me|called|named|"
+    r"current|ongoing|upcoming|now|right now|first|only|one|"
     r"today|tonight|tomorrow|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next|this week|at \S+|"
     r"\d{1,2}(?::\d{2})?\s*(?:am|pm))(?:'s|’s)?(?=\W|$)",
     re.I)
@@ -455,6 +456,13 @@ NOTCH = AppAdapter(
             r"^(?:which|what|how many) (?:coding )?(?:sessions|agents) are (?:running|active|open)\b.*$",
             r"^(?:is|are) (?:claude(?: code)?|codex|my agents?) (?:still )?(?:running|working|done|waiting)\b.*$",
         ], spoken=True),
+        Intent("show_notices", "read my latest notification", _show("notices"), [
+            r"^(?:tell me|read(?: me)?|show(?: me)?|what(?:'s| is| was| were)|check)(?: me)? (?:my |the )?(?:last|latest|recent|new|newest)"
+            r" (?:notifications?|alerts?|notices?)(?: i got)?$",
+            r"^(?:any|do i have any) (?:new )?(?:notifications?|alerts?)$",
+            r"^(?:show|open|check)(?: me)? (?:my |the )?(?:notifications?|alerts)$",
+            r"^what(?:'s| is) my (?:delivery|order|ride|cab|uber|zomato|swiggy) (?:status|eta)$",
+        ], spoken=True),
         Intent("show_home", "show the notch dashboard", _show("home"), [
             r"^(?:show|open)(?: me)? (?:the |my )?(?:notch|dashboard|widgets|overview)$",
         ]),
@@ -493,6 +501,7 @@ POLICY: dict[str, Policy] = {
     "show_todos": Policy("read"), "show_calendar": Policy("read"), "show_music": Policy("read"),
     "show_system": Policy("read"), "show_usage": Policy("read"), "show_home": Policy("read"),
     "show_screentime": Policy("read"), "show_coding": Policy("read"), "show_batteries": Policy("read"),
+    "show_notices": Policy("read"),
 }
 
 

@@ -91,6 +91,7 @@ class WidgetKind(StrEnum):
     CLIPBOARD = "clipboard"
     VOLUME = "volume"
     BRIGHTNESS = "brightness"
+    NOTICES = "notices"
 
 
 class WidgetActionKind(StrEnum):

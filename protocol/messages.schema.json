@@ -381,7 +381,8 @@
         "prompter",
         "clipboard",
         "volume",
-        "brightness"
+        "brightness",
+        "notices"
       ]
     },
     "WidgetActionKind": {
