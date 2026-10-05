@@ -54,6 +54,15 @@ final class HubSettings {
         return ordered + shown.filter { !ordered.contains($0) }
     }
 
+    /// Move a tab one place earlier in the bar.
+    func moveUp(_ tab: WidgetID) {
+        var order = tabOrder.filter(WidgetID.tabs.contains)
+        order += WidgetID.tabs.filter { !order.contains($0) }
+        guard let i = order.firstIndex(of: tab), i > 1 else { return }       // Home stays first
+        order.swapAt(i, i - 1)
+        tabOrder = order
+    }
+
     /// Everything in the Grid tab: every widget but Home and the ones in the bar.
     var gridTabs: [WidgetID] {
         WidgetID.tabs.filter { !WidgetID.droppyTabs.contains($0) && !hiddenTabs.contains($0) }

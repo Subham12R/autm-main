@@ -114,33 +114,134 @@ private struct Steps: View {
 private struct NoticeRow: View {
     let notice: Notice
     let hide: Bool
+    @State private var hovering = false
+    @State private var replying = false
+    @State private var draft = ""
+    @State private var sent: String?
+    @State private var failed = false
+    @FocusState private var focused: Bool
+
+    private var canReply: Bool { notice.bundleID == "com.apple.MobileSMS" && !hide }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            AppMark(app: notice.app, bundleID: notice.bundleID, size: 20)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack {
-                    Text(notice.app).font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.muted)
-                    Spacer()
-                    Text(notice.date.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))
-                        .font(.system(size: 10)).foregroundStyle(Glass.faint)
-                }
-                if !hide {
-                    Text(notice.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Glass.text).lineLimit(1)
-                    let rest = [notice.subtitle, notice.body].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !rest.isEmpty {
-                        Text(rest).font(.system(size: 11.5)).foregroundStyle(Glass.text.opacity(0.8)).lineLimit(2)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                AppMark(app: notice.app, bundleID: notice.bundleID, size: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack {
+                        Text(notice.app).font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.muted)
+                        Spacer()
+                        if canReply && (hovering || replying) && sent == nil {
+                            Button(replying ? "Cancel" : "Reply") { replying.toggle(); focused = replying }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(Color(red: 0.3, green: 0.6, blue: 1.0))
+                        } else {
+                            Text(notice.date.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))
+                                .font(.system(size: 10)).foregroundStyle(Glass.faint)
+                        }
                     }
+                    if !hide {
+                        Text(notice.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Glass.text).lineLimit(1)
+                        let rest = [notice.subtitle, notice.body].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !rest.isEmpty {
+                            Text(rest).font(.system(size: 11.5)).foregroundStyle(Glass.text.opacity(0.8)).lineLimit(2)
+                        }
+                        if let sent {
+                            Text("You: \(sent)").font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(Color(red: 0.3, green: 0.6, blue: 1.0)).lineLimit(2)
+                        }
+                    }
+                }
+            }
+            if replying {
+                HStack(spacing: 6) {
+                    TextField("iMessage…", text: $draft)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12.5))
+                        .focused($focused)
+                        .onSubmit(send)
+                        .padding(.horizontal, 12).frame(height: 30)
+                        .background(Capsule().fill(.white.opacity(0.1)))
+                    Button(action: send) {
+                        Image(systemName: "paperplane.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Color(red: 0.2, green: 0.5, blue: 1.0)))
+                    }
+                    .buttonStyle(PressableStyle()).disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                    Button { focused = true; NSApp.orderFrontCharacterPalette(nil) } label: {
+                        Image(systemName: "face.smiling").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 30, height: 30).background(Circle().fill(.white.opacity(0.1)))
+                    }
+                    .buttonStyle(PressableStyle()).help("Emoji")
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                if failed {
+                    Text("Messages didn't send it. Open Messages to reply").font(.system(size: 10.5)).foregroundStyle(Glass.rose)
                 }
             }
         }
         .padding(6)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(hovering ? 0.07 : 0.04)))
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: replying)
+    }
+
+    private func send() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let to = notice.title
+        Task {
+            if await MessagesReply.send(text, to: to) {
+                sent = text
+                draft = ""
+                replying = false
+                failed = false
+            } else {
+                failed = true
+            }
+        }
     }
 }
 
-/// The closed notch's right wing for notifications: a delivery / ride in progress (its brand and
-/// minutes left, or the OTP when the driver is close), or for a few seconds the app that just notified.
+/// Replies through Messages: to the person (or group) the notification came from, by the name
+/// Messages shows for them.
+enum MessagesReply {
+    static func send(_ text: String, to name: String) async -> Bool {
+        func q(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+        let script = """
+        tell application "Messages"
+            set target to missing value
+            repeat with c in chats
+                try
+                    if name of c is \(q(name)) then set target to c
+                end try
+                if target is missing value then
+                    try
+                        repeat with p in participants of c
+                            if (full name of p is \(q(name))) or (name of p is \(q(name))) then
+                                if (count of participants of c) is 1 then set target to c
+                            end if
+                        end repeat
+                    end try
+                end if
+                if target is not missing value then exit repeat
+            end repeat
+            if target is missing value then return "no"
+            send \(q(text)) to target
+            return "ok"
+        end tell
+        """
+        return await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                var error: NSDictionary?
+                let r = NSAppleScript(source: script)?.executeAndReturnError(&error)
+                cont.resume(returning: error == nil && r?.stringValue == "ok")
+            }
+        }
+    }
+}
+
 struct NoticeWing: View {
     let center: NoticeCenter
 

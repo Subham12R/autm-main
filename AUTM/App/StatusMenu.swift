@@ -100,6 +100,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let stopAll = add(menu, "Stop Everything", #selector(stopAll), key: "\u{1b}", mods: [.option, .shift])
         stopAll.isEnabled = state.isWorking || !state.queued.isEmpty
         add(menu, voice.paused ? "Resume Listening" : "Pause Listening", #selector(togglePause))
+        add(menu, ScreenRecorder.shared.isActive ? "Stop Recording" : "Record Screen", #selector(toggleRecording))
+        add(menu, KeepAwake.shared.isOn ? "Turn Off High Alert" : "High Alert (Stay Awake)", #selector(toggleAwake))
         menu.addItem(.separator())
 
         add(menu, "Settings…", #selector(openSettings), key: ",")
@@ -131,6 +133,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     @objc private func stopTask() { onStop?(false) }
     @objc private func stopAll() { onStop?(true) }
+    @objc private func toggleRecording() {
+        ScreenRecorder.shared.isActive ? ScreenRecorder.shared.stop() : ScreenRecorder.shared.start()
+    }
+
+    @objc private func toggleAwake() { KeepAwake.shared.toggle() }
+
     @objc private func togglePause() { voice.paused.toggle() }
     @objc private func openSettings() { onSettings?() }
     @objc private func openData() { onOpenData?() }

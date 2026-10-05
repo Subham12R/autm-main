@@ -104,6 +104,9 @@ struct NotchView: View {
                 } else if let task = state.task {
                     WorkGlyph(task: task)
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                } else if ScreenRecorder.shared.isActive {
+                    RecordingWing(recorder: ScreenRecorder.shared)         // a red dot and the time
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 } else if hub.settings.liveActivities, ActivityCenter.shared.call != nil {
                     CallWaveform()                                     // a call: its sound, in green
                         .transition(.opacity)

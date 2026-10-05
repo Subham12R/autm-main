@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// A card you can put on Home. Each one is a small view of a store the hub already keeps.
 enum HomeCard: String, CaseIterable, Identifiable, Codable {
-    case agent, today, nowPlaying, focus, weather, system, clipboard, shelf, usage, highAlert
+    case agent, today, nowPlaying, focus, weather, system, clipboard, shelf, usage, highAlert, record
 
     var id: String { rawValue }
 
@@ -19,6 +19,7 @@ enum HomeCard: String, CaseIterable, Identifiable, Codable {
         case .shelf: "File Tray"
         case .usage: "AI Usage"
         case .highAlert: "High Alert"
+        case .record: "Record"
         }
     }
 
@@ -34,6 +35,7 @@ enum HomeCard: String, CaseIterable, Identifiable, Codable {
         case .shelf: "tray.full.fill"
         case .usage: "chart.pie.fill"
         case .highAlert: "cup.and.saucer.fill"
+        case .record: "record.circle"
         }
     }
 
@@ -49,6 +51,7 @@ enum HomeCard: String, CaseIterable, Identifiable, Codable {
         case .shelf: Color(red: 0.35, green: 0.55, blue: 1.0)
         case .usage: Color(red: 0.6, green: 0.45, blue: 1.0)
         case .highAlert: Color(red: 0.95, green: 0.6, blue: 0.2)
+        case .record: Color(red: 1.0, green: 0.3, blue: 0.3)
         }
     }
 
@@ -89,11 +92,15 @@ struct HomeCanvas: View {
             if cards.isEmpty {
                 HomeWidget(state: state, hub: hub)
             } else {
-                HStack(spacing: 12) {
-                    ForEach(cards) { card in
-                        cell(card)
-                            .frame(maxWidth: card.wide && cards.count > 1 ? .infinity : nil)
-                            .layoutPriority(card.wide ? 1 : 0)
+                // widths by weight: the wide cards (Now Playing, AI Usage) get a bigger share
+                GeometryReader { g in
+                    let gap: CGFloat = 12
+                    let weights = cards.map { $0.wide ? 1.4 : 1.0 }
+                    let unit = (g.size.width - gap * CGFloat(cards.count - 1)) / CGFloat(weights.reduce(0, +))
+                    HStack(spacing: gap) {
+                        ForEach(Array(cards.enumerated()), id: \.element) { i, card in
+                            cell(card).frame(width: unit * CGFloat(weights[i]), height: g.size.height)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -246,6 +253,7 @@ struct HomeCardView: View {
         case .shelf: ShelfCard(store: hub.shelf) { state.tab = .shelf; hub.activate(.shelf) }
         case .usage: UsageRingsCard(store: hub.usage)
         case .highAlert: HighAlertCard()
+        case .record: RecordCard(recorder: ScreenRecorder.shared)
         }
     }
 }
@@ -573,6 +581,36 @@ private struct HighAlertCard: View {
                 if let left = awake.remainingText(at: ctx.date), awake.until != .distantFuture {
                     Text("\(left) left").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Glass.muted)
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Record the screen: one big button; while recording, the time and Stop.
+private struct RecordCard: View {
+    let recorder: ScreenRecorder
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            VStack(alignment: .leading, spacing: 8) {
+                Button { recorder.isActive ? recorder.stop() : recorder.start() } label: {
+                    ZStack {
+                        Circle().strokeBorder(.white, lineWidth: 3).frame(width: 46, height: 46)
+                        RoundedRectangle(cornerRadius: recorder.isActive ? 5 : 16, style: .continuous)
+                            .fill(Glass.rose)
+                            .frame(width: recorder.isActive ? 18 : 32, height: recorder.isActive ? 18 : 32)
+                    }
+                    .animation(.spring(response: 0.3, dampingFraction: 0.7), value: recorder.isActive)
+                }
+                .buttonStyle(PressableStyle())
+                Spacer(minLength: 0)
+                Text(recorder.isActive ? CallWing.elapsed(recorder.elapsed(at: ctx.date)) : "Screen Recording")
+                    .font(.system(size: recorder.isActive ? 22 : 13.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(recorder.isActive ? Glass.rose : .white)
+                Text(recorder.lastError ?? (recorder.isActive ? "Saving to Movies when you stop" : "The whole screen, without the notch"))
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(recorder.lastError == nil ? Glass.muted : Glass.rose)
+                    .lineLimit(2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }

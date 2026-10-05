@@ -142,3 +142,64 @@ struct TimerRing: View {
         }
     }
 }
+
+/// Recording: a red dot and the time recorded.
+struct RecordingWing: View {
+    let recorder: ScreenRecorder
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            HStack(spacing: 4) {
+                Circle().fill(Glass.rose).frame(width: 6, height: 6)
+                    .opacity(recorder.phase == .paused ? 0.4 : 1)
+                Text(CallWing.elapsed(recorder.elapsed(at: ctx.date)))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Glass.rose)
+            }
+            .fixedSize()
+        }
+    }
+}
+
+/// The recording's controls in the open notch: time, Pause, Restart, Stop, Discard.
+struct RecordingBar: View {
+    let recorder: ScreenRecorder
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { ctx in
+            HStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Circle().fill(Glass.rose).frame(width: 8, height: 8)
+                    Text(String(format: "%02d:%02d", Int(recorder.elapsed(at: ctx.date)) / 60, Int(recorder.elapsed(at: ctx.date)) % 60))
+                        .font(.system(size: 17, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                }
+                .padding(.trailing, 14)
+                Divider().frame(height: 22).overlay(.white.opacity(0.15))
+                Spacer(minLength: 8)
+                control(recorder.phase == .paused ? "play.fill" : "pause.fill", recorder.phase == .paused ? "Resume" : "Pause") {
+                    recorder.togglePause()
+                }
+                control("arrow.counterclockwise", "Restart") { recorder.restart() }
+                control("stop.fill", "Stop", tint: Glass.rose) { recorder.stop() }
+                control("trash", "Discard") { recorder.discard() }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 40)
+            .glassCard(radius: 12)
+        }
+    }
+
+    private func control(_ symbol: String, _ title: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 11.5, weight: .bold))
+                Text(title).font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 9).frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+    }
+}

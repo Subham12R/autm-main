@@ -45,6 +45,7 @@ final class NotchController {
         p.orderFrontRegardless()
 
         hub.start()
+        Basket.shared.moveToShelf = { [hub] urls in urls.forEach(hub.shelf.addFile) }
         feed.onStarted = { [weak self] in self?.releaseKeyboard() }
         feed.onFinished = { [hub] summary, ok in hub.taskFinished(summary: summary, ok: ok) }
 
@@ -150,7 +151,12 @@ final class NotchController {
         let pb = NSPasteboard(name: .drag)
         if type == .leftMouseUp {
             dragSeen = pb.changeCount
+            Basket.shared.dragEnded()
             return
+        }
+        if type == .leftMouseDragged {                     // a jiggle brings the Basket
+            Basket.shared.dragMoved(to: NSEvent.mouseLocation,
+                                    carrying: pb.changeCount != dragSeen && (pb.types ?? []).contains(.fileURL))
         }
         guard type == .leftMouseDragged, state.hovering, pb.changeCount != dragSeen,
               !(pb.types ?? []).isEmpty, !(state.showsHub && state.tab == .shelf) else { return }

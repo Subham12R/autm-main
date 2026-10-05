@@ -2,7 +2,7 @@ import Foundation
 
 /// One tab of the notch hub. Raw values match the protocol's `WidgetKind`, so Laya can name them.
 enum WidgetID: String, CaseIterable, Identifiable, Codable {
-    case home, ask, prompter, skills, music, weather, calendar, todos, reminders, notices, shelf, clipboard, mirror, coding, usage, system, batteries, screentime, timers
+    case home, ask, prompter, skills, music, weather, calendar, todos, reminders, notices, shelf, clipboard, mixer, mirror, coding, usage, system, batteries, screentime, timers
     /// Every other widget as a grid of tiles (the Home · Shelf · Music · Grid layout).
     case grid
 
@@ -37,6 +37,7 @@ enum WidgetID: String, CaseIterable, Identifiable, Codable {
         case .mirror: "Mirror"
         case .grid: "Everything"
         case .clipboard: "Clipboard"
+        case .mixer: "Sound"
         }
     }
 
@@ -61,6 +62,7 @@ enum WidgetID: String, CaseIterable, Identifiable, Codable {
         case .mirror: "person.crop.square.fill"
         case .grid: "square.grid.2x2.fill"
         case .clipboard: "doc.on.clipboard.fill"
+        case .mixer: "slider.horizontal.3"
         }
     }
 }
@@ -89,6 +91,7 @@ extension WidgetID {
         case .screentime: Color(red: 0.55, green: 0.4, blue: 0.95)
         case .timers: Color(red: 1.0, green: 0.6, blue: 0.15)
         case .clipboard: Color(red: 0.3, green: 0.62, blue: 1.0)
+        case .mixer: Color(red: 0.95, green: 0.35, blue: 0.55)
         }
     }
 }

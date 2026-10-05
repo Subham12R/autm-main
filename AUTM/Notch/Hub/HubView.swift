@@ -18,6 +18,12 @@ struct HubView: View {
                     .padding(.top, 4)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
+            if ScreenRecorder.shared.isActive {
+                RecordingBar(recorder: ScreenRecorder.shared)
+                    .padding(.horizontal, Self.inset)
+                    .padding(.top, 4)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
             widget
                 .id(state.tab)
                 .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -98,6 +104,7 @@ struct HubView: View {
         case .notices: NoticesWidget(center: hub.notices)
         case .grid: GridWidget(tabs: hub.settings.gridTabs) { select($0) }
         case .clipboard: ClipboardWidget(store: hub.clipboard)
+        case .mixer: MixerWidget(store: hub.mixer)
         }
     }
 }

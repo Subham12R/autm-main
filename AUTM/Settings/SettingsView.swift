@@ -7,12 +7,23 @@ struct SettingsView: View {
     @Bindable var voice: VoiceSettings
     @Bindable var hub: HubSettings
     @AppStorage("AUTMSettingsPage") private var page: Page = .general
+    @State private var trail = Trail(pages: [], index: 0)
+
+    /// Pages visited, for back and forward.
+    struct Trail { var pages: [Page]; var index: Int }
+
+    private func go(_ step: Int) {
+        let i = trail.index + step
+        guard trail.pages.indices.contains(i) else { return }
+        trail.index = i
+        page = trail.pages[i]
+    }
     @Environment(\.settingsSnapshot) private var snapshot
 
     enum Page: String, CaseIterable, Identifiable {
-        case general
+        case general, appearance
         case nowPlaying, calendar, weather, notifications  // live activities
-        case notch, usage                                  // the notch
+        case notch, shelf, sound, usage                    // the notch
         case voice, dictation, dictionary, snippets, skills, shortcuts, models   // assistant
         case privacy, about                                // system
         var id: String { rawValue }
@@ -20,9 +31,9 @@ struct SettingsView: View {
         /// Sidebar group heading (nil: top, no heading).
         var section: String? {
             switch self {
-            case .general: nil
+            case .general, .appearance: nil
             case .nowPlaying, .calendar, .weather, .notifications: "Live Activities"
-            case .notch, .usage: "Notch"
+            case .notch, .shelf, .sound, .usage: "Notch"
             case .voice, .dictation, .dictionary, .snippets, .skills, .shortcuts, .models: "Assistant"
             case .privacy, .about: "System"
             }
@@ -31,6 +42,9 @@ struct SettingsView: View {
         var title: String {
             switch self {
             case .general: "General"
+            case .appearance: "Appearance"
+            case .shelf: "Shelf & Basket"
+            case .sound: "Sound"
             case .nowPlaying: "Now Playing"
             case .calendar: "Calendar"
             case .weather: "Weather"
@@ -52,6 +66,9 @@ struct SettingsView: View {
         var subtitle: String {
             switch self {
             case .general: "How Autm starts and runs"
+            case .appearance: "Glass, notch or island, tabs, accent and the orb"
+            case .shelf: "Keep files at hand, zip and convert them"
+            case .sound: "Each app's own volume, and where sound plays"
             case .nowPlaying: "Spotify and Music, in the notch"
             case .calendar: "Your day, and meetings about to start"
             case .weather: "Where, and in which units"
@@ -73,6 +90,9 @@ struct SettingsView: View {
         var symbol: String {
             switch self {
             case .general: "gearshape.fill"
+            case .appearance: "paintbrush.fill"
+            case .shelf: "tray.full.fill"
+            case .sound: "speaker.wave.2.fill"
             case .nowPlaying: "waveform"
             case .calendar: "calendar"
             case .weather: "cloud.sun.fill"
@@ -94,6 +114,9 @@ struct SettingsView: View {
         var color: Color {
             switch self {
             case .general: Color(red: 0.45, green: 0.47, blue: 0.52)
+            case .appearance: Color(red: 0.30, green: 0.45, blue: 1.0)
+            case .shelf: Color(red: 0.35, green: 0.55, blue: 1.0)
+            case .sound: Color(red: 0.95, green: 0.35, blue: 0.55)
             case .nowPlaying: Color(red: 0.96, green: 0.30, blue: 0.45)
             case .calendar: Color(red: 0.94, green: 0.33, blue: 0.27)
             case .weather: Color(red: 0.25, green: 0.60, blue: 0.96)
@@ -118,8 +141,16 @@ struct SettingsView: View {
             Sidebar(page: $page, model: model, voice: voice)
                 .frame(width: 216)
             Rectangle().fill(.black.opacity(0.45)).frame(width: 1)
-            Detail(page: page, model: model, voice: voice, hub: hub)
+            Detail(page: page, model: model, voice: voice, hub: hub,
+                   back: trail.index > 0 ? { go(-1) } : nil,
+                   forward: trail.index < trail.pages.count - 1 ? { go(1) } : nil)
         }
+        .onChange(of: page) { _, p in
+            guard trail.pages[safe: trail.index] != p else { return }
+            trail.pages = Array(trail.pages.prefix(trail.index + 1)) + [p]
+            trail.index = trail.pages.count - 1
+        }
+        .onAppear { if trail.pages.isEmpty { trail = Trail(pages: [page], index: 0) } }
         .background {
             ZStack {
                 if !snapshot { VisualEffect(material: .hudWindow) }
@@ -142,10 +173,19 @@ private struct Sidebar: View {
     let voice: VoiceSettings
     @Environment(\.settingsSnapshot) private var snapshot
 
+    @State private var query = ""
+
+    /// Pages whose name or description has what you typed.
+    private var shown: [SettingsView.Page] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return q.isEmpty ? SettingsView.Page.allCases
+            : SettingsView.Page.allCases.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.subtitle.localizedCaseInsensitiveContains(q) }
+    }
+
     private var pages: some View {
         VStack(alignment: .leading, spacing: 1) {
-            ForEach(SettingsView.Page.allCases) { p in
-                if let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
+            ForEach(shown) { p in
+                if query.isEmpty, let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
                     Text(section)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Glass.faint)
@@ -169,7 +209,7 @@ private struct Sidebar: View {
                 BlobView(size: 30, state: voice.paused ? .sleep : .idle)
                     .frame(width: 34, height: 34)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Autm")
+                    Text(HomeWidget.firstName == "there" ? "Autm" : HomeWidget.firstName)
                         .font(.system(size: 17, weight: .bold))
                         .tracking(-0.5)
                         .foregroundStyle(.white)
@@ -181,7 +221,20 @@ private struct Sidebar: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.bottom, 18)
+            .padding(.bottom, 14)
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.faint)
+                TextField("Search settings", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5))
+                    .onSubmit { if let first = shown.first { page = first } }
+            }
+            .padding(.horizontal, 10).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            .padding(.horizontal, 12)
+            .padding(.bottom, 10)
 
             // the pages scroll when the window is shorter than the list (header and footer stay put);
             // without this the column overflows and gets centred, pushing the header under the traffic lights
@@ -232,11 +285,20 @@ private struct Detail: View {
     @Bindable var model: SettingsModel
     @Bindable var voice: VoiceSettings
     @Bindable var hub: HubSettings
+    var back: (() -> Void)? = nil
+    var forward: (() -> Void)? = nil
     @Environment(\.settingsSnapshot) private var snapshot
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .center, spacing: 12) {
+                HStack(spacing: 0) {
+                    navButton("chevron.left", back).help("Back")
+                    Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 14)
+                    navButton("chevron.right", forward).help("Forward")
+                }
+                .background(Capsule().fill(.white.opacity(0.07)))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: 1))
                 VStack(alignment: .leading, spacing: 3) {
                     Text(page.title)
                         .font(.system(size: 22, weight: .bold))
@@ -259,6 +321,9 @@ private struct Detail: View {
                 VStack(alignment: .leading, spacing: 24) {
                     switch page {
                     case .general: GeneralPage(model: model)
+                    case .appearance: AppearancePage()
+                    case .shelf: ShelfPage()
+                    case .sound: SoundPage()
                     case .notch: NotchPage(hub: hub)
                     case .nowPlaying: NowPlayingPage(hub: hub)
                     case .calendar: CalendarPage(hub: hub)
@@ -287,6 +352,17 @@ private struct Detail: View {
         .background(Color.black.opacity(0.22))
     }
 
+    private func navButton(_ symbol: String, _ action: (() -> Void)?) -> some View {
+        Button { action?() } label: {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(action == nil ? 0.25 : 0.85))
+                .frame(width: 30, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(action == nil)
+    }
+
     /// ScrollView, except in snapshots (ImageRenderer can't draw scroll views).
     @ViewBuilder private func scroller<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         if snapshot {
@@ -308,9 +384,6 @@ private struct GeneralPage: View {
     @Bindable var model: SettingsModel
 
     var body: some View {
-        GlassSection(title: "Appearance", footer: "The notch, the menu bar's Settings and onboarding all follow this color.") {
-            MascotPicker()
-        }
         GlassSection(title: "Startup") {
             GlassRow(title: "Launch at login", detail: "Autm starts quietly in the menu bar and notch") {
                 Toggle("", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
@@ -332,10 +405,18 @@ private struct NotchPage: View {
     @AppStorage(MediaKeys.enabledKey) private var hudInNotch = true
 
     var body: some View {
-        GlassSection(title: "Tabs", footer: "Hover the notch to open it. Home is always there; Tasks holds to-dos and reminders.") {
-            ForEach(Array(WidgetID.tabs.filter { $0 != .home }.enumerated()), id: \.element) { i, tab in
+        GlassSection(title: "Tabs", footer: "Hover the notch to open it. Home is always there; Tasks holds to-dos and reminders. The arrow moves a tab earlier in the bar (Settings › Appearance › Tabs for Home · Shelf · Music · Grid).") {
+            let ordered = hub.tabOrder.filter { WidgetID.tabs.contains($0) && $0 != .home }
+            ForEach(Array((ordered + WidgetID.tabs.filter { $0 != .home && !ordered.contains($0) }).enumerated()), id: \.element) { i, tab in
                 if i > 0 { RowDivider() }
                 GlassRow(title: tab.title, symbol: tab.symbol) {
+                    if i > 0 {
+                        Button { withAnimation(.snappy) { hub.moveUp(tab) } } label: {
+                            Image(systemName: "arrow.up").font(.system(size: 11, weight: .bold)).foregroundStyle(Glass.muted)
+                                .frame(width: 26, height: 26).background(Circle().fill(.white.opacity(0.06)))
+                        }
+                        .buttonStyle(.plain).help("Move earlier")
+                    }
                     Toggle("", isOn: Binding(get: { !hub.hiddenTabs.contains(tab) },
                                              set: { on in
                                                  if on { hub.hiddenTabs.remove(tab) } else { hub.hiddenTabs.insert(tab) }
@@ -445,7 +526,7 @@ private struct WeatherPage: View {
 
 /// The live orb next to one swatch per palette. The choice is saved right away and
 /// every orb (notch included) follows it; the preview lights up when you pick a new one.
-private struct MascotPicker: View {
+struct MascotPicker: View {
     @AppStorage(AgentStyle.storageKey) private var chosen = AgentStyle.default.name
     @State private var cheer = 0                       // > 0 while the preview is happy
 
@@ -869,4 +950,8 @@ enum ModelName {
         default: name
         }
     }
+}
+
+extension Array {
+    subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
 }

@@ -21,6 +21,7 @@ final class HubModel {
     let shelfActions: ShelfActions
     let home = HomeLayout()
     let output = AudioOutputStore()
+    let mixer = AppVolumeStore()
     let notices = NoticeCenter.shared
     @ObservationIgnored private lazy var prompterListener = PrompterListener(store: prompter)
     /// The mic is the teleprompter's while it follows your voice (the wake word pauses).
@@ -63,6 +64,7 @@ final class HubModel {
         screenTime.start()
         system.onPlugIn = { [weak self] b in self?.flashCharging(b) }
         ActivityCenter.shared.start()
+        ScreenRecorder.shared.onSaved = { [shelf] url in shelf.addFile(url) }
         prompter.onListening = { [weak self] on in self?.prompterMic(on) }
         clipboard.start()
         notices.start()
@@ -88,6 +90,7 @@ final class HubModel {
         case .coding: Task { await coding.refresh() }
         case .batteries: system.refreshDevices()
         case .skills: refreshSkills()
+        case .mixer: mixer.refresh()
         case .ask, .timers, .screentime, .prompter, .shelf, .mirror, .grid, .clipboard: break
         case .notices: notices.recheckHistory()
         }
@@ -177,7 +180,7 @@ final class HubModel {
             system.refreshDevices()
             try? await Task.sleep(for: .milliseconds(600))
             return batterySummary
-        case .home, .ask, .grid, .clipboard:
+        case .home, .ask, .grid, .clipboard, .mixer:
             activate(tab)
             return "Here you go"
         }

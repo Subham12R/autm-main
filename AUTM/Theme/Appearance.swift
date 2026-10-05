@@ -75,11 +75,13 @@ final class Appearance {
     var satellites: Bool { didSet { save(satellites, Keys.satellites) } }
     /// The closed notch's activity grows into a two-line banner for a moment (charging, a drive, VPN).
     var banners: Bool { didSet { save(banners, Keys.banners) } }
+    /// Jiggle a drag to get the Basket.
+    var basket: Bool { didSet { save(basket, Keys.basket) } }
 
     private enum Keys {
         static let surface = "AUTMLookSurface", mode = "AUTMLookMode", tabBar = "AUTMLookTabBar"
         static let layout = "AUTMLookLayout", accent = "AUTMLookAccent", glass = "AUTMLookGlass"
-        static let satellites = "AUTMLookSatellites", banners = "AUTMLookBanners"
+        static let satellites = "AUTMLookSatellites", banners = "AUTMLookBanners", basket = "AUTMLookBasket"
     }
 
     init(defaults d: UserDefaults = .standard) {
@@ -91,6 +93,7 @@ final class Appearance {
         glassAmount = d.object(forKey: Keys.glass) as? Double ?? 0.6
         satellites = d.object(forKey: Keys.satellites) as? Bool ?? true
         banners = d.object(forKey: Keys.banners) as? Bool ?? true
+        basket = d.object(forKey: Keys.basket) as? Bool ?? true
     }
 
     private func save(_ value: Any, _ key: String) { UserDefaults.standard.set(value, forKey: key) }
