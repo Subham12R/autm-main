@@ -15,6 +15,20 @@ final class BackendBridge {
     /// Fired when a prompt appears / goes away, so voice can listen for the answer.
     var onPrompt: (() -> Void)?
     var onPromptClosed: (() -> Void)?
+    /// `settings_info` for the Settings window.
+    var onSettingsInfo: ((SettingsInfo) -> Void)?
+    /// `widget`: Laya opens (or changes) a notch widget; the answer goes back as `widget_result`.
+    var onWidget: ((Widget) async -> WidgetResult)?
+    /// `chat_reply`: Ask Autm's answer.
+    var onChatReply: ((ChatReply) -> Void)?
+    /// `speak`: read a short answer aloud.
+    var onSpeak: ((String) -> Void)?
+    /// A task finished (ok, summary): the speaker says it in "Everything" mode.
+    var onFinished: ((Bool, String?) -> Void)?
+    /// A question or approval is showing: its words, for saying it out loud.
+    var onPromptText: ((String) -> Void)?
+    /// The request running now was spoken (push-to-talk, wake word), not typed.
+    private(set) var lastTaskByVoice = false
     /// After ⌥Esc, refuse desktop actions until you give a new task (spec 11).
     private var stopped = false
 
@@ -54,7 +68,10 @@ final class BackendBridge {
     }
 
     func send(_ message: Message) {
-        if case .userTask = message { stopped = false }    // a new request lifts the stop
+        if case .userTask(let t) = message {               // a new request lifts the stop
+            stopped = false
+            lastTaskByVoice = t.source == .voice
+        }
         client.send(message)
     }
 
@@ -84,6 +101,7 @@ final class BackendBridge {
             completion(approved)
         }
         state.pendingConfirm = request
+        onPromptText?(prompt)
         onPrompt?()
         // unanswered approvals expire as "no", like the backend assumes; a late tap can't act on a stale step
         DispatchQueue.main.asyncAfter(deadline: .now() + 120) { request.resolve(false) }
@@ -101,6 +119,7 @@ final class BackendBridge {
             completion(text, source)
         }
         state.pendingAsk = request
+        onPromptText?(question)
         onPrompt?()
     }
 
@@ -136,7 +155,10 @@ final class BackendBridge {
         case .taskFinished(let f):
             state.pendingConfirm?.resolve(false)
             state.pendingAsk?.resolve("", .text)
-            if !(stopped && !state.isWorking) { feed.finished(ok: f.ok, summary: f.summary) }
+            if !(stopped && !state.isWorking) {
+                feed.finished(ok: f.ok, summary: f.summary)
+                onFinished?(f.ok, f.summary)
+            }
 
         case .ask(let a):
             ask(a.question, suggestions: a.suggestions ?? []) { [client] text, source in
@@ -170,7 +192,7 @@ final class BackendBridge {
             args.removeValue(forKey: "confirmed")          // Python can't approve its own actions
             perform(.act(Act(action: act.action, args: args)), replyTo: env.id)
 
-        case .getTree, .getScreenshot:
+        case .getTree, .getScreenshot, .getScreenText:
             perform(env.message, replyTo: env.id)
 
         case .recordStart:
@@ -180,13 +202,25 @@ final class BackendBridge {
             state.learning = false
             perform(env.message, replyTo: env.id)
 
+        case .settingsInfo(let info):
+            onSettingsInfo?(info)
+
+        case .widget(let w):
+            Task { [client, onWidget] in
+                let result = await onWidget?(w) ?? WidgetResult(ok: false, summary: "The notch isn't ready")
+                client.send(.widgetResult(result), replyTo: env.id)
+            }
+
+        case .chatReply(let r):
+            onChatReply?(r)
+
         case .speak(let s):
-            log.info("speak (v1.1, ignored): \(s.text, privacy: .public)")
+            onSpeak?(s.text)
         case .error(let e):
             log.warning("backend error \(e.code.rawValue, privacy: .public): \(e.message, privacy: .public)")
 
         case .hello, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
-             .confirmResult, .cancelTask, .askResult, .recording, .unknown:
+             .confirmResult, .cancelTask, .askResult, .recording, .settingsAction, .widgetResult, .chat, .screenText, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }
     }

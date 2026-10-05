@@ -11,6 +11,13 @@ Everything runs on your Mac: Apple's on-device speech recognition, a 421M decisi
 | Ask | What happens |
 |---|---|
 | "Open Safari", "press ⌘T", "type 'hello'" | Rules handle it instantly, with no model involved |
+| "Close Spotify", "close the app", "hide WhatsApp", "close this tab" | Quits or hides the app, or presses the window key; "stop the music" never quits |
+| "Open WhatsApp and message Archie that I'll be late" | Opens the chat (confirms a name that isn't exact, checks the header), types, asks before sending; a "no" clears the text |
+| "Search for RG" … "message him I'm outside" | Opens that chat, then writes to whoever's chat is open |
+| "Play Rakh Lo Tum Chupake by Arpit Bala" | Spotify search, then plays the best-matching song and checks it's the one playing |
+| "Bit more", "again", "play it" | Follow-ups to your previous request (within 3 minutes) |
+| "Search for RG in Telegram and send him hi" | Apps with no adapter: Gemma plans the steps from the screen, Laya does each one; Return after a message asks first |
+| "Run git status in Ghostty" | Typed into a terminal you can see; otherwise runs quietly and shows `$ command → output` |
 | "Play my liked songs on Spotify", "what's playing?", "set volume to 30" | The app's own scripting (AppleScript or deep links), with no clicking |
 | "Archive the email from Sam", "make the text bold", "turn on dark mode" | **Laya** reads the app's Accessibility tree, picks the element, clicks, and checks it worked |
 | "Fill in my name Ada Lovelace and ada@example.com" | Typed form fill: values come from your words, not from a language model |
@@ -34,6 +41,13 @@ Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) 
 | "practice", "roll back the training" | Train Laya on your corrections / undo the last training |
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
+
+The **menu-bar mascot** shows what Autm is doing (green while working, red while learning, faded when paused). Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
+- launching at login, the wake word and the shortcuts;
+- models and their disk use, rolling back training, and removing Gemma's download;
+- your taught skills (delete any of them);
+- privacy: turning the decision log on or off, clearing it, and forgetting everything learned;
+- the build version.
 
 ## Install a build
 
@@ -132,6 +146,10 @@ Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.de
 | `-AUTMWakeWord YES` | Wake word on for this launch |
 | `-AUTMDemo YES` | UI-only demo timeline (no backend) |
 | `-AUTMDevBoard YES` | Window with every mascot state |
+| `-AUTMOpenSettings YES` | Open Settings once the backend is up |
+| `-AUTMSettingsSnapshot <dir>` | Render every Settings page to PNGs off-screen, then quit (design review) |
+| `-AUTMHubSnapshot <dir>` | Render the closed notch and every hub tab to PNGs off-screen, then quit |
+| `-AUTMHubTab <tab>` | Open the notch pinned on a hub tab (`home`, `weather`, `calendar`, `todos`, …) |
 | `-AUTMBackendEnv "K=V,K2=V2"` | Extra environment for the spawned backend (e.g. `AUTM_DEMO=control`) |
 | `-AUTMBackendPort 8765 -AUTMBackendToken dev` | Connect to a backend you started with `scripts/dev.sh backend` |
 | `-AUTMBackendDir <path>` | Use a different backend folder |

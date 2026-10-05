@@ -250,18 +250,22 @@
 		000000000000000111000000 /* Debug configuration for PBXNativeTarget "autm-main" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "Autm Dev";
 				CODE_SIGN_ENTITLEMENTS = "config/autm-main.entitlements";
+				CODE_SIGN_IDENTITY = "Autm Dev";
 				CODE_SIGN_STYLE = Manual;
-				ENABLE_HARDENED_RUNTIME = NO;      /* Debug loads autm-main.debug.dylib, which library validation rejects under a self-signed cert */
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Autm controls apps like Spotify, Music and Safari through their own scripting when you ask it to.";
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Autm controls apps like Spotify, Music and Safari through their own scripting when you ask it to.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Autm shows today's events in the notch and tells you what's next when you ask.";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Autm uses your rough location for the weather in the notch.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Autm uses your rough location for the weather in the notch.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AUTM listens only while you hold the talk key or after its wake word. Audio never leaves this Mac.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Autm lists your reminders in the notch so you can check them off, and adds new ones when you ask.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "AUTM turns what you say into text on this Mac so it can act on it.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
@@ -294,18 +298,22 @@
 		000000000000000112000000 /* Release configuration for PBXNativeTarget "autm-main" */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_IDENTITY = "Autm Dev";
 				CODE_SIGN_ENTITLEMENTS = "config/autm-main.entitlements";
+				CODE_SIGN_IDENTITY = "Autm Dev";
 				CODE_SIGN_STYLE = Manual;
-				ENABLE_HARDENED_RUNTIME = YES;
-				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Autm controls apps like Spotify, Music and Safari through their own scripting when you ask it to.";
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSAppleEventsUsageDescription = "Autm controls apps like Spotify, Music and Safari through their own scripting when you ask it to.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Autm shows today's events in the notch and tells you what's next when you ask.";
+				INFOPLIST_KEY_NSLocationUsageDescription = "Autm uses your rough location for the weather in the notch.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Autm uses your rough location for the weather in the notch.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AUTM listens only while you hold the talk key or after its wake word. Audio never leaves this Mac.";
+				INFOPLIST_KEY_NSRemindersFullAccessUsageDescription = "Autm lists your reminders in the notch so you can check them off, and adds new ones when you ask.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "AUTM turns what you say into text on this Mac so it can act on it.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;

@@ -77,8 +77,32 @@ def _unique(labels: list[str]) -> list[str]:
     return out
 
 
+def from_notch_decision(d: dict) -> list[Example]:
+    """A logged notch pick -> Laya examples. Done = the pick was right (a rule's pick is certain);
+    you saying no to it means it was wrong. Failures (no such to-do, no access) say nothing about
+    the classification, so they're skipped."""
+    outcome, options, choice = d.get("outcome"), list(d.get("options") or []), d.get("choice")
+    if outcome not in ("ok", "denied") or not isinstance(choice, int) or not 0 <= choice < len(options):
+        return []
+    state, group = {"request": d.get("task", "")}, f"notch-log:{d.get('task', '')}"
+    w = 1.0 if d.get("how") == "rule" else 1.5
+    does = lambda i: noul(prompts.laya_notch_does(options[i]))
+    if outcome == "ok":
+        out = [Example(state, does(choice), 1, weight=w, source="log", group=group)]
+        if d.get("kind") == "notch" or d.get("domain") == "notch":       # the widget gate only for widget tools
+            out.insert(0, Example(state, noul(prompts.LAYA_IS_NOTCH), 1, weight=w, source="log", group=group))
+        # it was this one, so it wasn't the others (lighter: one right answer, many wrong ones)
+        out += [Example(state, does(i), 0, weight=0.3, source="log", group=group)
+                for i, label in enumerate(options) if i != choice and label != prompts.NOTCH_NONE]
+        return out
+    # denied: whatever it was, it wasn't this
+    return [Example(state, does(choice), 0, weight=w, source="log", group=group)]
+
+
 def from_decision(d: dict) -> list[Example]:
     """One logged decision -> choice + yes/no examples, if its outcome tells us the answer."""
+    if d.get("kind") in ("notch", "tool"):
+        return from_notch_decision(d)
     outcome = d.get("outcome")
     options: list[dict] = list(d.get("options") or [])
     if not options or outcome not in ("ok", "corrected", "denied", "failed"):

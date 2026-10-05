@@ -44,6 +44,41 @@ nonisolated enum ConfirmRisk: String, Codable, Sendable, CaseIterable {
     case terminal
 }
 
+nonisolated enum WidgetKind: String, Codable, Sendable, CaseIterable {
+    case home
+    case ask
+    case music
+    case weather
+    case calendar
+    case reminders
+    case todos
+    case system
+    case timers
+    case usage
+    case screentime
+    case coding
+    case batteries
+    case prompter
+    case clipboard
+}
+
+nonisolated enum WidgetActionKind: String, Codable, Sendable, CaseIterable {
+    case show
+    case add
+    case complete
+    case start
+    case stop
+    case pause
+    case resume
+    case move
+    case star
+    case remove
+    case load
+    case restart
+    case speed
+    case set
+}
+
 nonisolated enum ErrorCode: String, Codable, Sendable, CaseIterable {
     case permissionDenied = "permission_denied"
     case nodeNotFound = "node_not_found"
@@ -54,6 +89,16 @@ nonisolated enum ErrorCode: String, Codable, Sendable, CaseIterable {
     case needsConfirmation = "needs_confirmation"
     case denied
     case appChanged = "app_changed"
+}
+
+nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
+    case refresh
+    case deleteSkill = "delete_skill"
+    case rollbackTraining = "rollback_training"
+    case forgetLearning = "forget_learning"
+    case clearDecisions = "clear_decisions"
+    case removeGemma = "remove_gemma"
+    case setDecisionLog = "set_decision_log"
 }
 
 nonisolated struct AppRef: Codable, Sendable, Equatable {
@@ -183,6 +228,35 @@ nonisolated struct Speak: Codable, Sendable, Equatable {
     var text: String
 }
 
+/// Open a notch widget (and change it). Swift replies widget_result with a one-line answer.
+nonisolated struct Widget: Codable, Sendable, Equatable {
+    var widget: WidgetKind
+    var action: WidgetActionKind
+    /// To-do / reminder text, or a timer label
+    var text: String?
+    /// Timer length, or a reminder's due time from now
+    var seconds: Double?
+    /// Calendar event start, Unix time (seconds)
+    var at: Double?
+    /// Calendar event length
+    var minutes: Double?
+    /// Calendar event lasts all day
+    var allDay: Bool?
+    /// Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off
+    var value: String?
+
+    enum CodingKeys: String, CodingKey {
+        case widget
+        case action
+        case text
+        case seconds
+        case at
+        case minutes
+        case allDay = "all_day"
+        case value
+    }
+}
+
 nonisolated struct Hello: Codable, Sendable, Equatable {
     var appVersion: String
     var `protocol`: Int
@@ -285,11 +359,121 @@ nonisolated struct Recording: Codable, Sendable, Equatable {
     var steps: [RecordedStep]
 }
 
+nonisolated struct ChatTurn: Codable, Sendable, Equatable {
+    var role: String
+    var text: String
+}
+
+/// Ask Autm: a typed message. Actions run as tasks; questions are answered by Gemma on this Mac.
+nonisolated struct Chat: Codable, Sendable, Equatable {
+    var text: String
+    /// Earlier turns, oldest first
+    var history: [ChatTurn]?
+}
+
+nonisolated struct ChatReply: Codable, Sendable, Equatable {
+    var text: String
+    /// It was an action: it's running as a task (summary follows)
+    var task: Bool
+}
+
+/// Eyes: capture the front window (or the whole screen) and read it with on-device OCR.
+nonisolated struct GetScreenText: Codable, Sendable, Equatable {
+    var target: ScreenshotTarget
+    /// Also keep the PNG (for Gemma's vision); deleted after a minute
+    var keepImage: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case target
+        case keepImage = "keep_image"
+    }
+}
+
+nonisolated struct ScreenTextItem: Codable, Sendable, Equatable {
+    var text: String
+    /// Global screen points, top-left origin
+    var x: Double
+    var y: Double
+    var w: Double
+    var h: Double
+    var confidence: Double?
+}
+
+nonisolated struct ScreenText: Codable, Sendable, Equatable {
+    /// Bundle id of the captured window's app
+    var app: String
+    var items: [ScreenTextItem]
+    /// The screenshot, when keep_image was set
+    var path: String?
+}
+
+nonisolated struct WidgetResult: Codable, Sendable, Equatable {
+    var ok: Bool
+    var summary: String
+}
+
 /// A request is waiting behind the running task.
 nonisolated struct TaskQueued: Codable, Sendable, Equatable {
     var label: String
     /// 1 = next up
     var position: Int
+}
+
+/// From the Settings window. The backend answers with settings_info (also for refresh).
+nonisolated struct SettingsAction: Codable, Sendable, Equatable {
+    var action: SettingsActionKind
+    /// delete_skill: the skill's name
+    var name: String?
+    /// set_decision_log: on/off
+    var value: Bool?
+}
+
+nonisolated struct SkillInfo: Codable, Sendable, Equatable {
+    var name: String
+    var description: String
+    var triggers: [String]
+}
+
+nonisolated struct ModelInfo: Codable, Sendable, Equatable {
+    /// Laya / Gemma
+    var name: String
+    /// Hugging Face repo id
+    var repo: String
+    /// On disk; 0 = not downloaded
+    var sizeBytes: Int
+    var loaded: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case repo
+        case sizeBytes = "size_bytes"
+        case loaded
+    }
+}
+
+/// What the backend knows and stores, for the Settings window.
+nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
+    var skills: [SkillInfo]
+    /// Active Laya head (absent = the base model)
+    var trainingVersion: String?
+    var trainingVersions: [String]
+    var models: [ModelInfo]
+    var decisionLog: Bool
+    var decisionCount: Int?
+    var dataDir: String
+    /// Result of the last action, shown once
+    var message: String?
+
+    enum CodingKeys: String, CodingKey {
+        case skills
+        case trainingVersion = "training_version"
+        case trainingVersions = "training_versions"
+        case models
+        case decisionLog = "decision_log"
+        case decisionCount = "decision_count"
+        case dataDir = "data_dir"
+        case message
+    }
 }
 
 nonisolated struct ErrorPayload: Codable, Sendable, Equatable {
@@ -305,18 +489,23 @@ nonisolated enum Message: Sendable, Equatable {
     case taskProgress(TaskProgress)
     case taskFinished(TaskFinished)
     case getTree(GetTree)
+    case getScreenText(GetScreenText)
     case getScreenshot(GetScreenshot)
     case act(Act)
     case speak(Speak)
     case confirm(Confirm)
     case ask(Ask)
     case taskQueued(TaskQueued)
+    case widget(Widget)
+    case chatReply(ChatReply)
     case recordStart(RecordStart)
     case recordStop(RecordStop)
+    case settingsInfo(SettingsInfo)
     case hello(Hello)
     case userTask(UserTask)
     case voiceState(VoiceStatus)
     case tree(Tree)
+    case screenText(ScreenText)
     case screenshot(Screenshot)
     case actResult(ActResult)
     case permissionStatus(Permissions)
@@ -324,6 +513,9 @@ nonisolated enum Message: Sendable, Equatable {
     case cancelTask(CancelTask)
     case askResult(AskResult)
     case recording(Recording)
+    case settingsAction(SettingsAction)
+    case widgetResult(WidgetResult)
+    case chat(Chat)
     case error(ErrorPayload)
     case unknown(String)
 
@@ -335,18 +527,23 @@ nonisolated enum Message: Sendable, Equatable {
         case .taskProgress: "task_progress"
         case .taskFinished: "task_finished"
         case .getTree: "get_tree"
+        case .getScreenText: "get_screen_text"
         case .getScreenshot: "get_screenshot"
         case .act: "act"
         case .speak: "speak"
         case .confirm: "confirm"
         case .ask: "ask"
         case .taskQueued: "task_queued"
+        case .widget: "widget"
+        case .chatReply: "chat_reply"
         case .recordStart: "record_start"
         case .recordStop: "record_stop"
+        case .settingsInfo: "settings_info"
         case .hello: "hello"
         case .userTask: "user_task"
         case .voiceState: "voice_state"
         case .tree: "tree"
+        case .screenText: "screen_text"
         case .screenshot: "screenshot"
         case .actResult: "act_result"
         case .permissionStatus: "permission_status"
@@ -354,6 +551,9 @@ nonisolated enum Message: Sendable, Equatable {
         case .cancelTask: "cancel_task"
         case .askResult: "ask_result"
         case .recording: "recording"
+        case .settingsAction: "settings_action"
+        case .widgetResult: "widget_result"
+        case .chat: "chat"
         case .error: "error"
         case .unknown(let type): type
         }
@@ -398,18 +598,23 @@ nonisolated struct Envelope: Codable, Sendable {
         case "task_progress": message = .taskProgress(try c.decode(TaskProgress.self, forKey: .payload))
         case "task_finished": message = .taskFinished(try c.decode(TaskFinished.self, forKey: .payload))
         case "get_tree": message = .getTree(try c.decode(GetTree.self, forKey: .payload))
+        case "get_screen_text": message = .getScreenText(try c.decode(GetScreenText.self, forKey: .payload))
         case "get_screenshot": message = .getScreenshot(try c.decode(GetScreenshot.self, forKey: .payload))
         case "act": message = .act(try c.decode(Act.self, forKey: .payload))
         case "speak": message = .speak(try c.decode(Speak.self, forKey: .payload))
         case "confirm": message = .confirm(try c.decode(Confirm.self, forKey: .payload))
         case "ask": message = .ask(try c.decode(Ask.self, forKey: .payload))
         case "task_queued": message = .taskQueued(try c.decode(TaskQueued.self, forKey: .payload))
+        case "widget": message = .widget(try c.decode(Widget.self, forKey: .payload))
+        case "chat_reply": message = .chatReply(try c.decode(ChatReply.self, forKey: .payload))
         case "record_start": message = .recordStart(try c.decode(RecordStart.self, forKey: .payload))
         case "record_stop": message = .recordStop(try c.decode(RecordStop.self, forKey: .payload))
+        case "settings_info": message = .settingsInfo(try c.decode(SettingsInfo.self, forKey: .payload))
         case "hello": message = .hello(try c.decode(Hello.self, forKey: .payload))
         case "user_task": message = .userTask(try c.decode(UserTask.self, forKey: .payload))
         case "voice_state": message = .voiceState(try c.decode(VoiceStatus.self, forKey: .payload))
         case "tree": message = .tree(try c.decode(Tree.self, forKey: .payload))
+        case "screen_text": message = .screenText(try c.decode(ScreenText.self, forKey: .payload))
         case "screenshot": message = .screenshot(try c.decode(Screenshot.self, forKey: .payload))
         case "act_result": message = .actResult(try c.decode(ActResult.self, forKey: .payload))
         case "permission_status": message = .permissionStatus(try c.decode(Permissions.self, forKey: .payload))
@@ -417,6 +622,9 @@ nonisolated struct Envelope: Codable, Sendable {
         case "cancel_task": message = .cancelTask(try c.decode(CancelTask.self, forKey: .payload))
         case "ask_result": message = .askResult(try c.decode(AskResult.self, forKey: .payload))
         case "recording": message = .recording(try c.decode(Recording.self, forKey: .payload))
+        case "settings_action": message = .settingsAction(try c.decode(SettingsAction.self, forKey: .payload))
+        case "widget_result": message = .widgetResult(try c.decode(WidgetResult.self, forKey: .payload))
+        case "chat": message = .chat(try c.decode(Chat.self, forKey: .payload))
         case "error": message = .error(try c.decode(ErrorPayload.self, forKey: .payload))
         default: message = .unknown(type)
         }
@@ -436,18 +644,23 @@ nonisolated struct Envelope: Codable, Sendable {
         case .taskProgress(let payload): try c.encode(payload, forKey: .payload)
         case .taskFinished(let payload): try c.encode(payload, forKey: .payload)
         case .getTree(let payload): try c.encode(payload, forKey: .payload)
+        case .getScreenText(let payload): try c.encode(payload, forKey: .payload)
         case .getScreenshot(let payload): try c.encode(payload, forKey: .payload)
         case .act(let payload): try c.encode(payload, forKey: .payload)
         case .speak(let payload): try c.encode(payload, forKey: .payload)
         case .confirm(let payload): try c.encode(payload, forKey: .payload)
         case .ask(let payload): try c.encode(payload, forKey: .payload)
         case .taskQueued(let payload): try c.encode(payload, forKey: .payload)
+        case .widget(let payload): try c.encode(payload, forKey: .payload)
+        case .chatReply(let payload): try c.encode(payload, forKey: .payload)
         case .recordStart(let payload): try c.encode(payload, forKey: .payload)
         case .recordStop(let payload): try c.encode(payload, forKey: .payload)
+        case .settingsInfo(let payload): try c.encode(payload, forKey: .payload)
         case .hello(let payload): try c.encode(payload, forKey: .payload)
         case .userTask(let payload): try c.encode(payload, forKey: .payload)
         case .voiceState(let payload): try c.encode(payload, forKey: .payload)
         case .tree(let payload): try c.encode(payload, forKey: .payload)
+        case .screenText(let payload): try c.encode(payload, forKey: .payload)
         case .screenshot(let payload): try c.encode(payload, forKey: .payload)
         case .actResult(let payload): try c.encode(payload, forKey: .payload)
         case .permissionStatus(let payload): try c.encode(payload, forKey: .payload)
@@ -455,6 +668,9 @@ nonisolated struct Envelope: Codable, Sendable {
         case .cancelTask(let payload): try c.encode(payload, forKey: .payload)
         case .askResult(let payload): try c.encode(payload, forKey: .payload)
         case .recording(let payload): try c.encode(payload, forKey: .payload)
+        case .settingsAction(let payload): try c.encode(payload, forKey: .payload)
+        case .widgetResult(let payload): try c.encode(payload, forKey: .payload)
+        case .chat(let payload): try c.encode(payload, forKey: .payload)
         case .error(let payload): try c.encode(payload, forKey: .payload)
         case .unknown: try c.encode([String: String](), forKey: .payload)
         }

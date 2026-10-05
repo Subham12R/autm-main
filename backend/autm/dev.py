@@ -2,12 +2,15 @@
 
 AUTM_DEMO=1        M3 checks: a wink, the task timeline, one malformed and one unknown frame.
 AUTM_DEMO=control  M6 checks: launch TextEdit, new document, type, read the tree back, click by node.
+AUTM_DEMO=inspect:<bundle id>[|<url to open first>];...  Save each app's element list (personal text
+                   masked) to <data>/inspect/<bundle>.json, for building app flows.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import logging
 import time
 
@@ -101,3 +104,49 @@ async def run(s) -> None:
     await wait(3.0)
     await s.send("task_finished", TaskFinished(ok=False, summary="No account is set up in Mail"))
     log.info("demo: done")
+
+
+# MARK: inspect
+
+_PERSONAL_KINDS = {"row", "cell", "text", "link"}     # chat names, message previews, document text
+
+
+async def run_inspect(s, spec: str) -> None:
+    """Launch each app (optionally open a URL in it first), wait, save its elements. Labels of rows,
+    cells, text and links are masked to their length; fields' values are never saved."""
+    from .actor.log import data_dir
+    from .agent import osa
+    from .perception.snapshot import elements
+
+    c = Control(s)
+    raw_results = os.environ.get("AUTM_INSPECT_RESULTS") == "1"     # search results aren't personal
+    out = data_dir() / "inspect"
+    out.mkdir(parents=True, exist_ok=True)
+    await asyncio.sleep(1.0)
+    for item in filter(None, spec.split(";")):
+        bundle, _, url = item.partition("|")
+        try:
+            await c.launch(bundle)
+            if url.startswith("key:"):                    # e.g. key:cmd+n to inspect a panel the key opens
+                await asyncio.sleep(1.5)
+                await c.key(url.removeprefix("key:"), app=bundle)
+            elif url:
+                await asyncio.sleep(1.5)
+                await osa.open_url(url)
+            await asyncio.sleep(3.0)
+            tree = await c.get_tree(bundle, max_nodes=600)
+            els = elements(tree, include_text=True, include_disabled=True)
+            rows = [{
+                "kind": e.kind, "role": e.role,
+                "label": (f"<{len(e.label)} chars>" if e.kind in _PERSONAL_KINDS and e.label
+                          and not (raw_results and "Search results" in e.context) else e.label),
+                "context": e.context, "identifier": e.identifier, "actions": list(e.actions),
+                "enabled": e.enabled, "focused": e.focused,
+            } for e in els]
+            path = out / f"{bundle}.json"
+            path.write_text(json.dumps(rows, indent=1, ensure_ascii=False))
+            log.info("inspect %s: %d elements -> %s", bundle, len(rows), path)
+            if url.startswith("key:"):
+                await c.key("escape", app=bundle)          # close what the key opened
+        except Exception as e:
+            log.warning("inspect %s failed: %s", bundle, e)

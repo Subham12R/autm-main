@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "laya-mlx>=0.3.0",
     "mlx-lm>=0.32.0",
+    "mlx-vlm>=0.3",
     "pydantic>=2.8",
     "pyyaml>=6",
     "websockets>=13",

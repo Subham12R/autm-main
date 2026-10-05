@@ -20,19 +20,24 @@
     { "type": "task_progress",     "from": "python", "payload": "TaskProgress" },
     { "type": "task_finished",     "from": "python", "payload": "TaskFinished" },
     { "type": "get_tree",          "from": "python", "payload": "GetTree" },
+    { "type": "get_screen_text",   "from": "python", "payload": "GetScreenText" },
     { "type": "get_screenshot",    "from": "python", "payload": "GetScreenshot" },
     { "type": "act",               "from": "python", "payload": "Act" },
     { "type": "speak",             "from": "python", "payload": "Speak" },
     { "type": "confirm",           "from": "python", "payload": "Confirm" },
     { "type": "ask",               "from": "python", "payload": "Ask" },
     { "type": "task_queued",       "from": "python", "payload": "TaskQueued" },
+    { "type": "widget",            "from": "python", "payload": "Widget" },
+    { "type": "chat_reply",        "from": "python", "payload": "ChatReply" },
     { "type": "record_start",      "from": "python", "payload": "RecordStart" },
     { "type": "record_stop",       "from": "python", "payload": "RecordStop" },
+    { "type": "settings_info",     "from": "python", "payload": "SettingsInfo" },
 
     { "type": "hello",             "from": "swift",  "payload": "Hello" },
     { "type": "user_task",         "from": "swift",  "payload": "UserTask" },
     { "type": "voice_state",       "from": "swift",  "payload": "VoiceStatus" },
     { "type": "tree",              "from": "swift",  "payload": "Tree" },
+    { "type": "screen_text",       "from": "swift",  "payload": "ScreenText" },
     { "type": "screenshot",        "from": "swift",  "payload": "Screenshot" },
     { "type": "act_result",        "from": "swift",  "payload": "ActResult" },
     { "type": "permission_status", "from": "swift",  "payload": "Permissions" },
@@ -40,6 +45,9 @@
     { "type": "cancel_task",       "from": "swift",  "payload": "CancelTask" },
     { "type": "ask_result",        "from": "swift",  "payload": "AskResult" },
     { "type": "recording",         "from": "swift",  "payload": "Recording" },
+    { "type": "settings_action",   "from": "swift",  "payload": "SettingsAction" },
+    { "type": "widget_result",     "from": "swift",  "payload": "WidgetResult" },
+    { "type": "chat",              "from": "swift",  "payload": "Chat" },
 
     { "type": "error",             "from": "both",   "payload": "ErrorPayload" }
   ],
@@ -69,6 +77,12 @@
     "ActionKind":       { "type": "string", "enum": ["click", "type", "key", "scroll", "launch_app", "menu", "ax_action"] },
     "RecordedKind":     { "type": "string", "enum": ["click", "type", "key", "menu", "focus", "window"] },
     "ConfirmRisk":      { "type": "string", "enum": ["write", "destructive", "terminal"] },
+    "WidgetKind": {
+      "type": "string",
+      "enum": ["home", "ask", "music", "weather", "calendar", "reminders", "todos", "system", "timers", "usage", "screentime", "coding", "batteries", "prompter", "clipboard"]
+    },
+    "WidgetActionKind": { "type": "string", "enum": ["show", "add", "complete", "start", "stop", "pause", "resume",
+                                                   "move", "star", "remove", "load", "restart", "speed", "set"] },
     "ErrorCode": {
       "type": "string",
       "enum": ["permission_denied", "node_not_found", "app_not_found", "timeout", "invalid_args", "unsupported",
@@ -185,6 +199,21 @@
       "type": "object",
       "required": ["text"],
       "properties": { "text": { "type": "string" } }
+    },
+    "Widget": {
+      "type": "object",
+      "description": "Open a notch widget (and change it). Swift replies widget_result with a one-line answer.",
+      "required": ["widget", "action"],
+      "properties": {
+        "widget": { "$ref": "#/$defs/WidgetKind" },
+        "action": { "$ref": "#/$defs/WidgetActionKind" },
+        "text": { "type": "string", "description": "To-do / reminder text, or a timer label" },
+        "seconds": { "type": "number", "description": "Timer length, or a reminder's due time from now" },
+        "at": { "type": "number", "description": "Calendar event start, Unix time (seconds)" },
+        "minutes": { "type": "number", "description": "Calendar event length" },
+        "all_day": { "type": "boolean", "description": "Calendar event lasts all day" },
+        "value": { "type": "string", "description": "Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off" }
+      }
     },
 
     "Hello": {
@@ -307,6 +336,63 @@
         "steps": { "type": "array", "items": { "$ref": "#/$defs/RecordedStep" } }
       }
     },
+    "ChatTurn": {
+      "type": "object",
+      "required": ["role", "text"],
+      "properties": { "role": { "type": "string", "enum": ["user", "autm"] }, "text": { "type": "string" } }
+    },
+    "Chat": {
+      "type": "object",
+      "description": "Ask Autm: a typed message. Actions run as tasks; questions are answered by Gemma on this Mac.",
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string" },
+        "history": { "type": "array", "items": { "$ref": "#/$defs/ChatTurn" }, "description": "Earlier turns, oldest first" }
+      }
+    },
+    "ChatReply": {
+      "type": "object",
+      "required": ["text", "task"],
+      "properties": {
+        "text": { "type": "string" },
+        "task": { "type": "boolean", "description": "It was an action: it's running as a task (summary follows)" }
+      }
+    },
+    "GetScreenText": {
+      "type": "object",
+      "description": "Eyes: capture the front window (or the whole screen) and read it with on-device OCR.",
+      "required": ["target"],
+      "properties": {
+        "target": { "$ref": "#/$defs/ScreenshotTarget" },
+        "keep_image": { "type": "boolean", "description": "Also keep the PNG (for Gemma's vision); deleted after a minute" }
+      }
+    },
+    "ScreenTextItem": {
+      "type": "object",
+      "required": ["text", "x", "y", "w", "h"],
+      "properties": {
+        "text": { "type": "string" },
+        "x": { "type": "number", "description": "Global screen points, top-left origin" },
+        "y": { "type": "number" },
+        "w": { "type": "number" },
+        "h": { "type": "number" },
+        "confidence": { "type": "number" }
+      }
+    },
+    "ScreenText": {
+      "type": "object",
+      "required": ["app", "items"],
+      "properties": {
+        "app": { "type": "string", "description": "Bundle id of the captured window's app" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/ScreenTextItem" } },
+        "path": { "type": "string", "description": "The screenshot, when keep_image was set" }
+      }
+    },
+    "WidgetResult": {
+      "type": "object",
+      "required": ["ok", "summary"],
+      "properties": { "ok": { "type": "boolean" }, "summary": { "type": "string" } }
+    },
     "TaskQueued": {
       "type": "object",
       "description": "A request is waiting behind the running task.",
@@ -314,6 +400,55 @@
       "properties": {
         "label":    { "type": "string" },
         "position": { "type": "integer", "description": "1 = next up" }
+      }
+    },
+    "SettingsActionKind": {
+      "type": "string",
+      "enum": ["refresh", "delete_skill", "rollback_training", "forget_learning", "clear_decisions",
+               "remove_gemma", "set_decision_log"]
+    },
+    "SettingsAction": {
+      "type": "object",
+      "description": "From the Settings window. The backend answers with settings_info (also for refresh).",
+      "required": ["action"],
+      "properties": {
+        "action": { "$ref": "#/$defs/SettingsActionKind" },
+        "name":   { "type": "string", "description": "delete_skill: the skill's name" },
+        "value":  { "type": "boolean", "description": "set_decision_log: on/off" }
+      }
+    },
+    "SkillInfo": {
+      "type": "object",
+      "required": ["name", "description", "triggers"],
+      "properties": {
+        "name":        { "type": "string" },
+        "description": { "type": "string" },
+        "triggers":    { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ModelInfo": {
+      "type": "object",
+      "required": ["name", "repo", "size_bytes", "loaded"],
+      "properties": {
+        "name":       { "type": "string", "description": "Laya / Gemma" },
+        "repo":       { "type": "string", "description": "Hugging Face repo id" },
+        "size_bytes": { "type": "integer", "description": "On disk; 0 = not downloaded" },
+        "loaded":     { "type": "boolean" }
+      }
+    },
+    "SettingsInfo": {
+      "type": "object",
+      "description": "What the backend knows and stores, for the Settings window.",
+      "required": ["skills", "training_versions", "models", "decision_log", "data_dir"],
+      "properties": {
+        "skills":            { "type": "array", "items": { "$ref": "#/$defs/SkillInfo" } },
+        "training_version":  { "type": "string", "description": "Active Laya head (absent = the base model)" },
+        "training_versions": { "type": "array", "items": { "type": "string" } },
+        "models":            { "type": "array", "items": { "$ref": "#/$defs/ModelInfo" } },
+        "decision_log":      { "type": "boolean" },
+        "decision_count":    { "type": "integer" },
+        "data_dir":          { "type": "string" },
+        "message":           { "type": "string", "description": "Result of the last action, shown once" }
       }
     },
     "ErrorPayload": {

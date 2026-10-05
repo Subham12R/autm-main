@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from .protocol import Act, ActionKind, ActResult, ErrorPayload, GetScreenshot, GetTree, ScreenshotTarget, Tree
+from .protocol import (Act, ActionKind, ActResult, ErrorPayload, GetScreenshot, GetTree, ScreenshotTarget, Tree, Widget,
+                       WidgetActionKind, WidgetKind, WidgetResult, GetScreenText, ScreenText)
 
 
 class ControlError(Exception):
@@ -31,6 +32,13 @@ class Control:
         assert isinstance(reply, Tree)
         return reply
 
+    async def screen_text(self, target: str = "window", keep_image: bool = False) -> ScreenText:
+        """Eyes: OCR of the front window (or screen), placed in screen points; optionally the PNG too."""
+        req = GetScreenText(target=ScreenshotTarget(target), keep_image=keep_image or None)
+        reply = await self._request("get_screen_text", req, 42)     # the first read can load the recognizer
+        assert isinstance(reply, ScreenText)
+        return reply
+
     async def screenshot(self, target: str = "window", scale: float = 1.0) -> str:
         reply = await self._request("get_screenshot", GetScreenshot(target=ScreenshotTarget(target), scale=scale), 11)
         return reply.path
@@ -50,9 +58,10 @@ class Control:
             raise ControlError(code, message)
 
     async def click(self, node_id: str | None = None, *, x: float | None = None, y: float | None = None,
-                    button: str = "left", count: int = 1, confirm: bool = False) -> None:
+                    button: str = "left", count: int = 1, confirm: bool = False, anchor: str | None = None) -> None:
+        """`anchor="leading"`: a real click near the left edge instead of an AX press at the center."""
         if node_id:
-            await self.act(ActionKind.CLICK, confirm, node_id=node_id, button=button, count=count)
+            await self.act(ActionKind.CLICK, confirm, node_id=node_id, button=button, count=count, anchor=anchor)
         else:
             await self.act(ActionKind.CLICK, confirm, x=x, y=y, button=button, count=count)
 
@@ -75,3 +84,14 @@ class Control:
 
     async def launch(self, bundle_id: str) -> None:
         await self.act(ActionKind.LAUNCH_APP, bundle_id=bundle_id)
+
+    async def widget(self, widget: str, action: str = "show", text: str | None = None,
+                     seconds: float | None = None, at: float | None = None, minutes: float | None = None,
+                     all_day: bool | None = None, value: str | None = None) -> WidgetResult:
+        """Open a notch widget (and change it); Swift answers in one line. Long timeout: the first
+        calendar or reminders request waits for you to allow access."""
+        req = Widget(widget=WidgetKind(widget), action=WidgetActionKind(action), text=text, seconds=seconds,
+                     at=at, minutes=minutes, all_day=all_day, value=value)
+        reply = await self._request("widget", req, 60)
+        assert isinstance(reply, WidgetResult)
+        return reply

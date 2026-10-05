@@ -14,7 +14,9 @@ final class VoiceController {
     private let log = Logger(subsystem: "autm", category: "voice")
 
     private let wake = WakeListener()
+    private let ducker = AudioDucker()
     private var suspended = false        // screen asleep or locked
+    private var micHeld = false          // the teleprompter is listening
     private var observers: [NSObjectProtocol] = []
     private let hotkey = Hotkey()
     private let capture = AudioCapture()
@@ -40,8 +42,9 @@ final class VoiceController {
     private static let cancelPhrases = ["cancel", "never mind", "nevermind"]
     private static let stopPhrases: Set<String> = ["stop", "stop it", "stop that", "cancel that", "abort", "hold on"]
     private static let stopAllPhrases: Set<String> = ["stop everything", "cancel everything", "stop all", "cancel all"]
-    private static let approveWords = ["approve", "approved", "yes", "yeah", "yep", "yup", "sure", "ok", "okay",
-                                       "do it", "go ahead", "allow", "confirm", "proceed", "go for it"]
+    // deliberate words only: "okay"/"sure" start ordinary sentences ("Okay, so…" once approved a send)
+    private static let approveWords = ["approve", "approved", "yes", "yeah", "yep", "yup", "do it", "go ahead",
+                                       "send it", "allow", "confirm", "proceed", "go for it"]
     private static let denyWords = ["deny", "no", "nope", "don't", "do not", "cancel", "stop", "never mind",
                                     "reject", "decline", "not now"]
 
@@ -87,6 +90,7 @@ final class VoiceController {
 
     func begin() {
         guard state.voice == .armed else { return }
+        guard !settings.paused else { return showHint("Listening is paused. Resume it from the menu bar") }
         switch permissions.status(.microphone) {
         case .granted: break
         case .notDetermined:
@@ -107,6 +111,7 @@ final class VoiceController {
         state.listeningByWake = false
         state.voice = .listening
         NSSound(named: "Tink")?.play()
+        dimAudio()
         sendVoiceState(.listening)
         let onText: @Sendable (String) -> Void = textSink()
         let onLevel: @Sendable (Double) -> Void = { [weak self] level in
@@ -135,6 +140,7 @@ final class VoiceController {
         limit?.cancel()
         let tooShort = Date().timeIntervalSince(pressedAt) < Self.minPress
         state.voice = .processing
+        ducker.restore()                         // back up while the last words are transcribed
         state.micLevel = 0
         sendVoiceState(.processing)
         Task {
@@ -164,6 +170,7 @@ final class VoiceController {
     }
 
     private func complete(_ raw: String, tooShort: Bool) {
+        ducker.restoreNow()                      // before the request runs: "volume up" starts from your level
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalized = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
         let byWake = state.listeningByWake
@@ -198,6 +205,7 @@ final class VoiceController {
               permissions.status(.microphone) == .granted else { return }
         if wake.isRunning { wake.stop() }
         state.replyListening = true
+        dimAudio()
         replyText = ""
         replyChanged = Date()
         let onText: @Sendable (String) -> Void = textSinkForReply()
@@ -218,6 +226,8 @@ final class VoiceController {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(200))
                 guard let self, self.state.replyListening else { return }
+                self.settleReply()
+                guard self.state.replyListening else { return }
                 let quiet = Date().timeIntervalSince(self.replyChanged)
                 if self.state.pendingAsk != nil, !self.replyText.isEmpty, quiet > 1.2 {
                     let answer = self.replyText
@@ -237,6 +247,7 @@ final class VoiceController {
         guard state.replyListening else { return }
         state.replyListening = false
         state.micLevel = 0
+        ducker.restore()
         replyWatch?.cancel()
         let started = replyStart
         Task { [capture, transcriber] in
@@ -250,6 +261,7 @@ final class VoiceController {
     /// Synchronous teardown when push-to-talk needs the mic right now.
     private func endReplyNow() {
         state.replyListening = false
+        ducker.restoreNow()
         replyWatch?.cancel()
         capture.stop()
         transcriber.cancel()
@@ -268,15 +280,42 @@ final class VoiceController {
             replyText = text
             replyChanged = Date()
         }
-        if let confirm = state.pendingConfirm, let verdict = Self.approval(in: text) {
-            log.info("spoken approval: \(verdict ? "approve" : "deny", privacy: .public)")
+        // "no" acts at once (declining is always safe); "yes" waits until you've stopped talking,
+        // so the first word of a longer sentence can never approve anything
+        if state.pendingConfirm != nil, Self.approval(in: text) == false {
+            log.info("spoken approval: deny")
             stopReplyListening()
-            confirm.resolve(verdict)
+            state.pendingConfirm?.resolve(false)
         }
+    }
+
+    /// Called by the reply watcher once speech has paused.
+    private func settleReply() {
+        guard state.replyListening, let confirm = state.pendingConfirm,
+              Date().timeIntervalSince(replyChanged) > 0.8, let verdict = Self.approval(in: replyText) else { return }
+        log.info("spoken approval: \(verdict ? "approve" : "deny", privacy: .public)")
+        stopReplyListening()
+        confirm.resolve(verdict)
+    }
+
+    // MARK: Ducking
+
+    private func dimAudio() {
+        if settings.duckAudio { ducker.duck() }
+    }
+
+    /// App is quitting: never leave the volume dimmed.
+    func shutdown() {
+        ducker.restoreNow()
     }
 
     /// true = approve, false = deny, nil = neither. The phrase said first wins ("no, do it" = deny).
     static func approval(in text: String) -> Bool? {
+        // an answer is short and starts with the answer: "yes", "no, don't", "yes send it"
+        let words = text.split(whereSeparator: { !$0.isLetter && $0 != "'" })
+        guard !words.isEmpty, words.count <= 5 else { return nil }
+        let lead = " " + words.prefix(2).joined(separator: " ").lowercased() + " "
+        guard (approveWords + denyWords).contains(where: { lead.contains(" \($0.split(separator: " ")[0]) ") }) else { return nil }
         let t = " " + text.lowercased().components(separatedBy: CharacterSet.letters.union(.whitespaces).union(CharacterSet(charactersIn: "'")).inverted).joined() + " "
         func firstIndex(_ words: [String]) -> String.Index? {
             words.compactMap { t.range(of: " \($0) ")?.lowerBound }.min()
@@ -298,6 +337,7 @@ final class VoiceController {
             state.listeningByWake = true
             state.voice = .listening
             NSSound(named: "Tink")?.play()
+            dimAudio()
             sendVoiceState(.listening)
         }
         wake.onCommandText = { [weak self] text in self?.partial(text) }
@@ -314,7 +354,7 @@ final class VoiceController {
     /// Run the wake listener only when it's wanted and possible: opted in, mic allowed,
     /// screen awake and unlocked, and not mid-utterance.
     private func applyWake() {
-        let wanted = settings.wakeWordEnabled && !suspended
+        let wanted = settings.wakeWordEnabled && !settings.paused && !suspended && !micHeld
             && permissions.status(.microphone) == .granted && ready
         if wanted, state.voice == .armed, !wake.isRunning {
             wake.start()
@@ -324,6 +364,13 @@ final class VoiceController {
             log.info("wake word off")
         }
         state.wakeArmed = wanted
+    }
+
+    /// The teleprompter follows your voice: the wake word lets go of the mic meanwhile (push-to-talk
+    /// still works and takes it back for a moment).
+    func holdMic(_ held: Bool) {
+        micHeld = held
+        applyWake()
     }
 
     /// Disarm while the screen sleeps or is locked (spec 7.4).

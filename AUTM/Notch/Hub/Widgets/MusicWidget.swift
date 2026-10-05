@@ -1,0 +1,317 @@
+import SwiftUI
+
+/// Now Playing: the player on the left (artwork, track, scrubber, controls), the song's synced
+/// lyrics on the right; with no lyrics, or nothing playing, the players you have, to jump into.
+struct MusicWidget: View {
+    let store: NowPlayingStore
+    let settings: HubSettings
+
+    var body: some View {
+        if let t = store.track {
+            let accent = settings.artworkTint ? store.accent : .white
+            HStack(alignment: .center, spacing: 26) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 14) {
+                        BadgedArtwork(store: store, size: 86)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(t.title.isEmpty ? "Unknown" : t.title)
+                                .font(.system(size: 16, weight: .bold))
+                                .tracking(-0.3)
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                            Text([t.artist, t.album == t.title ? "" : t.album].filter { !$0.isEmpty }
+                                    .joined(separator: " · "))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.55))
+                                .lineLimit(1)
+                            Equalizer(paused: !store.playing, tint: accent)
+                                .opacity(store.playing ? 1 : 0.3)
+                                .padding(.top, 4)
+                        }
+                    }
+                    Scrubber(store: store, duration: t.duration, tint: accent)
+                    HStack(spacing: 0) {
+                        Toggled(symbol: "shuffle", on: store.shuffle, tint: accent) { store.toggleShuffle() }
+                        Spacer()
+                        HubIconButton(symbol: "backward.fill", size: 15, tint: .white) { store.previous() }
+                        Spacer()
+                        PlayButton(store: store, size: 40, tint: accent)
+                        Spacer()
+                        HubIconButton(symbol: "forward.fill", size: 15, tint: .white) { store.next() }
+                        Spacer()
+                        Toggled(symbol: "repeat", on: store.looping, tint: accent) { store.toggleRepeat() }
+                    }
+                }
+                .frame(width: 270)
+                Group {
+                    if !store.lyrics.isEmpty {
+                        LyricsPanel(store: store, tint: accent)
+                    } else {
+                        JumpIn()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(maxHeight: .infinity)
+            .animation(.easeInOut(duration: 0.5), value: store.palette)
+            .animation(Theme.textSwap, value: store.track)
+        } else {
+            JumpIn(title: "Nothing playing")
+        }
+    }
+}
+
+/// The line being sung, large; the one before it and the next two, quiet. Plain lyrics scroll.
+private struct LyricsPanel: View {
+    let store: NowPlayingStore
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("LYRICS")
+                .font(.system(size: 10, weight: .bold))
+                .tracking(0.8)
+                .foregroundStyle(Glass.faint)
+            if store.lyricsSynced {
+                TimelineView(.periodic(from: .now, by: 0.25)) { ctx in
+                    let i = store.lyricIndex(at: store.position(at: ctx.date)) ?? -1
+                    VStack(alignment: .leading, spacing: 7) {
+                        line(i - 1, size: 13, opacity: 0.3)
+                        line(i, size: 17, opacity: 1, current: true)
+                        line(i + 1, size: 14, opacity: 0.45)
+                        line(i + 2, size: 14, opacity: 0.25)
+                    }
+                    .animation(.easeInOut(duration: 0.35), value: i)
+                }
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(store.lyrics) { l in
+                            Text(l.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.6))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func line(_ i: Int, size: CGFloat, opacity: Double, current: Bool = false) -> some View {
+        let text = i >= 0 && i < store.lyrics.count ? store.lyrics[i].text : (current && i < 0 ? "♪" : " ")
+        Text(text)
+            .font(.system(size: size, weight: current ? .bold : .semibold))
+            .tracking(current ? -0.3 : 0)
+            .foregroundStyle(current ? .white : .white.opacity(opacity))
+            .lineLimit(2)
+            .shadow(color: current ? tint.opacity(0.35) : .clear, radius: 8)
+            .id(i)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+}
+
+/// The music and video players installed on this Mac; click one to open it.
+private struct JumpIn: View {
+    var title: String? = nil
+
+    private static let players: [(String, String)] = [
+        ("com.spotify.client", "Spotify"), ("com.apple.Music", "Music"), ("com.apple.podcasts", "Podcasts"),
+        ("com.tidal.desktop", "TIDAL"), ("com.deezer.deezer-desktop", "Deezer"), ("com.amazon.music", "Amazon Music"),
+        ("com.apple.TV", "TV"), ("org.videolan.vlc", "VLC"), ("com.colliderli.iina", "IINA"),
+    ]
+
+    var body: some View {
+        let installed = Self.players.compactMap { bid, name -> (String, NSImage)? in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) else { return nil }
+            return (name, NSWorkspace.shared.icon(forFile: url.path))
+        }
+        VStack(alignment: title == nil ? .leading : .center, spacing: 10) {
+            VStack(alignment: title == nil ? .leading : .center, spacing: 2) {
+                Text(title ?? "JUMP IN")
+                    .font(title == nil ? .system(size: 10, weight: .bold) : .system(size: 15, weight: .semibold))
+                    .tracking(title == nil ? 0.8 : 0)
+                    .foregroundStyle(title == nil ? Glass.faint : Glass.text)
+                Text("Open a player")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Glass.muted)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(56), spacing: 10), count: min(max(installed.count, 1), 5)),
+                      spacing: 10) {
+                ForEach(installed, id: \.0) { name, icon in
+                    Button {
+                        if let bid = Self.players.first(where: { $0.1 == name })?.0,
+                           let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
+                            NSWorkspace.shared.openApplication(at: url, configuration: .init())
+                        }
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(nsImage: icon).resizable().frame(width: 36, height: 36)
+                            Text(name).font(.system(size: 10, weight: .medium)).foregroundStyle(Glass.muted).lineLimit(1)
+                        }
+                        .frame(width: 56)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open \(name)")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: title == nil ? .topLeading : .center)
+    }
+}
+
+/// Artwork with the player app's icon on its bottom-right corner.
+struct BadgedArtwork: View {
+    let store: NowPlayingStore
+    let size: CGFloat
+
+    var body: some View {
+        Artwork(image: store.artwork, size: size)
+            .overlay(alignment: .bottomTrailing) {
+                if let icon = store.appIcon {
+                    // the player's logo as a round badge sitting on the artwork's corner
+                    let d = max(22, size * 0.3)
+                    Image(nsImage: icon)
+                        .resizable()
+                        .scaledToFill()
+                        .scaleEffect(1.18)                 // trims the icon's own rounded-square margin
+                        .frame(width: d, height: d)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(.black.opacity(0.55), lineWidth: 2))
+                        .shadow(color: .black.opacity(0.5), radius: 5, y: 2)
+                        .offset(x: d * 0.22, y: d * 0.22)
+                        .help(store.track?.source.name ?? "")
+                }
+            }
+    }
+}
+
+private struct PlayButton: View {
+    let store: NowPlayingStore
+    let size: CGFloat
+    let tint: Color
+    @State private var hovering = false
+
+    var body: some View {
+        Button { store.playPause() } label: {
+            Image(systemName: store.playing ? "pause.fill" : "play.fill")
+                .font(.system(size: size * 0.4, weight: .bold))
+                .foregroundStyle(.black.opacity(0.85))
+                .offset(x: store.playing ? 0 : size * 0.03)
+                .frame(width: size, height: size)
+                .background(Circle().fill(tint))
+                .shadow(color: tint.opacity(0.45), radius: hovering ? 12 : 7)
+                .scaleEffect(hovering ? 1.05 : 1)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+    }
+}
+
+/// Shuffle / repeat: tinted with a dot underneath when on.
+private struct Toggled: View {
+    let symbol: String
+    let on: Bool
+    let tint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol).font(.system(size: 12.5, weight: .bold))
+                Circle().fill(on ? tint : .clear).frame(width: 3.5, height: 3.5)
+            }
+            .foregroundStyle(on ? tint : .white.opacity(0.45))
+            .frame(width: 26, height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(symbol == "shuffle" ? "Shuffle" : "Repeat")
+    }
+}
+
+struct Artwork: View {
+    let image: NSImage?
+    let size: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.16, style: .continuous)
+        ZStack {
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                shape.fill(LinearGradient(colors: [.white.opacity(0.12), .white.opacity(0.04)],
+                                          startPoint: .top, endPoint: .bottom))
+                Image(systemName: "music.note")
+                    .font(.system(size: size * 0.3, weight: .medium))
+                    .foregroundStyle(Glass.faint)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 10, y: 5)
+    }
+}
+
+private struct Scrubber: View {
+    let store: NowPlayingStore
+    let duration: TimeInterval
+    var tint: Color = .white
+    var inline = false              // times on either side of the bar, one line
+    @State private var dragging: Double?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+            let pos = dragging ?? store.position(at: ctx.date)
+            if inline {
+                HStack(spacing: 10) {
+                    label(Self.time(pos))
+                    bar(pos)
+                    label("-" + Self.time(max(0, duration - pos)))
+                }
+            } else {
+                VStack(spacing: 4) {
+                    bar(pos)
+                    HStack {
+                        label(Self.time(pos))
+                        Spacer()
+                        label("-" + Self.time(max(0, duration - pos)))
+                    }
+                }
+            }
+        }
+    }
+
+    private func label(_ s: String) -> some View {
+        Text(s)
+            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.5))
+    }
+
+    private func bar(_ pos: Double) -> some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.15))
+                Capsule().fill(tint)
+                    .frame(width: duration > 0 ? g.size.width * pos / duration : 0)
+                    .shadow(color: tint.opacity(0.5), radius: 4)
+            }
+            .frame(height: dragging == nil ? 4 : 6)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in dragging = min(max(v.location.x / g.size.width, 0), 1) * duration }
+                .onEnded { _ in
+                    if let d = dragging { store.seek(to: d) }
+                    dragging = nil
+                })
+        }
+        .frame(height: 12)
+        .animation(.easeOut(duration: 0.15), value: dragging == nil)
+    }
+
+    static func time(_ s: TimeInterval) -> String {
+        let s = Int(s)
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}

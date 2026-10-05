@@ -13,3 +13,22 @@ struct AgentTask {
     var activity: String?
     var phase: Phase = .working
 }
+
+/// One line in Ask Autm.
+struct ChatLine: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let fromUser: Bool
+    var pending = false               // "Thinking…", or an action that's still running
+    var failed = false
+    let at = Date()
+}
+
+/// A finished request, for the Ask Autm tab's history.
+struct TaskRecord: Identifiable, Equatable {
+    let id = UUID()
+    let label: String
+    let summary: String?
+    let ok: Bool
+    let at: Date
+}
