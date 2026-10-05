@@ -1,10 +1,12 @@
+<img src="docs/brand/autm-logo.png" width="160" alt="Autm mascot" align="right">
+
 # Autm
 
 An on-device Mac agent that lives in your notch. Say "Hey Autm, …" or hold **⌥Space** and speak (or type), and it works inside your apps for you: clicking, typing, filling forms, running safe terminal commands, controlling Spotify and other apps, while a small mascot in the notch shows what it's doing.
 
 Everything runs on your Mac: Apple's on-device speech recognition, a 421M decision model (**Laya**) that drives the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. No audio, screenshots or screen contents leave the machine.
 
-> Status: working prototype (milestones M0–M9). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together and [docs/SAFETY.md](docs/SAFETY.md) for the guardrails.
+> Status: working prototype (milestones M0–M9). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it fits together, [docs/SAFETY.md](docs/SAFETY.md) for the guardrails and [docs/BRAND.md](docs/BRAND.md) for the mascot and logo.
 
 ## What it can do
 
