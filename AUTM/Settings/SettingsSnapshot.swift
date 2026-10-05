@@ -5,14 +5,14 @@ import SwiftUI
 /// capturing the screen. The behind-window blur can't be rendered offscreen, so a dark backdrop
 /// stands in for it.
 enum SettingsSnapshot {
-    static func render(model: SettingsModel, voice: VoiceSettings, to dir: URL) {
+    static func render(model: SettingsModel, voice: VoiceSettings, hub: HubSettings, to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let saved = UserDefaults.standard.string(forKey: "AUTMSettingsPage")
         for page in SettingsView.Page.allCases {
             UserDefaults.standard.set(page.rawValue, forKey: "AUTMSettingsPage")
-            let view = SettingsView(model: model, voice: voice)
+            let view = SettingsView(model: model, voice: voice, hub: hub)
                 .environment(\.settingsSnapshot, true)
-                .frame(width: 800, height: 560)
+                .frame(width: 820, height: 640)
                 .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.09)],
                                            startPoint: .topLeading, endPoint: .bottomTrailing))
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
