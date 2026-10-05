@@ -51,20 +51,20 @@ enum BlobPoses {
             p.sil.cy += 0.05
             p.eyes = [eye(0.15, 0.1, open: 0.04), eye(0.15, 0.1, open: 0.04)]
             p.mouth = mouth(0.06, 0.03)
-            p.mouth.y = 0.16                                          // the downward gaze would push it off the screen
+            p.mouth.y = 0.18                                          // the downward gaze would push it off the screen
             p.gaze.pitch = -8
             p.glow = 0.45
         }
         return p
     }
 
-    /// The screen's half-size in units. Wider than tall, like the notch.
-    static let faceHalfWidth = 0.68, faceHalfHeight = 0.4
+    /// The screen's half-size in units. Wider than tall, like the notch; most of the frame is face.
+    static let faceHalfWidth = 0.7, faceHalfHeight = 0.44
 
-    /// Face center sits high so the shoulders show below.
+    /// Head centered; only a small dome of shoulders shows below it.
     private static let base: BlobPose = {
-        var sil = Silhouette.screen(halfWidth: BlobPoses.faceHalfWidth, halfHeight: BlobPoses.faceHalfHeight)
-        sil.cy = -0.16
+        var sil = Silhouette.screen(halfWidth: BlobPoses.faceHalfWidth, halfHeight: BlobPoses.faceHalfHeight, power: 3)
+        sil.cy = 0.02
         return BlobPose(sil: sil, eyes: [BlobPoses.eye(0.15, 0.095), BlobPoses.eye(0.15, 0.095)],
                         mouth: BlobPoses.mouth(0.15, 0.065))
     }()

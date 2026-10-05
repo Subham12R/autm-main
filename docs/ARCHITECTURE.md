@@ -152,9 +152,9 @@ Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`).
 | Folder | What's there |
 |---|---|
 | `App/` | `AUTMApp`, `AppDelegate`: startup, debug flags, wiring; `StatusMenu`: the menu-bar item |
-| `Settings/` | Settings window (`SettingsView`, `SettingsModel`, `SettingsWindow`): Swift shows it, the backend owns the data (`settings_action` → `settings_info`) |
+| `Settings/` | Settings window (`SettingsView`, `SettingsModel`, `SettingsWindow`): Swift shows it, the backend owns the data (`settings_action` → `settings_info`). Exception: the mascot color (General › Appearance) is a UI-only preference in UserDefaults (`AUTMAgentColor`) |
 | `Notch/` | Notch panel and shape, state machine, task feed, confirm / ask views, queue |
-| `Agents/` | The mascot: a notch-shaped head with a screen face. `AgentStyle` (one-hue palette), `BlobPoses` (state table), `BlobView` (shaded Canvas renderer), `BlobLife` (gaze wander, blinks), `BlobDevBoard` (preview). See [BRAND.md](BRAND.md) |
+| `Agents/` | The mascot: a notch-shaped head with a screen face. `AgentStyle` (graphite shell, user-chosen face color), `BlobPoses` (state table), `BlobView` (shaded Canvas renderer), `BlobLife` (gaze wander, blinks), `BlobDevBoard` (preview). See [BRAND.md](BRAND.md) |
 | `Voice/` | Audio capture, `SpeechAnalyzer` and legacy transcribers, wake word, hotkeys, spoken approvals (`VoiceController`) |
 | `Bridge/` | `BackendProcess` (spawn), `BackendClient` (WebSocket), `BackendBridge` (routing messages, approvals, stop), generated `Protocol.swift` |
 | `Control/` | `AXTree` (snapshots), `NodeRegistry`, `Actions` (CGEvent / AX), **`SafetyGate`**, `Recorder`, `ScreenCapture`, permissions |
@@ -184,5 +184,5 @@ Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`).
 | Path | What's there |
 |---|---|
 | `scripts/` | `dev.sh` (dev helpers), `package.sh` / `bundle.sh` / `sign.sh` (release build), `brand.py` (logo + app icon from the mascot's geometry) |
-| `docs/brand/` | Logo, app icon and mascot state sheets (generated) |
+| `docs/brand/` | Logo, app icon, mascot states and colors (generated) |
 | `protocol/` | `messages.schema.json` (source of truth) and `gen.py` |

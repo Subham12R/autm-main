@@ -61,42 +61,26 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     /// The mascot's bust: notch-shaped head with a hollow screen, two eyes and a smile.
-    /// Template (adapts to the menu bar) unless tinted.
-    private static func mascot(tint: NSColor?) -> NSImage {
+    /// Template (adapts to the menu bar) unless tinted; eyes shut to slits while paused.
+    private static func mascot(tint: NSColor?, sleepy: Bool = false) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
             (tint ?? .black).setFill()
-            NSBezierPath(ovalIn: NSRect(x: 4, y: -4, width: 10, height: 9)).fill()                  // shoulders
-            NSBezierPath(roundedRect: NSRect(x: 1, y: 4.5, width: 16, height: 11), xRadius: 4.5, yRadius: 4.5).fill()
+            NSBezierPath(ovalIn: NSRect(x: 5, y: -4, width: 8, height: 8.5)).fill()                    // shoulders
+            NSBezierPath(roundedRect: NSRect(x: 1, y: 3.8, width: 16, height: 12), xRadius: 5, yRadius: 5).fill()
             NSGraphicsContext.current?.compositingOperation = .destinationOut
-            NSBezierPath(roundedRect: NSRect(x: 2.8, y: 6.3, width: 12.4, height: 7.4), xRadius: 3, yRadius: 3).fill()
+            NSBezierPath(roundedRect: NSRect(x: 2.8, y: 5.6, width: 12.4, height: 8.4), xRadius: 3.6, yRadius: 3.6).fill()
             NSGraphicsContext.current?.compositingOperation = .sourceOver
+            let eyeH: CGFloat = sleepy ? 1 : 3.4
             for x in [5.9, 10.1] {
-                NSBezierPath(roundedRect: NSRect(x: x, y: 9.4, width: 2, height: 3.2), xRadius: 1, yRadius: 1).fill()
+                NSBezierPath(roundedRect: NSRect(x: x, y: 10.9 - eyeH / 2, width: 2, height: eyeH),
+                             xRadius: 1, yRadius: min(1, eyeH / 2)).fill()
             }
-            NSBezierPath(roundedRect: NSRect(x: 7.6, y: 7.5, width: 2.8, height: 1.3), xRadius: 0.65, yRadius: 0.65).fill()
+            NSBezierPath(roundedRect: NSRect(x: 7.6, y: 7.1, width: 2.8, height: 1.3), xRadius: 0.65, yRadius: 0.65).fill()
             return true
         }
         image.isTemplate = tint == nil
         return image
-    }
-
-    private static func pebble(center c: CGPoint, radius r: CGFloat) -> NSBezierPath {
-        let coarse = AgentStyle.all[0].radii.map { 1 - (1 - $0) * 0.55 }
-        let n = coarse.count, samples = 64
-        let path = NSBezierPath()
-        for i in 0..<samples {
-            let u = Double(i) / Double(samples) * Double(n)
-            let k = Int(u), f = u - Double(k)
-            let p0 = coarse[(k - 1 + n) % n], p1 = coarse[k % n], p2 = coarse[(k + 1) % n], p3 = coarse[(k + 2) % n]
-            let v = 0.5 * (2 * p1 + (p2 - p0) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f
-                           + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f)
-            let a = Double(i) / Double(samples) * 2 * .pi + 0.35          // a slight tilt, like the notch blob
-            let pt = CGPoint(x: c.x + CGFloat(cos(a) * v) * r, y: c.y + CGFloat(sin(a) * v) * r)
-            i == 0 ? path.move(to: pt) : path.line(to: pt)
-        }
-        path.close()
-        return path
     }
 
     // MARK: menu

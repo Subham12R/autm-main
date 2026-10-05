@@ -12,7 +12,7 @@ struct OnboardingView: View {
 
         VStack(spacing: 22) {
             VStack(spacing: 10) {
-                BlobView(style: AgentStyle.all[0], size: 64, state: ready ? .happy : .idle)
+                BlobView(size: 64, state: ready ? .happy : .idle)
                 Text("Autm")
                     .font(.system(.subheadline, weight: .semibold))
                     .tracking(-0.2)

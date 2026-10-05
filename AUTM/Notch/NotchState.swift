@@ -44,7 +44,6 @@ final class NotchState {
             ? CGSize(width: collapsedSize.width - 2 * Theme.wing, height: collapsedSize.height)
             : collapsedSize
     }
-    var agent = AgentStyle.all[0]
     var task: AgentTask?
     var backendConnected = false                         // false -> mascot sleeps
     var blobOverride: BlobState?                         // set by `ui_state`

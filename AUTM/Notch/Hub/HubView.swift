@@ -98,7 +98,7 @@ private struct LayaLine: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            BlobView(style: state.agent, size: 16, state: state.blob, paused: false)
+            BlobView(size: 16, state: state.blob, paused: false)
             ThinkingText(base: state.headline(at: .now), animated: state.isWorking)
                 .font(.system(size: 12.5, weight: .semibold))
                 .tracking(-0.15)

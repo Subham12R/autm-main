@@ -19,7 +19,7 @@ struct BlobPose {
     /// A small flat-topped smile below the eyes. w = 0 is hidden.
     struct Mouth {
         var w: Double = 0, h: Double = 0   // fraction of the frame
-        var y: Double = 0.27               // units below the face center, gaze level
+        var y: Double = 0.29               // units below the face center, gaze level
         static let hidden = Mouth()
     }
 
