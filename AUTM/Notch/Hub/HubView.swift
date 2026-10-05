@@ -87,6 +87,9 @@ struct HubView: View {
         case .coding: CodingWidget(store: hub.coding)
         case .batteries: BatteriesWidget(store: hub.system)
         case .timers: TimersWidget(store: hub.timers)
+        case .shelf: ShelfWidget(shelf: hub.shelf, clipboard: hub.clipboard)
+        case .mirror: MirrorWidget()
+        case .notices: NoticesWidget(center: hub.notices)
         }
     }
 }
@@ -120,9 +123,11 @@ struct HubTabBar: View {
     @Namespace private var ns
 
     var body: some View {
-        HStack(spacing: 4) {
+        // narrower once there are many tabs, so every one fits
+        let dense = tabs.count > 15
+        HStack(spacing: dense ? 2 : 4) {
             ForEach(tabs) { tab in
-                TabButton(tab: tab, selected: tab == selected, ns: ns) { select(tab) }
+                TabButton(tab: tab, selected: tab == selected, ns: ns, width: dense ? 30 : 34) { select(tab) }
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.8), value: selected)
@@ -132,15 +137,16 @@ struct HubTabBar: View {
         let tab: WidgetID
         let selected: Bool
         let ns: Namespace.ID
+        var width: CGFloat = 34
         let action: () -> Void
         @State private var hovering = false
 
         var body: some View {
             Button(action: action) {
                 Image(systemName: tab.symbol)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.system(size: width < 34 ? 12.5 : 13.5, weight: .semibold))
                     .foregroundStyle(selected ? Glass.text : hovering ? Glass.text.opacity(0.8) : Color.white.opacity(0.42))
-                    .frame(width: 34, height: 28)
+                    .frame(width: width, height: 28)
                     .background {
                         if selected {
                             let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)

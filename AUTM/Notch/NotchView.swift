@@ -7,13 +7,19 @@ struct NotchView: View {
     var body: some View {
         let e = state.expanded
         let shown = state.revealed
-        let size = e ? state.expandedSize : (shown ? state.collapsedSize : state.hiddenSize)
+        let size = e ? state.expandedSize : (shown ? state.restingSize : state.hiddenSize)
         let r = e ? (state.showsHub ? Theme.hubRadii : Theme.expandedRadii) : Theme.collapsedRadii
         let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom)
 
         ZStack(alignment: .top) {
             shape.fill(Theme.notchBlack)
-            collapsedContent
+            Group {
+                if let level = state.level {
+                    LevelBar(level: level, state: state).transition(.opacity.combined(with: .offset(y: -6)))
+                } else {
+                    collapsedContent.transition(.opacity)
+                }
+            }
                 .opacity(e || !shown ? 0 : 1)
                 .animation(e ? Theme.contentOut : Theme.contentIn, value: e)
             Group {
@@ -49,6 +55,7 @@ struct NotchView: View {
         .offset(y: shown || state.hasHardwareNotch ? 0 : -size.height - 2)
         .animation(Theme.reveal, value: shown)
         .animation(e ? Theme.open : Theme.close, value: e)
+        .animation(.spring(duration: 0.28, bounce: 0.2), value: state.level == nil)
         // fixed window size; only the content above animates
         .frame(width: Theme.panelSize.width, height: Theme.panelSize.height, alignment: .top)
     }
@@ -58,6 +65,10 @@ struct NotchView: View {
     private var collapsedContent: some View {
         let notchWidth = state.collapsedSize.width - 2 * Theme.wing
         return HStack(spacing: 0) {
+            // the mascot on the left; what's happening on the right
+            BlobView(size: 20, state: state.blob, paused: state.expanded)
+                .frame(width: Theme.wing)
+            Spacer().frame(width: notchWidth)
             ZStack {
                 if state.learning {
                     LearningDot(size: 8)
@@ -68,6 +79,12 @@ struct NotchView: View {
                 } else if let task = state.task {
                     WorkGlyph(task: task)
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                } else if hub.settings.liveActivities, NoticeWing.showing(hub.notices) {
+                    NoticeWing(center: hub.notices)                    // a delivery / ride, or who just notified
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                } else if hub.settings.liveActivities, hub.music.playing {
+                    Equalizer(paused: state.expanded)                 // music playing, nothing else going on
+                        .transition(.opacity)
                 } else if hub.settings.liveActivities {
                     LiveActivity(hub: hub)
                         .transition(.opacity)
@@ -77,18 +94,6 @@ struct NotchView: View {
             .animation(Theme.textSwap, value: state.task?.app?.bundleID)
             .animation(Theme.textSwap, value: state.isVoiceActive)
             .animation(Theme.textSwap, value: state.learning)
-            Spacer().frame(width: notchWidth)
-            ZStack {
-                // music playing and nothing else going on: a little equalizer instead of the blob
-                if hub.settings.liveActivities, hub.music.playing, state.task == nil, !state.isVoiceActive {
-                    Equalizer(paused: state.expanded)
-                        .transition(.opacity)
-                } else {
-                    BlobView(size: 20, state: state.blob, paused: state.expanded)
-                        .transition(.opacity)
-                }
-            }
-            .frame(width: Theme.wing)
             .animation(Theme.textSwap, value: hub.music.playing)
         }
         .frame(width: state.collapsedSize.width, height: state.collapsedSize.height)

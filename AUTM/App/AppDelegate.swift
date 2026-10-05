@@ -16,11 +16,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private lazy var speaker = Speaker(settings: voiceSettings)
     private var watchingGlow: WatchingGlow?
+    private let dictationIndicator = DictationIndicator()
+    private var mediaKeys: MediaKeys?
+    private var shortcuts: ShortcutCenter?
     /// A question is being read out; listening for the answer starts when it's done.
     private var speakingPrompt = false
     private var devBoard: NSWindow?
 
     /// The Swift demo drives the notch without Python (debug builds only).
+    /// Rendering snapshots (-AUTMHubSnapshot / -AUTMSettingsSnapshot): never act like a second live
+    /// Autm (no hotkeys, media-key tap, notch panel or indicator) while the real one is running.
+    private static var snapshotting: Bool {
+        let d = UserDefaults.standard
+        return d.string(forKey: "AUTMHubSnapshot") != nil || d.string(forKey: "AUTMSettingsSnapshot") != nil
+    }
+
     private static var uiOnlyDemo: Bool {
         #if DEBUG
         DemoTimeline.isEnabled
@@ -31,7 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        notch.start()
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "AUTMNoticeTest") {   // -AUTMNoticeTest YES: check the parser, quit
+            exit(NoticeSamples.run() ? 0 : 1)
+        }
+        #endif
+        let live = !Self.snapshotting
+        if live { notch.start() }
         permissions.startPolling()
         ScreenCapture.clearAll()           // stale captures from a previous run
         Task.detached(priority: .utility) { ScreenCapture.warmUpOCR() }   // eyes ready before they're needed
@@ -43,6 +59,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bridge.start()
         }
         settingsModel.send = { [bridge] in bridge.send($0) }
+        settingsModel.request = { [bridge] in await bridge.request($0) }
+        Speaker.synthesize = { [bridge] text, speed in
+            let req = Synthesize(text: text, provider: ModelSettings.shared.voiceProvider(), speed: speed)
+            guard case .audioClip(let a)? = await bridge.request(.synthesize(req), timeout: 30), a.error == nil,
+                  !a.path.isEmpty else { return nil }
+            return URL(fileURLWithPath: a.path)
+        }
+        voice.transcribe = { [bridge] url, engine in
+            let req = Transcribe(path: url.path, provider: ModelSettings.shared.hearingProvider(engine),
+                                 terms: DictionaryStore.shared.terms, language: nil)
+            guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else { return nil }
+            if let e = t.error { FileLog.write("voice", "\(engine.rawValue) failed: \(e)") }
+            return t.error == nil ? t.text : nil
+        }
+        voice.polish = { [bridge] text, app in                      // dictation: "Clean up with Mind"
+            let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: app)
+            guard case .polished(let t)? = await bridge.request(.polish(req), timeout: 15) else { return nil }
+            if let e = t.error { FileLog.write("dictation", "cleanup failed: \(e)") }
+            return t.text
+        }
+        // which models write and see: sent on every (re)connect and whenever Settings changes them
+        bridge.onConnected = { [bridge] in bridge.send(.providerConfig(ModelSettings.shared.config())) }
+        ModelSettings.shared.onChange = { [bridge, notch] in
+            if notch.state.backendConnected { bridge.send(.providerConfig(ModelSettings.shared.config())) }
+        }
         notch.hub.send = uiOnly ? nil : { [bridge] in bridge.send($0) }
         notch.hub.openSettings = { [settingsWindow] in settingsWindow.show() }
         bridge.onWidget = { [hub = notch.hub] in await hub.handle($0) }
@@ -50,6 +91,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.hub.skills = { [settingsModel] in settingsModel.info?.skills ?? [] }
         notch.hub.refreshSkills = { [settingsModel] in settingsModel.perform(.refresh) }
         watchingGlow = WatchingGlow(state: notch.state)
+        if live { dictationIndicator.start() }
+        let keys = MediaKeys(state: notch.state)                    // volume / brightness in the notch
+        mediaKeys = keys
+        if live {
+            keys.start()
+            permissions.observe { _ in keys.start() }               // once Accessibility is granted
+        }
         bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
         bridge.onSpeak = { [speaker, notch, voiceSettings] text in
             // never over your own voice, and only if you want Autm to talk back
@@ -86,7 +134,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let goLive = { [weak self] in
             guard let self else { return }
             notch.reveal()
-            if !uiOnly { voice.start() }      // ⌥Space only once the notch is live
+            if !uiOnly && live { voice.start() }      // ⌥Space only once the notch is live
+            if !uiOnly && live {
+                let center = ShortcutCenter(state: notch.state, hub: notch.hub)
+                center.start()
+                shortcuts = center
+            }
             bridge.onPrompt = { [weak self] in
                 guard let self, !speakingPrompt else { return }     // starts after the question is read
                 voice.listenForReply()

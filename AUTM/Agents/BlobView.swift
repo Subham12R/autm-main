@@ -21,8 +21,9 @@ struct BlobView: View {
     private static let rim = 0.13
 
     var body: some View {
-        // 30 fps is plenty for this motion and halves the cost
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: paused)) { ctx in
+        // 30 fps while it moves; 12 fps once it has settled (idle breathing and blinks), so the
+        // always-visible notch mascot costs little at rest
+        TimelineView(Pace(clock: clock, paused: paused)) { ctx in
             let style = self.style ?? .named(chosen)
             let pose = clock.pose(for: state, style: style, at: ctx.date, cursor: anchor.cursorGaze())
             Canvas { gc, canvasSize in
@@ -210,6 +211,8 @@ struct BlobView: View {
 
         private var follow: (yaw: Double, pitch: Double) = (0, 0)
         private var lastTick: Date?
+        /// Seconds until the next frame: short while anything is moving, long once it has settled.
+        private(set) var interval: TimeInterval = 1.0 / 30
 
         /// `cursor`: gaze toward the mouse pointer (degrees), followed in states that look around.
         func pose(for state: BlobState, style: AgentStyle, at now: Date,
@@ -239,6 +242,8 @@ struct BlobView: View {
             pose.gaze.pitch += follow.pitch
             pose.sil.cx += sin(follow.yaw * .pi / 180) * 0.08
             pose.sil.cy -= sin(follow.pitch * .pi / 180) * 0.05
+            let settled = t >= state.morph && abs(target.yaw - follow.yaw) < 0.3 && abs(target.pitch - follow.pitch) < 0.3
+            interval = settled && state.calm ? 1.0 / 12 : 1.0 / 30
             return Frame(pose: pose, life: .at(now.timeIntervalSince(born), seed: seed, state: state))
         }
 
@@ -246,6 +251,24 @@ struct BlobView: View {
         private static func easeOutBack(_ x: Double) -> Double {
             let c1 = 1.2, c3 = c1 + 1
             return 1 + c3 * pow(x - 1, 3) + c1 * pow(x - 1, 2)
+        }
+    }
+}
+
+// MARK: Pace
+
+/// The mascot's frame clock: asks `Clock` how soon the next frame is needed, so a resting mascot
+/// draws a fraction of the frames; in low-power timelines (window hidden), once a second.
+private struct Pace: TimelineSchedule {
+    let clock: BlobView.Clock
+    let paused: Bool
+
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var next: Date? = start
+        return AnyIterator {
+            guard let now = next else { return nil }
+            next = paused ? nil : now.addingTimeInterval(mode == .lowFrequency ? 1 : clock.interval)
+            return now
         }
     }
 }

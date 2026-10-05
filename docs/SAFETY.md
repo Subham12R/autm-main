@@ -115,6 +115,31 @@ The widget intents' original policy, which their tools keep:
 
 A Laya or Gemma pick is also dropped when the request is a question but the tool makes a change, or when the request leads with something a quiet tool never does (send, message, delete, buy, search...; the same words inside an item, as in "remind me to buy milk", are fine). Dropped picks fall through to normal routing. Measured on 92 held-out paraphrases with Laya v4 + Gemma (`python -m autm.learn.benchmark`): 54% right, 12% another tool (3 of those 12 change something: a dark-mode toggle, a to-do removal that asks first, pausing a timer), 34% declined; 10 of 11 requests that belong to no tool left alone.
 
+## Models and voices you choose (Settings › Models, Voice)
+
+Everything runs on this Mac unless you pick a provider. What leaves the Mac then, and nothing else:
+
+| Area | Goes to your provider | Stays on the Mac |
+|---|---|---|
+| Writing & chat (OpenAI-compatible, Claude, Gemini, Groq…) | the request, recent chat, Dictionary terms | Laya: which tool, which element, every approval |
+| Seeing the screen | the screenshot of the window in front and its text, only when you ask about the screen | everything else |
+| Hearing (Groq, OpenAI, ElevenLabs, Gemini, Deepgram) | the recording of what you just said (deleted afterwards) | the wake word, the teleprompter's voice follow, Apple's live preview |
+| Talking back (OpenAI, ElevenLabs, Gemini, Cartesia) | what Autm is about to say | — |
+
+LM Studio and Ollama run on this Mac. API keys live in the macOS Keychain (service "Autm"), reach the backend only over its token-protected local socket, are held in memory and are redacted from every log (`guard.register_secret`, plus patterns for Groq, ElevenLabs and Cartesia keys). If a provider fails, Gemma on this Mac answers instead.
+
+## What the notch features read (all on this Mac)
+
+| Feature | Reads | Kept |
+|---|---|---|
+| Dictation | your voice while the Dictate key is held / on | `dictation.jsonl` for the days you choose (0 = nothing); partial text is not sent to the backend. "Clean up with Mind" sends the text to your writer model (Gemma on device unless you picked a provider) |
+| Live notifications | banners on screen (Accessibility), and macOS's notification history only with Full Disk Access | in memory; `app.log` records the app's name only |
+| Mirror | the front camera, only while the tab is on screen | nothing |
+| Shelf / Copied | what you drop; the clipboard (concealed / transient items skipped) | Shelf items in `shelf/`; clipboard history in memory |
+| Volume / brightness | the media keys (event tap) | nothing |
+
+Paste-based typing (dictation, history "Insert") marks its clipboard item transient and restores what was there.
+
 ## Other limits
 
 | Limit | Value |

@@ -84,6 +84,7 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
                       loaded=backend.gemma.loaded),
         ],
         decision_log=backend.decisions.enabled,
+        auto_practice=bool(load_prefs().get("auto_practice", False)),
         decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
         data_dir=str(data_dir()),
         message=message,
@@ -127,6 +128,15 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             freed = await asyncio.to_thread(_delete_download, gemma_mod.MODEL_ID)
             return f"Removed Gemma ({freed / 1e9:.1f} GB). It downloads again when needed" if freed else \
                 "Gemma isn't downloaded"
+
+        case SettingsActionKind.SET_AUTO_PRACTICE:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"auto_practice": on})
+            return "Practices right after you teach" if on else "Practices only when you ask"
+
+        case SettingsActionKind.PRACTICE:
+            backend.tasks.submit("practice", "text")        # the same as saying "practice"
+            return "Practicing in the background. Autm stays usable"
 
         case SettingsActionKind.SET_DECISION_LOG:
             on = bool(action.value)

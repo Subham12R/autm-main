@@ -60,6 +60,8 @@ nonisolated enum WidgetKind: String, Codable, Sendable, CaseIterable {
     case batteries
     case prompter
     case clipboard
+    case volume
+    case brightness
 }
 
 nonisolated enum WidgetActionKind: String, Codable, Sendable, CaseIterable {
@@ -99,6 +101,24 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case clearDecisions = "clear_decisions"
     case removeGemma = "remove_gemma"
     case setDecisionLog = "set_decision_log"
+    case setAutoPractice = "set_auto_practice"
+    case practice
+}
+
+nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
+    case local
+    case openai
+    case anthropic
+    case groq
+    case elevenlabs
+    case gemini
+    case deepgram
+    case cartesia
+    case apple
+    case parakeet
+    case whisper
+    case kokoro
+    case piper
 }
 
 nonisolated struct AppRef: Codable, Sendable, Equatable {
@@ -242,7 +262,7 @@ nonisolated struct Widget: Codable, Sendable, Equatable {
     var minutes: Double?
     /// Calendar event lasts all day
     var allDay: Bool?
-    /// Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off
+    /// Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off; volume / brightness: 40 (percent), +12 / -12 (by percent), mute / unmute
     var value: String?
 
     enum CodingKeys: String, CodingKey {
@@ -463,6 +483,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var dataDir: String
     /// Result of the last action, shown once
     var message: String?
+    /// Practice (train) right after teaching a skill; off = only when you ask
+    var autoPractice: Bool?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -473,12 +495,91 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case decisionCount = "decision_count"
         case dataDir = "data_dir"
         case message
+        case autoPractice = "auto_practice"
     }
 }
 
 nonisolated struct ErrorPayload: Codable, Sendable, Equatable {
     var code: ErrorCode
     var message: String
+}
+
+/// One model choice. The key is held in memory by the backend, never logged or saved.
+nonisolated struct Provider: Codable, Sendable, Equatable {
+    var kind: ProviderKind
+    /// OpenAI-compatible servers: https://api.openai.com/v1, http://localhost:11434/v1 (Ollama)...
+    var baseUrl: String?
+    var apiKey: String?
+    var model: String?
+    /// Talk-back voice id
+    var voice: String?
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case baseUrl = "base_url"
+        case apiKey = "api_key"
+        case model
+        case voice
+    }
+}
+
+/// Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Laya always runs on this Mac.
+nonisolated struct ProviderConfig: Codable, Sendable, Equatable {
+    var writer: Provider
+    var eyes: Provider
+    /// Dictionary terms, so writing spells them right
+    var terms: [String]?
+}
+
+/// Settings › Test: reach the provider, list its models.
+nonisolated struct TestProvider: Codable, Sendable, Equatable {
+    var provider: Provider
+    var area: String
+}
+
+nonisolated struct ProviderResult: Codable, Sendable, Equatable {
+    var ok: Bool
+    var message: String
+    var models: [String]?
+    /// Round trip
+    var ms: Double?
+}
+
+/// Speech to text for one utterance (engines that aren't Apple's).
+nonisolated struct Transcribe: Codable, Sendable, Equatable {
+    /// 16 kHz mono WAV, deleted by the backend afterwards
+    var path: String
+    var provider: Provider
+    var terms: [String]?
+    var language: String?
+}
+
+nonisolated struct Transcript: Codable, Sendable, Equatable {
+    var text: String
+    var ms: Double?
+    var error: String?
+}
+
+/// Talk back with a voice that isn't Apple's.
+nonisolated struct Synthesize: Codable, Sendable, Equatable {
+    var text: String
+    var provider: Provider
+    var speed: Double?
+}
+
+nonisolated struct AudioClip: Codable, Sendable, Equatable {
+    /// An audio file to play, deleted after a minute
+    var path: String
+    var ms: Double?
+    var error: String?
+}
+
+/// Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words
+nonisolated struct Polish: Codable, Sendable, Equatable {
+    var text: String
+    var terms: [String]?
+    /// the app it goes into, for tone
+    var app: String?
 }
 
 /// Every message, keyed by its wire `type`. Unknown types decode to `.unknown`.
@@ -516,7 +617,16 @@ nonisolated enum Message: Sendable, Equatable {
     case settingsAction(SettingsAction)
     case widgetResult(WidgetResult)
     case chat(Chat)
+    case providerConfig(ProviderConfig)
+    case testProvider(TestProvider)
+    case providerResult(ProviderResult)
+    case transcribe(Transcribe)
+    case transcript(Transcript)
+    case synthesize(Synthesize)
+    case audioClip(AudioClip)
     case error(ErrorPayload)
+    case polish(Polish)
+    case polished(Transcript)
     case unknown(String)
 
     var type: String {
@@ -554,7 +664,16 @@ nonisolated enum Message: Sendable, Equatable {
         case .settingsAction: "settings_action"
         case .widgetResult: "widget_result"
         case .chat: "chat"
+        case .providerConfig: "provider_config"
+        case .testProvider: "test_provider"
+        case .providerResult: "provider_result"
+        case .transcribe: "transcribe"
+        case .transcript: "transcript"
+        case .synthesize: "synthesize"
+        case .audioClip: "audio_clip"
         case .error: "error"
+        case .polish: "polish"
+        case .polished: "polished"
         case .unknown(let type): type
         }
     }
@@ -625,7 +744,16 @@ nonisolated struct Envelope: Codable, Sendable {
         case "settings_action": message = .settingsAction(try c.decode(SettingsAction.self, forKey: .payload))
         case "widget_result": message = .widgetResult(try c.decode(WidgetResult.self, forKey: .payload))
         case "chat": message = .chat(try c.decode(Chat.self, forKey: .payload))
+        case "provider_config": message = .providerConfig(try c.decode(ProviderConfig.self, forKey: .payload))
+        case "test_provider": message = .testProvider(try c.decode(TestProvider.self, forKey: .payload))
+        case "provider_result": message = .providerResult(try c.decode(ProviderResult.self, forKey: .payload))
+        case "transcribe": message = .transcribe(try c.decode(Transcribe.self, forKey: .payload))
+        case "transcript": message = .transcript(try c.decode(Transcript.self, forKey: .payload))
+        case "synthesize": message = .synthesize(try c.decode(Synthesize.self, forKey: .payload))
+        case "audio_clip": message = .audioClip(try c.decode(AudioClip.self, forKey: .payload))
         case "error": message = .error(try c.decode(ErrorPayload.self, forKey: .payload))
+        case "polish": message = .polish(try c.decode(Polish.self, forKey: .payload))
+        case "polished": message = .polished(try c.decode(Transcript.self, forKey: .payload))
         default: message = .unknown(type)
         }
     }
@@ -671,7 +799,16 @@ nonisolated struct Envelope: Codable, Sendable {
         case .settingsAction(let payload): try c.encode(payload, forKey: .payload)
         case .widgetResult(let payload): try c.encode(payload, forKey: .payload)
         case .chat(let payload): try c.encode(payload, forKey: .payload)
+        case .providerConfig(let payload): try c.encode(payload, forKey: .payload)
+        case .testProvider(let payload): try c.encode(payload, forKey: .payload)
+        case .providerResult(let payload): try c.encode(payload, forKey: .payload)
+        case .transcribe(let payload): try c.encode(payload, forKey: .payload)
+        case .transcript(let payload): try c.encode(payload, forKey: .payload)
+        case .synthesize(let payload): try c.encode(payload, forKey: .payload)
+        case .audioClip(let payload): try c.encode(payload, forKey: .payload)
         case .error(let payload): try c.encode(payload, forKey: .payload)
+        case .polish(let payload): try c.encode(payload, forKey: .payload)
+        case .polished(let payload): try c.encode(payload, forKey: .payload)
         case .unknown: try c.encode([String: String](), forKey: .payload)
         }
     }

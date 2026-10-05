@@ -3,8 +3,12 @@ import AVFoundation
 /// Autm's voice, on-device. The style (Settings › Voice) picks one of the installed voices for your
 /// language (premium, then enhanced, then the default) and how fast and high it speaks; a specific
 /// voice can be chosen instead.
-final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
+final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     private let synth = AVSpeechSynthesizer()
+    private var player: AVAudioPlayer?
+    private var generation = 0
+    /// Another voice engine (Piper, Kokoro, cloud): text -> audio file from the backend, nil if it failed.
+    static var synthesize: ((String, Double) async -> URL?)?
     private let settings: VoiceSettings
     private var finished: (() -> Void)?
     private(set) var lastSpoke = Date.distantPast
@@ -39,6 +43,30 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { then?(); return }
         stop()
+        if ModelSettings.shared.voiceEngine != .apple, let synthesize = Self.synthesize {
+            generation += 1
+            let mine = generation
+            finished = then
+            lastSpoke = .now
+            let speed = Double((style ?? settings.style).rate) * settings.speed
+            Task { @MainActor in
+                let url = await synthesize(text, speed)
+                guard mine == generation else { return }              // stopped or replaced meanwhile
+                if let url, let p = try? AVAudioPlayer(contentsOf: url) {
+                    p.delegate = self
+                    player = p
+                    p.play()
+                } else {
+                    finished = then
+                    speakApple(text, style: style, then: then)        // the engine failed: Apple's voice says it
+                }
+            }
+            return
+        }
+        speakApple(text, style: style, then: then)
+    }
+
+    private func speakApple(_ text: String, style: VoiceSettings.Style?, then: (() -> Void)?) {
         let s = style ?? settings.style
         let u = AVSpeechUtterance(string: text)
         if let style, settings.voiceID == nil {
@@ -57,8 +85,13 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
 
     /// You started talking: stop mid-word.
     func stop() {
+        generation += 1
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
+        if player?.isPlaying == true { player?.stop(); done() }
+        player = nil
     }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ p: AVAudioPlayer, successfully flag: Bool) { done() }
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { done() }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { done() }

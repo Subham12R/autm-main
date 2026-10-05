@@ -219,6 +219,8 @@ async def test_teach_end_to_end_then_the_trigger_replays_it(monkeypatch, tmp_pat
         trained.append([p.name for p in data_paths])
         return {"accepted": True, "version": "v1", "reason": "held-out accuracy 60% -> 90%"}
     monkeypatch.setattr(jobs, "train_and_swap", fake_train)
+    from autm import settings
+    monkeypatch.setattr(settings, "load_prefs", lambda: {"auto_practice": True})   # Auto practice
 
     s, g, laya = Session(recording()), AuthorGemma(), Laya()
     teacher = teach.Teacher()
@@ -269,3 +271,28 @@ async def test_done_while_recording_is_not_queued_as_a_task():
     env = make("user_task", UserTask(text="done", source=TaskSource.VOICE))
     await b.dispatch(S(WS()), env.model_dump_json())
     assert b.teacher._done.is_set() and b.tasks.current is None
+
+
+async def test_manual_practice_trains_nothing_after_teaching(monkeypatch, tmp_path):
+    lib = Library(tmp_path / "skills")
+    trained = []
+
+    async def fake_train(laya, data_paths, from_log=True):
+        trained.append(data_paths)
+        return {"accepted": True}
+    monkeypatch.setattr(jobs, "train_and_swap", fake_train)
+    from autm import settings
+    monkeypatch.setattr(settings, "load_prefs", lambda: {})          # the default: Manual
+
+    s, g, laya = Session(recording()), AuthorGemma(), Laya()
+    teacher = teach.Teacher()
+    loop = AgentLoop(s, laya, g, AppIndex({}), control=Control(), decisions=NullLog(), teacher=teacher, skills=lib)
+    task = asyncio.create_task(loop.run("learn this"))
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if teacher.recording:
+            break
+    teacher.finish()
+    await task
+    assert s.finished().ok and "Settings" in s.finished().summary
+    assert teacher.training is None and trained == []

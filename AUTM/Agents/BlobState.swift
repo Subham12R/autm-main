@@ -46,6 +46,9 @@ nonisolated enum BlobState: String, CaseIterable, Identifiable, Codable, Sendabl
         }
     }
 
+    /// Resting states: only slow breathing and blinks, so the mascot can draw fewer frames.
+    var calm: Bool { self == .idle || self == .sleep }
+
     var breathPeriod: Double { self == .sleep ? 3.0 : 3.4 }
     var breathDepth: Double { self == .sleep ? 0.03 : 0.006 }
 }

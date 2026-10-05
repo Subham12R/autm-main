@@ -209,6 +209,19 @@ async def _widget(ctx: Ctx, widget: str, action: str = "show", text: str | None 
     return result.summary
 
 
+async def own_level(ctx: Ctx, kind: str, value: str) -> str | None:
+    """Volume / brightness through Autm itself: its own control and the bar in the notch (no macOS
+    overlay). None when the app can't (not connected, an output macOS controls, an external display):
+    the caller then does it the macOS way."""
+    if ctx.control is None:
+        return None
+    try:
+        result = await ctx.control.widget(kind, "set", value=value)
+    except Exception:
+        return None
+    return result.summary if result.ok else None
+
+
 class WidgetFailure(Exception):
     """Swift couldn't do it (no access, nothing matched); the message says why."""
 

@@ -19,8 +19,19 @@ final class VoiceController {
     private var micHeld = false          // the teleprompter is listening
     private var observers: [NSObjectProtocol] = []
     private let hotkey = Hotkey()
+    private let dictateKey = Hotkey()
+    /// This utterance is dictation: typed where the cursor is, never sent to Autm.
+    private var dictating = false
+    private var dictationApp: String?
+    /// Dictation cleanup by Mind (the writer model): text and the app it goes into -> cleaned text.
+    var polish: ((String, String?) async -> String?)?
+    private static let maxDictation: Double = 300
     private let capture = AudioCapture()
     private let transcriber = makeTranscriber()
+    /// Engines that transcribe the whole utterance (Parakeet, Whisper, cloud) get it recorded here.
+    private var recorder: UtteranceRecorder?
+    /// Send a recorded utterance to the backend's engine; nil if it failed (Apple's text is used then).
+    var transcribe: ((URL, SpeechEngine) async -> String?)?
     private var ready = false
     private var starting: Task<Bool, Never>?
     private var limit: Task<Void, Never>?
@@ -60,7 +71,10 @@ final class VoiceController {
     func start() {
         hotkey.onDown = { [weak self] in self?.begin() }
         hotkey.onUp = { [weak self] in self?.end() }
-        hotkey.register()
+        HotkeySettings.shared.bind(hotkey, to: .talk)               // ⌥Space unless changed in Settings
+        dictateKey.onDown = { [weak self] in self?.dictateDown() }
+        dictateKey.onUp = { [weak self] in self?.dictateUp() }
+        HotkeySettings.shared.bind(dictateKey, to: .dictate)        // ⌃⌥Space unless changed
         state.voice = .armed
         wireWake()
         settings.onChange = { [weak self] in self?.applyWake() }
@@ -82,6 +96,7 @@ final class VoiceController {
             log.info("speech ready")
         } catch {
             log.error("speech unavailable: \(String(describing: error), privacy: .public)")
+            FileLog.write("voice", "speech unavailable: \(error)")
         }
         return ready
     }
@@ -116,20 +131,27 @@ final class VoiceController {
         let onText: @Sendable (String) -> Void = textSink()
         let onLevel: @Sendable (Double) -> Void = { [weak self] level in
             guard let self else { return }
-            Task { @MainActor in self.state.micLevel = level }
+            Task { @MainActor in
+                self.state.micLevel = level
+                if self.dictating { DictationLive.shared.level = level }
+            }
         }
+        let rec = settings.hearing.live ? nil : UtteranceRecorder()
+        recorder = rec
         starting = Task { [transcriber, capture, log] in
             do {
                 try await transcriber.start(onText: onText)
-                try capture.start(sink: { transcriber.append($0) }, level: onLevel)
+                try capture.start(sink: { transcriber.append($0); rec?.append($0) }, level: onLevel)
                 return true
             } catch {
                 log.error("couldn't start listening: \(String(describing: error), privacy: .public)")
+                FileLog.write("voice", "couldn't start listening: \(error)")
                 return false
             }
         }
+        let longest = dictating ? Self.maxDictation : Self.maxUtterance
         limit = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.maxUtterance))
+            try? await Task.sleep(for: .seconds(longest))
             guard !Task.isCancelled else { return }
             self?.end()
         }
@@ -147,8 +169,16 @@ final class VoiceController {
             let started = await starting?.value ?? false
             try? await Task.sleep(for: .milliseconds(250))   // people let go on the last syllable
             capture.stop()
-            let text = started ? await transcriber.finish() : ""
-            complete(text, tooShort: tooShort)
+            var text = started ? await transcriber.finish() : ""
+            if let rec = recorder, let url = rec.finish(), started, !tooShort, let transcribe {
+                // your engine's text replaces Apple's live preview (kept if the engine fails)
+                if let better = await transcribe(url, settings.hearing), !better.isEmpty {
+                    FileLog.write("voice", "\(settings.hearing.rawValue): \(better) (apple heard: \(text))")
+                    text = better
+                }
+            }
+            recorder = nil
+            if dictating { await finishDictation(text, tooShort: tooShort) } else { complete(text, tooShort: tooShort) }
         }
     }
 
@@ -162,16 +192,20 @@ final class VoiceController {
 
     private func partial(_ text: String) {
         guard state.voice == .listening else { return }
-        state.transcript = text
+        state.transcript = DictionaryStore.shared.correct(text)
+        if dictating {                                         // dictation stays on this Mac's side
+            DictationLive.shared.text = state.transcript
+            return
+        }
         if Date().timeIntervalSince(lastPartialSent) > 0.3 {   // throttle what Python sees
             lastPartialSent = Date()
-            sendVoiceState(.listening, partial: text)
+            sendVoiceState(.listening, partial: state.transcript)
         }
     }
 
     private func complete(_ raw: String, tooShort: Bool) {
         ducker.restoreNow()                      // before the request runs: "volume up" starts from your level
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = DictionaryStore.shared.correct(raw.trimmingCharacters(in: .whitespacesAndNewlines))   // your corrections
         let normalized = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
         let byWake = state.listeningByWake
         if let confirm = state.pendingConfirm, !text.isEmpty, let verdict = Self.approval(in: text) {
@@ -183,17 +217,98 @@ final class VoiceController {
             onStop?(Self.stopAllPhrases.contains(normalized))
         } else if byWake && text.split(separator: " ").count > Self.maxWakeWords {
             log.info("wake command too long (\(text.split(separator: " ").count) words); ignored as dictation")
+            FileLog.write("voice", "wake command too long, ignored: \(text)")
             showHint("That was long, so I left it. Try a short command")
         } else if tooShort || text.isEmpty || Self.cancelPhrases.contains(normalized) {
             log.info("voice cancelled")
+            FileLog.write("voice", "cancelled")
+        } else if let snippet = SnippetStore.shared.spoken(text) {    // "insert my address": typed right here
+            FileLog.write("voice", "snippet: \(snippet.trigger)")
+            do { try Actions.insert(snippet.text) } catch { showHint("Allow Accessibility for Autm to type snippets") }
         } else {
             log.info("voice -> user_task: \(text, privacy: .public)")
+            FileLog.write("voice", "heard: \(text)")
             send(.userTask(UserTask(text: text, source: .voice)))
         }
         state.transcript = ""
         state.voice = .armed
         sendVoiceState(.armed)
         applyWake()
+    }
+
+    // MARK: Dictation
+
+    private func dictateDown() {
+        let s = DictationSettings.shared
+        guard s.enabled else { return }
+        if dictating {
+            if s.mode == .toggle { end() }                    // second press ends it
+            return
+        }
+        guard state.voice == .armed else { return }
+        dictating = true
+        dictationApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        state.dictating = true
+        state.dictationInNotch = s.style == .notch
+        let live = DictationLive.shared
+        live.text = ""
+        live.level = 0
+        live.started = .now
+        begin()
+        if state.voice == .listening {
+            live.phase = .listening
+            FileLog.write("dictation", "started (\(s.mode.rawValue)) in \(dictationApp ?? "?")")
+        } else {
+            resetDictation()                                   // couldn't listen (permission, paused...)
+        }
+    }
+
+    private func dictateUp() {
+        if dictating && DictationSettings.shared.mode == .hold { end() }
+    }
+
+    private func finishDictation(_ raw: String, tooShort: Bool) async {
+        ducker.restoreNow()
+        DictationLive.shared.phase = .finishing
+        let s = DictationSettings.shared
+        let seconds = Date().timeIntervalSince(DictationLive.shared.started)
+        let heard = DictionaryStore.shared.correct(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        defer { resetDictation() }
+        guard !tooShort, !heard.isEmpty else {
+            FileLog.write("dictation", "nothing heard")
+            return
+        }
+        var text = heard
+        if s.mindCleanup, let polish, let cleaned = await polish(heard, dictationApp), !cleaned.isEmpty {
+            text = cleaned
+        } else if s.removeFillers {
+            text = Dictation.tidy(heard)
+        }
+        text = SnippetStore.shared.expand(text)
+        guard !text.isEmpty else { return }
+        let insert = s.insert
+        let ok = await Task.detached(priority: .userInitiated) {
+            do {
+                if insert == .paste { try await MainActor.run { try Actions.paste(text) } } else { try Actions.insert(text) }
+                return true
+            } catch { return false }
+        }.value
+        if !ok { showHint("Allow Accessibility for Autm to type what you dictate") }
+        FileLog.write("dictation", "\(text.split(separator: " ").count) words in \(String(format: "%.1f", seconds))s into \(dictationApp ?? "?")")
+        DictationHistory.shared.add(.init(text: text, raw: heard, app: dictationApp, date: .now, seconds: seconds))
+    }
+
+    private func resetDictation() {
+        dictating = false
+        state.dictating = false
+        DictationLive.shared.phase = .idle
+        DictationLive.shared.level = 0
+        if state.voice != .armed && state.voice != .off {
+            state.transcript = ""
+            state.voice = .armed
+            sendVoiceState(.armed)
+            applyWake()
+        }
     }
 
     // MARK: Reply window
@@ -294,6 +409,7 @@ final class VoiceController {
         guard state.replyListening, let confirm = state.pendingConfirm,
               Date().timeIntervalSince(replyChanged) > 0.8, let verdict = Self.approval(in: replyText) else { return }
         log.info("spoken approval: \(verdict ? "approve" : "deny", privacy: .public)")
+        FileLog.write("voice", "spoken approval: \(verdict ? "approve" : "deny")")
         stopReplyListening()
         confirm.resolve(verdict)
     }

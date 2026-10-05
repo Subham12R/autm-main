@@ -23,6 +23,7 @@ final class ClipboardStore {
         poller = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
+        poller?.tolerance = 0.4                     // lets macOS batch this wakeup with others
     }
 
     private func poll() {

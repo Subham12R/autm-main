@@ -23,6 +23,7 @@ _PATTERNS = [
     re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),                             # AWS access key id
     re.compile(r"\b(?:sk|pk|rk)-(?:live|test|proj|ant)?-?[A-Za-z0-9_-]{16,}\b"),  # Stripe/OpenAI/Anthropic-style
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),                            # GitHub tokens
+    re.compile(r"\b(?:gsk|sk|xi|sk_car)_[A-Za-z0-9_]{20,}\b"),                # Groq, ElevenLabs, Cartesia
     re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b"),                          # Slack tokens
     re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"),                                 # Google API key
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),  # JWT
@@ -44,9 +45,21 @@ def _luhn(digits: str) -> bool:
     return total % 10 == 0
 
 
+_SECRETS: set[str] = set()
+
+
+def register_secret(value: str | None) -> None:
+    """An exact key the app gave us (provider settings): never appears in logs, whatever its format."""
+    if value and len(value) >= 8:
+        _SECRETS.add(value)
+
+
 def redact(text: str) -> str:
     if not text:
         return text
+    for s in _SECRETS:
+        if s in text:
+            text = text.replace(s, MASK)
     for p in _PATTERNS:
         if p.groups >= 3:
             text = p.sub(lambda m: f"{m.group(1)}{m.group(2)}{MASK}", text)

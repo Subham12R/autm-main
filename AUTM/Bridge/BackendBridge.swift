@@ -17,6 +17,22 @@ final class BackendBridge {
     var onPromptClosed: (() -> Void)?
     /// `settings_info` for the Settings window.
     var onSettingsInfo: ((SettingsInfo) -> Void)?
+    /// Connected (or reconnected) to the backend: send it what it needs to know (model choices...).
+    var onConnected: (() -> Void)?
+    private var waiting: [String: CheckedContinuation<Message?, Never>] = [:]
+
+    /// Send and wait for the backend's reply (nil on timeout or when not connected).
+    func request(_ message: Message, timeout: Double = 30) async -> Message? {
+        guard state.backendConnected else { return nil }
+        let id = UUID().uuidString
+        return await withCheckedContinuation { (c: CheckedContinuation<Message?, Never>) in
+            waiting[id] = c
+            client.send(message, id: id)
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                self?.waiting.removeValue(forKey: id)?.resume(returning: nil)
+            }
+        }
+    }
     /// `widget`: Laya opens (or changes) a notch widget; the answer goes back as `widget_result`.
     var onWidget: ((Widget) async -> WidgetResult)?
     /// `chat_reply`: Ask Autm's answer.
@@ -47,9 +63,9 @@ final class BackendBridge {
             self.client.send(.permissionStatus(snapshot))
         }
         stopKey.onDown = { [weak self] in self?.stopTask() }
-        stopKey.register(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey))
+        HotkeySettings.shared.bind(stopKey, to: .stop)
         stopAllKey.onDown = { [weak self] in self?.stopTask(all: true) }
-        stopAllKey.register(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey | shiftKey))
+        HotkeySettings.shared.bind(stopAllKey, to: .stopAll)
 
         // dev: connect to a backend started by hand (scripts/dev.sh backend)
         let port = UserDefaults.standard.integer(forKey: "AUTMBackendPort")
@@ -79,6 +95,7 @@ final class BackendBridge {
     /// to cancel, and refuse further actions until the next task. ⌥⇧Esc also clears the queue.
     func stopTask(all: Bool = false) {
         log.info("stop requested (all: \(all))")
+        FileLog.write("bridge", "stop requested (all: \(all))")
         state.pendingConfirm?.resolve(false)
         state.pendingAsk?.resolve("", .text)
         if !state.learning { stopped = true }
@@ -98,6 +115,7 @@ final class BackendBridge {
             self?.state.pendingConfirm = nil
             self?.onPromptClosed?()
             self?.log.info("confirm \(prompt, privacy: .public): \(approved ? "approved" : "denied", privacy: .public)")
+            FileLog.write("bridge", "confirm \(prompt): \(approved ? "approved" : "denied")")
             completion(approved)
         }
         state.pendingConfirm = request
@@ -128,16 +146,23 @@ final class BackendBridge {
             let reply = await ControlService.reply(to: message)
             if case .error(let e) = reply {
                 log.warning("\(message.type, privacy: .public) failed: \(e.code.rawValue, privacy: .public) \(e.message, privacy: .public)")
+                FileLog.write("bridge", "\(message.type) failed: \(e.code.rawValue) \(e.message)")
             }
             client.send(reply, replyTo: id)
         }
     }
 
     private func route(_ env: Envelope) {
+        if let r = env.replyTo, let c = waiting.removeValue(forKey: r) {   // an answer to request(_:)
+            c.resume(returning: env.message)
+            return
+        }
         switch env.message {
         case .helloAck(let ack):
             log.info("connected to backend \(ack.backendVersion, privacy: .public)")
+            FileLog.write("bridge", "connected to backend \(ack.backendVersion)")
             state.backendConnected = true
+            onConnected?()
 
         case .uiState(let ui):
             let ms = (Date().timeIntervalSince1970 - env.ts) * 1000
@@ -204,6 +229,8 @@ final class BackendBridge {
 
         case .settingsInfo(let info):
             onSettingsInfo?(info)
+        case .providerResult, .transcript, .audioClip, .polished:
+            break                                          // a reply that came after request(_:) gave up
 
         case .widget(let w):
             Task { [client, onWidget] in
@@ -218,8 +245,9 @@ final class BackendBridge {
             onSpeak?(s.text)
         case .error(let e):
             log.warning("backend error \(e.code.rawValue, privacy: .public): \(e.message, privacy: .public)")
+            FileLog.write("bridge", "backend error \(e.code.rawValue): \(e.message)")
 
-        case .hello, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
+        case .hello, .providerConfig, .testProvider, .transcribe, .synthesize, .polish, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
              .confirmResult, .cancelTask, .askResult, .recording, .settingsAction, .widgetResult, .chat, .screenText, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }

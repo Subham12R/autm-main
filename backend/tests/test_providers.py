@@ -1,0 +1,173 @@
+"""Bring-your-own models and voices: provider clients, fallback to Gemma, keys never logged."""
+
+import json
+import os
+import tempfile
+from types import SimpleNamespace as NS
+
+import pytest
+
+from autm import guard
+from autm.models.providers import Provider, RemoteWriter, _Client
+from autm.voice import stt, tts
+from tests.test_loop import FakeGemma
+
+
+class LocalGemma(FakeGemma):
+    def __init__(self):
+        super().__init__()
+        self.worker = None
+        self.asked = []
+
+    async def generate(self, skill, user, max_tokens=160):
+        from autm.models.gemma import Generation
+        self.asked.append(skill)
+        return Generation("local answer", 0, 2, 0)
+
+    async def tool_calls(self, request, declarations, context="", max_tokens=220):
+        return [("local_tool", {})]
+
+
+def openai_reply(text=None, calls=()):
+    tool_calls = [NS(function=NS(name=n, arguments=json.dumps(a))) for n, a in calls]
+    return NS(choices=[NS(message=NS(content=text, tool_calls=tool_calls or None))])
+
+
+class FakeOpenAI:
+    def __init__(self, reply=None, fail=False):
+        self.reply, self.fail, self.sent = reply, fail, []
+        self.chat = NS(completions=NS(create=self._create))
+
+    async def _create(self, **kw):
+        self.sent.append(kw)
+        if self.fail:
+            raise ConnectionError("connection refused")
+        return self.reply
+
+
+def writer(client_openai) -> RemoteWriter:
+    w = RemoteWriter(Provider(kind="openai", base_url="http://localhost:11434/v1", model="llama3.2"), LocalGemma(),
+                     terms=["Autm", "Laya"])
+    w.client.openai = client_openai
+    return w
+
+
+async def test_openai_compatible_writes_with_gemmas_system_prompt():
+    fake = FakeOpenAI(openai_reply("Sure, on my way!"))
+    w = writer(fake)
+    g = await w.generate("compose", "reply that I'm on my way")
+    assert g.text == "Sure, on my way!"
+    sent = fake.sent[0]
+    assert sent["model"] == "llama3.2" and sent["messages"][0]["role"] == "system"
+    assert "Spell these as written: Autm, Laya" in sent["messages"][0]["content"]
+
+
+async def test_openai_tool_calls_parse():
+    fake = FakeOpenAI(openai_reply(calls=[("notes_find", {"query": "router password"})]))
+    w = writer(fake)
+    calls = await w.tool_calls("where's the router password", [{"type": "function", "function": {
+        "name": "notes_find", "description": "Find notes.", "parameters": {"type": "object", "properties": {}}}}])
+    assert calls == [("notes_find", {"query": "router password"})]
+    assert fake.sent[0]["tools"][0]["function"]["name"] == "notes_find"
+
+
+async def test_provider_down_falls_back_to_gemma():
+    w = writer(FakeOpenAI(fail=True))
+    g = await w.generate("chat", "hi")
+    assert g.text == "local answer" and w.fallbacks == 1
+    assert await w.tool_calls("x", []) == [("local_tool", {})]
+
+
+async def test_anthropic_tool_use_blocks():
+    c = _Client.__new__(_Client)
+    c.p = Provider(kind="anthropic", model="claude-opus-5-5")
+
+    async def create(**kw):
+        c.sent = kw
+        return NS(content=[NS(type="text", text="ok"), NS(type="tool_use", name="timer_start", input={"seconds": 300})])
+    c.anthropic = NS(messages=NS(create=create))
+    decl = [{"type": "function", "function": {"name": "timer_start", "description": "Start a timer.",
+                                              "parameters": {"type": "object", "properties": {"seconds": {"type": "integer"}}}}}]
+    assert await c.tools("system", "five minute timer", decl, 256) == [("timer_start", {"seconds": 300})]
+    assert c.sent["tools"][0]["input_schema"]["properties"]["seconds"]["type"] == "integer"
+
+
+def test_keys_never_reach_logs():
+    p = Provider.of(NS(kind=NS(value="openai"), base_url=None, api_key="lmstudio-local-key-123", model="m", voice=None))
+    assert p.api_key == "lmstudio-local-key-123"
+    assert "lmstudio-local-key-123" not in guard.redact("calling with lmstudio-local-key-123")
+    assert "[redacted]" in guard.redact("key gsk_abcdefghijklmnopqrstuvwxyz0123")
+
+
+def test_server_switches_models_on_config():
+    from autm.server import Backend
+    b = Backend(token="t", load_models=False)
+    cfg = NS(writer=NS(kind=NS(value="openai"), base_url="http://localhost:1234/v1", api_key=None, model="qwen", voice=None),
+             eyes=NS(kind=NS(value="local"), base_url=None, api_key=None, model=None, voice=None), terms=["Autm"])
+    b._configure(cfg)
+    assert isinstance(b.writer, RemoteWriter) and b.seer is b.eyes
+    cfg.writer = NS(kind=NS(value="local"), base_url=None, api_key=None, model=None, voice=None)
+    b._configure(cfg)
+    assert b.writer is b.gemma
+
+
+async def test_transcribe_deletes_the_recording_and_rejects_unknown_engines():
+    path = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
+    with pytest.raises(ValueError):
+        await stt.transcribe(path, Provider(kind="nope"), [])
+    assert not os.path.exists(path)
+
+
+def test_voice_lists():
+    assert "en_US-lessac-medium" in tts.voices("piper") and "af_heart" in tts.voices("kokoro")
+    assert tts.voices("elevenlabs") == []
+
+
+# MARK: dictation cleanup
+
+class Writes:
+    def __init__(self, text):
+        self.text, self.asked = text, []
+
+    async def generate(self, skill, user, max_tokens=160):
+        from autm.models.gemma import Generation
+        self.asked.append((skill, user))
+        return Generation(self.text, 0, 0, 0)
+
+
+def test_tidy_removes_fillers_and_stutters():
+    from autm.voice.polish import tidy
+    assert tidy("um so I I think we should uh ship it") == "So I think we should ship it."
+    assert tidy("hmm") == ""
+    assert tidy("what time is it?") == "What time is it?"
+
+
+async def test_polish_uses_the_writer_and_keeps_your_words():
+    from autm.voice import polish
+    w = Writes("Let's meet at six tomorrow, and bring the slides.")
+    out = await polish.polish(w, "um let's meet at five no six tomorrow and uh bring the slides", ["Autm"], "Slack")
+    assert out == "Let's meet at six tomorrow, and bring the slides."
+    skill, user = w.asked[0]
+    assert skill == "dictation" and "<text>" in user and "Autm" in user and "Slack" in user
+
+
+async def test_polish_rejects_an_answer_instead_of_a_cleanup():
+    from autm.voice import polish
+    w = Writes("The capital of France is Paris, a city known for the Eiffel Tower.")
+    out = await polish.polish(w, "uh what is the capital of france", [], None)
+    assert out == "What is the capital of france?"
+
+
+async def test_short_dictation_skips_the_model():
+    from autm.voice import polish
+    w = Writes("anything")
+    assert await polish.polish(w, "uh yes", [], None) == "Yes." and w.asked == []
+
+
+def test_voice_models_unload_when_idle():
+    from autm.voice.cache import IdleCache
+    c = IdleCache(idle_s=0)
+    loads = []
+    assert c.get("parakeet", lambda: loads.append(1) or "model") == "model"
+    assert c.get("parakeet", lambda: loads.append(1) or "other") == "model" and loads == [1]
+    assert c.sweep() == ["parakeet"] and "parakeet" not in c

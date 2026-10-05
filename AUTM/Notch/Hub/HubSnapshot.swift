@@ -53,9 +53,20 @@ enum HubSnapshot {
         }
 
         await save("closed")
+        // live notifications: a delivery and a ride in progress, plus an ordinary one
+        let center = NoticeCenter.shared
+        center.ingest(NoticeSamples.notice("Messages", "Aditi", "See you at 8!", ago: 300))
+        center.ingest(NoticeSamples.notice("Uber", "Your driver is arriving", "Suresh is 3 mins away in a white Dzire. Share OTP 4821 to start the trip", ago: 30))
+        center.ingest(NoticeSamples.notice("Zomato", "Your order is out for delivery", "Ravi is on the way with your order from Paradise Biryani. Arriving in 12 mins"))
+        await save("closed-delivery")
         state.task = AgentTask(label: "what's on my screen", activity: "Looking at your screen")
         await save("closed-working")
         state.task = nil
+        state.level = .init(kind: .volume, value: 0.69, micMuted: false)
+        await save("closed-volume")
+        state.level = .init(kind: .brightness, value: 0.31)
+        await save("closed-brightness")
+        state.level = nil
         state.hubPinned = true
         for tab in WidgetID.allCases {
             state.tab = tab

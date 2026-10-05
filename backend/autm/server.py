@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import hmac
 import logging
 import os
@@ -82,6 +83,9 @@ class Backend:
         self.laya = LayaDecider(self.worker)
         self.gemma = GemmaWriter(self.worker)
         self.eyes = GemmaEyes(self.worker)
+        # what writes and what sees: Gemma on this Mac unless you picked a provider (Settings › Models)
+        self.writer: GemmaWriter = self.gemma
+        self.seer = self.eyes
         self.apps: AppIndex | None = None
         self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
         self.teacher = teach.Teacher()
@@ -166,6 +170,16 @@ class Backend:
                 await session.send("settings_info", info, reply_to=env.id)
             case "chat":
                 asyncio.create_task(self._chat(session, env.id, payload))
+            case "provider_config":
+                self._configure(payload)
+            case "test_provider":
+                asyncio.create_task(self._test_provider(session, env.id, payload))
+            case "transcribe":
+                asyncio.create_task(self._transcribe(session, env.id, payload))
+            case "synthesize":
+                asyncio.create_task(self._synthesize(session, env.id, payload))
+            case "polish":
+                asyncio.create_task(self._polish(session, env.id, payload))
             case "confirm_result" | "ask_result":
                 pass        # answer to a question whose task was already stopped
             case "voice_state" | "permission_status":
@@ -180,21 +194,89 @@ class Backend:
     async def _run_task(self, text: str, source: str) -> None:
         if self.session is None:
             return
-        await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(), decisions=self.decisions,
+        await AgentLoop(self.session, self.laya, self.writer, self.apps or AppIndex(), decisions=self.decisions,
                         teacher=self.teacher, skills=self.skills, on_trained=self._trained,
-                        conversation=self.conversation, eyes=self.eyes).run(text, source=source)
+                        conversation=self.conversation, eyes=self.seer).run(text, source=source)
 
     async def _chat(self, session: Session, reply_to: str, payload) -> None:
         from .agent import chat
         from .protocol import ChatReply
         try:
-            r = await chat.reply(payload.text, payload.history, self.gemma, self.apps,
+            r = await chat.reply(payload.text, payload.history, self.writer, self.apps,
                                  lambda text, source: self.tasks.submit(text, source),
                                  look=lambda q: self._look(session, q))
         except Exception:
             log.exception("chat failed")
             r = ChatReply(text="Something went wrong answering that", task=False)
         await session.send("chat_reply", r, reply_to=reply_to)
+
+    # MARK: bring-your-own models and voices
+
+    def _configure(self, payload) -> None:
+        from .models.providers import Provider, RemoteEyes, RemoteWriter
+        w, e = Provider.of(payload.writer), Provider.of(payload.eyes)
+        terms = list(payload.terms or [])
+        self.writer = RemoteWriter(w, self.gemma, terms) if w.remote else self.gemma
+        self.seer = RemoteEyes(e, self.eyes) if e.remote else self.eyes
+        log.info("models: writing %s, seeing %s", w.label() if w.remote else "Gemma on this Mac",
+                 e.label() if e.remote else "Gemma on this Mac")
+
+    async def _test_provider(self, session: Session, reply_to: str, payload) -> None:
+        from .models.providers import Provider, test
+        from .protocol import ProviderResult
+        from .voice import stt, tts
+        p = Provider.of(payload.provider)
+        try:
+            if payload.area == "hearing":
+                ok, msg, models, ms = await stt.test(p)
+            elif payload.area == "voice":
+                ok, msg, models, ms = await tts.test(p)
+            else:
+                ok, msg, models, ms = await test(p)
+        except Exception as e:
+            ok, msg, models, ms = False, f"That didn't work: {type(e).__name__}", [], 0.0
+        await session.send("provider_result", ProviderResult(ok=ok, message=msg, models=models[:200], ms=round(ms)),
+                           reply_to=reply_to)
+
+    async def _transcribe(self, session: Session, reply_to: str, payload) -> None:
+        from .models.providers import Provider
+        from .protocol import Transcript
+        from .voice import stt
+        t = time.perf_counter()
+        try:
+            text = await stt.transcribe(payload.path, Provider.of(payload.provider), list(payload.terms or []),
+                                        payload.language, worker=self.worker)
+            r = Transcript(text=text, ms=round((time.perf_counter() - t) * 1000))
+        except Exception as e:
+            log.warning("transcribe failed: %s", e)
+            r = Transcript(text="", error=str(e)[:160])
+        await session.send("transcript", r, reply_to=reply_to)
+
+    async def _polish(self, session: Session, reply_to: str, payload) -> None:
+        """Dictation cleanup with the writer you chose; the words stay yours (checked), or the plain cleanup."""
+        from .protocol import Transcript
+        from .voice import polish
+        t = time.perf_counter()
+        try:
+            text = await polish.polish(self.writer, payload.text, list(payload.terms or []), payload.app)
+            r = Transcript(text=text, ms=round((time.perf_counter() - t) * 1000))
+        except Exception as e:
+            log.warning("polish failed: %s", type(e).__name__)
+            r = Transcript(text=polish.tidy(payload.text), error=str(e)[:160])
+        await session.send("polished", r, reply_to=reply_to)
+
+    async def _synthesize(self, session: Session, reply_to: str, payload) -> None:
+        from .models.providers import Provider
+        from .protocol import AudioClip
+        from .voice import tts
+        t = time.perf_counter()
+        try:
+            path = await tts.synthesize(payload.text, Provider.of(payload.provider), payload.speed or 1.0, worker=self.worker)
+            r = AudioClip(path=path, ms=round((time.perf_counter() - t) * 1000))
+        except Exception as e:
+            log.warning("synthesize failed: %s", e)
+            r = AudioClip(path="", error=str(e)[:160])
+        await session.send("audio_clip", r, reply_to=reply_to)
 
     async def _look(self, session: Session, question: str) -> str:
         """Ask Autm, about the screen: OCR + Gemma's vision on the front window."""
@@ -203,7 +285,7 @@ class Backend:
         st = await Control(session).screen_text("window", keep_image=True)
         if not st.path:
             return "I couldn't see the screen. Allow Screen Recording for Autm in Privacy & Security"
-        return await self.eyes.look(st.path, question, eyes.as_text(st)) or "I looked, but couldn't make sense of it"
+        return await self.seer.look(st.path, question, eyes.as_text(st)) or "I looked, but couldn't make sense of it"
 
     async def _trained(self, result: dict) -> None:
         """Background training finished: say so in the notch."""

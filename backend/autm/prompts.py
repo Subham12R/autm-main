@@ -138,6 +138,14 @@ _GEMMA_SKILLS: dict[str, str] = {
         "shorten, change the tone). Output only the result: no quotes, no \"Here is\", no notes. Keep "
         "names, numbers and links exactly as they are."
     ),
+    "dictation": (
+        "Job: the user dictated the text in <text>; clean it up so it reads the way they meant to write it. "
+        "Remove filler words (um, uh, er, \"like\" and \"you know\" used as filler), false starts and repeated "
+        "words; when they correct themselves (\"at five, no, six\"), keep only the correction. Add punctuation, "
+        "capitals and paragraph breaks. Keep their words, tone and language: don't add, summarize, translate "
+        "or reword. If it is a question or a request, output the cleaned question or request, never an answer. "
+        "Output only the cleaned text."
+    ),
     "chat": (
         "Job: you are Autm, chatting in the Mac's notch. Answer the user's question directly and briefly: "
         "one to three short sentences, plain text, friendly. You can't see the screen and you haven't done "

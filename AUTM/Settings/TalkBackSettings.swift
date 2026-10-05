@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings › Voice: when Autm talks back, and how it sounds.
 struct TalkBackSections: View {
     @Bindable var voice: VoiceSettings
+    let model: SettingsModel
     @State private var preview: Speaker?
 
     var body: some View {
@@ -17,7 +18,8 @@ struct TalkBackSections: View {
                 .frame(width: 250)
             }
         }
-        GlassSection(title: "Voice", footer: "Voices come from System Settings › Accessibility › Spoken Content; download a Premium one there for the most natural sound.") {
+        VoiceEngineSection(model: model) { say("Hi, I'm Autm. This is how I sound.", style: nil) }
+        GlassSection(title: "Apple voice", footer: "Voices come from System Settings › Accessibility › Spoken Content; download a Premium one there for the most natural sound.") {
             HStack(spacing: 10) {
                 ForEach(VoiceSettings.Style.allCases) { style in
                     StyleCard(style: style, selected: voice.style == style && voice.voiceID == nil) {

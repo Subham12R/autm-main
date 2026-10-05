@@ -6,457 +6,1492 @@
   "x-version": 1,
   "x-guardrails": {
     "description": "Labels and keys that always need the user's approval. Swift refuses them unconfirmed; Python asks first.",
-    "risk_words": ["send", "delete", "remove", "buy", "pay", "purchase", "checkout", "submit", "post", "publish",
-                   "transfer", "erase", "empty trash", "format", "sign out", "log out", "unsubscribe", "discard",
-                   "overwrite", "replace all", "uninstall", "move to trash", "permanently"],
-    "risky_keys": ["cmd+return", "cmd+shift+d", "cmd+delete", "cmd+shift+delete", "cmd+opt+shift+delete",
-                   "cmd+opt+delete", "ctrl+cmd+q"]
+    "risk_words": [
+      "send",
+      "delete",
+      "remove",
+      "buy",
+      "pay",
+      "purchase",
+      "checkout",
+      "submit",
+      "post",
+      "publish",
+      "transfer",
+      "erase",
+      "empty trash",
+      "format",
+      "sign out",
+      "log out",
+      "unsubscribe",
+      "discard",
+      "overwrite",
+      "replace all",
+      "uninstall",
+      "move to trash",
+      "permanently"
+    ],
+    "risky_keys": [
+      "cmd+return",
+      "cmd+shift+d",
+      "cmd+delete",
+      "cmd+shift+delete",
+      "cmd+opt+shift+delete",
+      "cmd+opt+delete",
+      "ctrl+cmd+q"
+    ]
   },
-
   "x-messages": [
-    { "type": "hello_ack",         "from": "python", "payload": "HelloAck" },
-    { "type": "ui_state",          "from": "python", "payload": "UiState" },
-    { "type": "task_started",      "from": "python", "payload": "TaskStarted" },
-    { "type": "task_progress",     "from": "python", "payload": "TaskProgress" },
-    { "type": "task_finished",     "from": "python", "payload": "TaskFinished" },
-    { "type": "get_tree",          "from": "python", "payload": "GetTree" },
-    { "type": "get_screen_text",   "from": "python", "payload": "GetScreenText" },
-    { "type": "get_screenshot",    "from": "python", "payload": "GetScreenshot" },
-    { "type": "act",               "from": "python", "payload": "Act" },
-    { "type": "speak",             "from": "python", "payload": "Speak" },
-    { "type": "confirm",           "from": "python", "payload": "Confirm" },
-    { "type": "ask",               "from": "python", "payload": "Ask" },
-    { "type": "task_queued",       "from": "python", "payload": "TaskQueued" },
-    { "type": "widget",            "from": "python", "payload": "Widget" },
-    { "type": "chat_reply",        "from": "python", "payload": "ChatReply" },
-    { "type": "record_start",      "from": "python", "payload": "RecordStart" },
-    { "type": "record_stop",       "from": "python", "payload": "RecordStop" },
-    { "type": "settings_info",     "from": "python", "payload": "SettingsInfo" },
-
-    { "type": "hello",             "from": "swift",  "payload": "Hello" },
-    { "type": "user_task",         "from": "swift",  "payload": "UserTask" },
-    { "type": "voice_state",       "from": "swift",  "payload": "VoiceStatus" },
-    { "type": "tree",              "from": "swift",  "payload": "Tree" },
-    { "type": "screen_text",       "from": "swift",  "payload": "ScreenText" },
-    { "type": "screenshot",        "from": "swift",  "payload": "Screenshot" },
-    { "type": "act_result",        "from": "swift",  "payload": "ActResult" },
-    { "type": "permission_status", "from": "swift",  "payload": "Permissions" },
-    { "type": "confirm_result",    "from": "swift",  "payload": "ConfirmResult" },
-    { "type": "cancel_task",       "from": "swift",  "payload": "CancelTask" },
-    { "type": "ask_result",        "from": "swift",  "payload": "AskResult" },
-    { "type": "recording",         "from": "swift",  "payload": "Recording" },
-    { "type": "settings_action",   "from": "swift",  "payload": "SettingsAction" },
-    { "type": "widget_result",     "from": "swift",  "payload": "WidgetResult" },
-    { "type": "chat",              "from": "swift",  "payload": "Chat" },
-
-    { "type": "error",             "from": "both",   "payload": "ErrorPayload" }
+    {
+      "type": "hello_ack",
+      "from": "python",
+      "payload": "HelloAck"
+    },
+    {
+      "type": "ui_state",
+      "from": "python",
+      "payload": "UiState"
+    },
+    {
+      "type": "task_started",
+      "from": "python",
+      "payload": "TaskStarted"
+    },
+    {
+      "type": "task_progress",
+      "from": "python",
+      "payload": "TaskProgress"
+    },
+    {
+      "type": "task_finished",
+      "from": "python",
+      "payload": "TaskFinished"
+    },
+    {
+      "type": "get_tree",
+      "from": "python",
+      "payload": "GetTree"
+    },
+    {
+      "type": "get_screen_text",
+      "from": "python",
+      "payload": "GetScreenText"
+    },
+    {
+      "type": "get_screenshot",
+      "from": "python",
+      "payload": "GetScreenshot"
+    },
+    {
+      "type": "act",
+      "from": "python",
+      "payload": "Act"
+    },
+    {
+      "type": "speak",
+      "from": "python",
+      "payload": "Speak"
+    },
+    {
+      "type": "confirm",
+      "from": "python",
+      "payload": "Confirm"
+    },
+    {
+      "type": "ask",
+      "from": "python",
+      "payload": "Ask"
+    },
+    {
+      "type": "task_queued",
+      "from": "python",
+      "payload": "TaskQueued"
+    },
+    {
+      "type": "widget",
+      "from": "python",
+      "payload": "Widget"
+    },
+    {
+      "type": "chat_reply",
+      "from": "python",
+      "payload": "ChatReply"
+    },
+    {
+      "type": "record_start",
+      "from": "python",
+      "payload": "RecordStart"
+    },
+    {
+      "type": "record_stop",
+      "from": "python",
+      "payload": "RecordStop"
+    },
+    {
+      "type": "settings_info",
+      "from": "python",
+      "payload": "SettingsInfo"
+    },
+    {
+      "type": "hello",
+      "from": "swift",
+      "payload": "Hello"
+    },
+    {
+      "type": "user_task",
+      "from": "swift",
+      "payload": "UserTask"
+    },
+    {
+      "type": "voice_state",
+      "from": "swift",
+      "payload": "VoiceStatus"
+    },
+    {
+      "type": "tree",
+      "from": "swift",
+      "payload": "Tree"
+    },
+    {
+      "type": "screen_text",
+      "from": "swift",
+      "payload": "ScreenText"
+    },
+    {
+      "type": "screenshot",
+      "from": "swift",
+      "payload": "Screenshot"
+    },
+    {
+      "type": "act_result",
+      "from": "swift",
+      "payload": "ActResult"
+    },
+    {
+      "type": "permission_status",
+      "from": "swift",
+      "payload": "Permissions"
+    },
+    {
+      "type": "confirm_result",
+      "from": "swift",
+      "payload": "ConfirmResult"
+    },
+    {
+      "type": "cancel_task",
+      "from": "swift",
+      "payload": "CancelTask"
+    },
+    {
+      "type": "ask_result",
+      "from": "swift",
+      "payload": "AskResult"
+    },
+    {
+      "type": "recording",
+      "from": "swift",
+      "payload": "Recording"
+    },
+    {
+      "type": "settings_action",
+      "from": "swift",
+      "payload": "SettingsAction"
+    },
+    {
+      "type": "widget_result",
+      "from": "swift",
+      "payload": "WidgetResult"
+    },
+    {
+      "type": "chat",
+      "from": "swift",
+      "payload": "Chat"
+    },
+    {
+      "type": "provider_config",
+      "from": "swift",
+      "payload": "ProviderConfig"
+    },
+    {
+      "type": "test_provider",
+      "from": "swift",
+      "payload": "TestProvider"
+    },
+    {
+      "type": "provider_result",
+      "from": "python",
+      "payload": "ProviderResult"
+    },
+    {
+      "type": "transcribe",
+      "from": "swift",
+      "payload": "Transcribe"
+    },
+    {
+      "type": "transcript",
+      "from": "python",
+      "payload": "Transcript"
+    },
+    {
+      "type": "synthesize",
+      "from": "swift",
+      "payload": "Synthesize"
+    },
+    {
+      "type": "audio_clip",
+      "from": "python",
+      "payload": "AudioClip"
+    },
+    {
+      "type": "error",
+      "from": "both",
+      "payload": "ErrorPayload"
+    },
+    {
+      "type": "polish",
+      "from": "swift",
+      "payload": "Polish"
+    },
+    {
+      "type": "polished",
+      "from": "python",
+      "payload": "Transcript"
+    }
   ],
-
   "$defs": {
     "Envelope": {
       "type": "object",
-      "required": ["v", "id", "type", "ts", "payload"],
+      "required": [
+        "v",
+        "id",
+        "type",
+        "ts",
+        "payload"
+      ],
       "properties": {
-        "v":        { "type": "integer", "const": 1 },
-        "id":       { "type": "string" },
-        "reply_to": { "type": ["string", "null"] },
-        "type":     { "type": "string" },
-        "ts":       { "type": "number", "description": "Unix time, seconds (float)" },
-        "payload":  { "type": "object" }
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "id": {
+          "type": "string"
+        },
+        "reply_to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "number",
+          "description": "Unix time, seconds (float)"
+        },
+        "payload": {
+          "type": "object"
+        }
       }
     },
-
     "BlobState": {
       "type": "string",
-      "enum": ["idle", "listening", "thinking", "wink", "happy", "done", "alert", "sleep"],
+      "enum": [
+        "idle",
+        "listening",
+        "thinking",
+        "wink",
+        "happy",
+        "done",
+        "alert",
+        "sleep"
+      ],
       "x-swift-type": "BlobState"
     },
-    "VoiceState":       { "type": "string", "enum": ["off", "armed", "listening", "processing"] },
-    "TaskSource":       { "type": "string", "enum": ["voice", "text"] },
-    "ScreenshotTarget": { "type": "string", "enum": ["screen", "window"] },
-    "ActionKind":       { "type": "string", "enum": ["click", "type", "key", "scroll", "launch_app", "menu", "ax_action"] },
-    "RecordedKind":     { "type": "string", "enum": ["click", "type", "key", "menu", "focus", "window"] },
-    "ConfirmRisk":      { "type": "string", "enum": ["write", "destructive", "terminal"] },
+    "VoiceState": {
+      "type": "string",
+      "enum": [
+        "off",
+        "armed",
+        "listening",
+        "processing"
+      ]
+    },
+    "TaskSource": {
+      "type": "string",
+      "enum": [
+        "voice",
+        "text"
+      ]
+    },
+    "ScreenshotTarget": {
+      "type": "string",
+      "enum": [
+        "screen",
+        "window"
+      ]
+    },
+    "ActionKind": {
+      "type": "string",
+      "enum": [
+        "click",
+        "type",
+        "key",
+        "scroll",
+        "launch_app",
+        "menu",
+        "ax_action"
+      ]
+    },
+    "RecordedKind": {
+      "type": "string",
+      "enum": [
+        "click",
+        "type",
+        "key",
+        "menu",
+        "focus",
+        "window"
+      ]
+    },
+    "ConfirmRisk": {
+      "type": "string",
+      "enum": [
+        "write",
+        "destructive",
+        "terminal"
+      ]
+    },
     "WidgetKind": {
       "type": "string",
-      "enum": ["home", "ask", "music", "weather", "calendar", "reminders", "todos", "system", "timers", "usage", "screentime", "coding", "batteries", "prompter", "clipboard"]
+      "enum": [
+        "home",
+        "ask",
+        "music",
+        "weather",
+        "calendar",
+        "reminders",
+        "todos",
+        "system",
+        "timers",
+        "usage",
+        "screentime",
+        "coding",
+        "batteries",
+        "prompter",
+        "clipboard",
+        "volume",
+        "brightness"
+      ]
     },
-    "WidgetActionKind": { "type": "string", "enum": ["show", "add", "complete", "start", "stop", "pause", "resume",
-                                                   "move", "star", "remove", "load", "restart", "speed", "set"] },
+    "WidgetActionKind": {
+      "type": "string",
+      "enum": [
+        "show",
+        "add",
+        "complete",
+        "start",
+        "stop",
+        "pause",
+        "resume",
+        "move",
+        "star",
+        "remove",
+        "load",
+        "restart",
+        "speed",
+        "set"
+      ]
+    },
     "ErrorCode": {
       "type": "string",
-      "enum": ["permission_denied", "node_not_found", "app_not_found", "timeout", "invalid_args", "unsupported",
-               "needs_confirmation", "denied", "app_changed"]
+      "enum": [
+        "permission_denied",
+        "node_not_found",
+        "app_not_found",
+        "timeout",
+        "invalid_args",
+        "unsupported",
+        "needs_confirmation",
+        "denied",
+        "app_changed"
+      ]
     },
-
     "AppRef": {
       "type": "object",
-      "required": ["bundle_id"],
-      "properties": { "bundle_id": { "type": "string" } }
+      "required": [
+        "bundle_id"
+      ],
+      "properties": {
+        "bundle_id": {
+          "type": "string"
+        }
+      }
     },
     "Permissions": {
       "type": "object",
-      "required": ["accessibility", "screen_recording", "microphone", "speech"],
+      "required": [
+        "accessibility",
+        "screen_recording",
+        "microphone",
+        "speech"
+      ],
       "properties": {
-        "accessibility":    { "type": "boolean" },
-        "screen_recording": { "type": "boolean" },
-        "microphone":       { "type": "boolean" },
-        "speech":           { "type": "boolean" }
+        "accessibility": {
+          "type": "boolean"
+        },
+        "screen_recording": {
+          "type": "boolean"
+        },
+        "microphone": {
+          "type": "boolean"
+        },
+        "speech": {
+          "type": "boolean"
+        }
       }
     },
     "AXNode": {
       "type": "object",
-      "required": ["id", "role", "frame", "enabled", "focused", "children"],
+      "required": [
+        "id",
+        "role",
+        "frame",
+        "enabled",
+        "focused",
+        "children"
+      ],
       "properties": {
-        "id":       { "type": "string", "description": "Stable only within one tree response" },
-        "role":     { "type": "string" },
-        "title":    { "type": "string" },
-        "value":    { "type": "string" },
-        "frame":    { "type": "array", "items": { "type": "number" }, "description": "[x, y, w, h], screen points, top-left origin" },
-        "enabled":  { "type": "boolean" },
-        "focused":  { "type": "boolean" },
-        "children": { "type": "array", "items": { "$ref": "#/$defs/AXNode" } },
-        "label":      { "type": "string", "description": "The element's real label: AXTitleUIElement / AXLabelUIElements, else nearest text left or above, else placeholder" },
-        "context":    { "type": "string", "description": "Breadcrumb of where it sits, e.g. \"Compose › Header\", \"Sheet: Save\"" },
-        "kind":       { "type": "string", "description": "Normalized type: button, field, search, row, cell, tab, menuitem, checkbox, radio, popup, link, slider, text" },
-        "identifier": { "type": "string", "description": "AXIdentifier when the app sets one (stable across launches)" },
-        "shortcut":   { "type": "string", "description": "Menu items: e.g. \"cmd+shift+n\"" },
-        "actions":    { "type": "array", "items": { "type": "string" }, "description": "AX actions without the AX prefix, lowercased: press, increment, showmenu, confirm..." },
-        "checked":    { "type": "boolean" },
-        "selected":   { "type": "boolean" },
-        "expanded":   { "type": "boolean" }
+        "id": {
+          "type": "string",
+          "description": "Stable only within one tree response"
+        },
+        "role": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "frame": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "[x, y, w, h], screen points, top-left origin"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "focused": {
+          "type": "boolean"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AXNode"
+          }
+        },
+        "label": {
+          "type": "string",
+          "description": "The element's real label: AXTitleUIElement / AXLabelUIElements, else nearest text left or above, else placeholder"
+        },
+        "context": {
+          "type": "string",
+          "description": "Breadcrumb of where it sits, e.g. \"Compose › Header\", \"Sheet: Save\""
+        },
+        "kind": {
+          "type": "string",
+          "description": "Normalized type: button, field, search, row, cell, tab, menuitem, checkbox, radio, popup, link, slider, text"
+        },
+        "identifier": {
+          "type": "string",
+          "description": "AXIdentifier when the app sets one (stable across launches)"
+        },
+        "shortcut": {
+          "type": "string",
+          "description": "Menu items: e.g. \"cmd+shift+n\""
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "AX actions without the AX prefix, lowercased: press, increment, showmenu, confirm..."
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "expanded": {
+          "type": "boolean"
+        }
       }
     },
-
     "HelloAck": {
       "type": "object",
-      "required": ["backend_version"],
-      "properties": { "backend_version": { "type": "string" } }
+      "required": [
+        "backend_version"
+      ],
+      "properties": {
+        "backend_version": {
+          "type": "string"
+        }
+      }
     },
     "UiState": {
       "type": "object",
-      "required": ["agent_id", "state"],
+      "required": [
+        "agent_id",
+        "state"
+      ],
       "properties": {
-        "agent_id": { "type": "string" },
-        "state":    { "$ref": "#/$defs/BlobState" },
-        "label":    { "type": "string" },
-        "expand":   { "type": "boolean" }
+        "agent_id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/BlobState"
+        },
+        "label": {
+          "type": "string"
+        },
+        "expand": {
+          "type": "boolean"
+        }
       }
     },
     "TaskStarted": {
       "type": "object",
-      "required": ["label"],
+      "required": [
+        "label"
+      ],
       "properties": {
-        "label":    { "type": "string" },
-        "app":      { "$ref": "#/$defs/AppRef" },
-        "activity": { "type": "string" }
+        "label": {
+          "type": "string"
+        },
+        "app": {
+          "$ref": "#/$defs/AppRef"
+        },
+        "activity": {
+          "type": "string"
+        }
       }
     },
     "TaskProgress": {
       "type": "object",
-      "required": ["activity"],
+      "required": [
+        "activity"
+      ],
       "properties": {
-        "activity": { "type": "string", "description": "Present tense, verb first, <= 40 chars" },
-        "app":      { "$ref": "#/$defs/AppRef" }
+        "activity": {
+          "type": "string",
+          "description": "Present tense, verb first, <= 40 chars"
+        },
+        "app": {
+          "$ref": "#/$defs/AppRef"
+        }
       }
     },
     "TaskFinished": {
       "type": "object",
-      "required": ["ok"],
+      "required": [
+        "ok"
+      ],
       "properties": {
-        "ok":      { "type": "boolean" },
-        "summary": { "type": "string" }
+        "ok": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        }
       }
     },
     "GetTree": {
       "type": "object",
-      "required": ["app", "max_depth", "max_nodes"],
+      "required": [
+        "app",
+        "max_depth",
+        "max_nodes"
+      ],
       "properties": {
-        "app":       { "type": "string", "description": "\"frontmost\" or a bundle id" },
-        "max_depth": { "type": "integer" },
-        "max_nodes": { "type": "integer" },
-        "include_menus": { "type": "boolean", "description": "Also return the flattened menu bar as AXMenuItem nodes whose context is the menu path" }
+        "app": {
+          "type": "string",
+          "description": "\"frontmost\" or a bundle id"
+        },
+        "max_depth": {
+          "type": "integer"
+        },
+        "max_nodes": {
+          "type": "integer"
+        },
+        "include_menus": {
+          "type": "boolean",
+          "description": "Also return the flattened menu bar as AXMenuItem nodes whose context is the menu path"
+        }
       }
     },
     "GetScreenshot": {
       "type": "object",
-      "required": ["target", "scale"],
+      "required": [
+        "target",
+        "scale"
+      ],
       "properties": {
-        "target": { "$ref": "#/$defs/ScreenshotTarget" },
-        "scale":  { "type": "number" }
+        "target": {
+          "$ref": "#/$defs/ScreenshotTarget"
+        },
+        "scale": {
+          "type": "number"
+        }
       }
     },
     "Act": {
       "type": "object",
-      "required": ["action", "args"],
+      "required": [
+        "action",
+        "args"
+      ],
       "properties": {
-        "action":           { "$ref": "#/$defs/ActionKind" },
-        "args":             { "type": "object", "description": "Per action, see spec section 9" },
-        "requires_confirm": { "type": "boolean" }
+        "action": {
+          "$ref": "#/$defs/ActionKind"
+        },
+        "args": {
+          "type": "object",
+          "description": "Per action, see spec section 9"
+        },
+        "requires_confirm": {
+          "type": "boolean"
+        }
       }
     },
     "Speak": {
       "type": "object",
-      "required": ["text"],
-      "properties": { "text": { "type": "string" } }
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      }
     },
     "Widget": {
       "type": "object",
       "description": "Open a notch widget (and change it). Swift replies widget_result with a one-line answer.",
-      "required": ["widget", "action"],
+      "required": [
+        "widget",
+        "action"
+      ],
       "properties": {
-        "widget": { "$ref": "#/$defs/WidgetKind" },
-        "action": { "$ref": "#/$defs/WidgetActionKind" },
-        "text": { "type": "string", "description": "To-do / reminder text, or a timer label" },
-        "seconds": { "type": "number", "description": "Timer length, or a reminder's due time from now" },
-        "at": { "type": "number", "description": "Calendar event start, Unix time (seconds)" },
-        "minutes": { "type": "number", "description": "Calendar event length" },
-        "all_day": { "type": "boolean", "description": "Calendar event lasts all day" },
-        "value": { "type": "string", "description": "Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off" }
+        "widget": {
+          "$ref": "#/$defs/WidgetKind"
+        },
+        "action": {
+          "$ref": "#/$defs/WidgetActionKind"
+        },
+        "text": {
+          "type": "string",
+          "description": "To-do / reminder text, or a timer label"
+        },
+        "seconds": {
+          "type": "number",
+          "description": "Timer length, or a reminder's due time from now"
+        },
+        "at": {
+          "type": "number",
+          "description": "Calendar event start, Unix time (seconds)"
+        },
+        "minutes": {
+          "type": "number",
+          "description": "Calendar event length"
+        },
+        "all_day": {
+          "type": "boolean",
+          "description": "Calendar event lasts all day"
+        },
+        "value": {
+          "type": "string",
+          "description": "Anything else the action needs: a timer kind (pomodoro, stopwatch), a speed (faster, slower, 160), on / off; volume / brightness: 40 (percent), +12 / -12 (by percent), mute / unmute"
+        }
       }
     },
-
     "Hello": {
       "type": "object",
-      "required": ["app_version", "protocol", "permissions"],
+      "required": [
+        "app_version",
+        "protocol",
+        "permissions"
+      ],
       "properties": {
-        "app_version": { "type": "string" },
-        "protocol":    { "type": "integer" },
-        "permissions": { "$ref": "#/$defs/Permissions" }
+        "app_version": {
+          "type": "string"
+        },
+        "protocol": {
+          "type": "integer"
+        },
+        "permissions": {
+          "$ref": "#/$defs/Permissions"
+        }
       }
     },
     "UserTask": {
       "type": "object",
-      "required": ["text", "source"],
+      "required": [
+        "text",
+        "source"
+      ],
       "properties": {
-        "text":       { "type": "string" },
-        "source":     { "$ref": "#/$defs/TaskSource" },
-        "confidence": { "type": "number" }
+        "text": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/TaskSource"
+        },
+        "confidence": {
+          "type": "number"
+        }
       }
     },
     "VoiceStatus": {
       "type": "object",
-      "required": ["state"],
+      "required": [
+        "state"
+      ],
       "properties": {
-        "state":   { "$ref": "#/$defs/VoiceState" },
-        "partial": { "type": "string" }
+        "state": {
+          "$ref": "#/$defs/VoiceState"
+        },
+        "partial": {
+          "type": "string"
+        }
       }
     },
     "Tree": {
       "type": "object",
-      "required": ["app", "nodes"],
+      "required": [
+        "app",
+        "nodes"
+      ],
       "properties": {
-        "app":   { "type": "string" },
-        "nodes": { "type": "array", "items": { "$ref": "#/$defs/AXNode" } }
+        "app": {
+          "type": "string"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AXNode"
+          }
+        }
       }
     },
     "Screenshot": {
       "type": "object",
-      "required": ["path"],
-      "properties": { "path": { "type": "string", "description": "Temp PNG, deleted after the step" } }
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Temp PNG, deleted after the step"
+        }
+      }
     },
     "ActResult": {
       "type": "object",
-      "required": ["ok"],
+      "required": [
+        "ok"
+      ],
       "properties": {
-        "ok":     { "type": "boolean" },
-        "error":  { "type": "string" },
-        "output": { "type": "string" }
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        }
       }
     },
     "Confirm": {
       "type": "object",
       "description": "Ask the user to approve a step (spec 11). Reply: confirm_result.",
-      "required": ["prompt", "risk"],
+      "required": [
+        "prompt",
+        "risk"
+      ],
       "properties": {
-        "prompt": { "type": "string", "description": "Short question, e.g. \"Send this email?\"" },
-        "detail": { "type": "string", "description": "What exactly will happen, e.g. the command" },
-        "risk":   { "$ref": "#/$defs/ConfirmRisk" }
+        "prompt": {
+          "type": "string",
+          "description": "Short question, e.g. \"Send this email?\""
+        },
+        "detail": {
+          "type": "string",
+          "description": "What exactly will happen, e.g. the command"
+        },
+        "risk": {
+          "$ref": "#/$defs/ConfirmRisk"
+        }
       }
     },
     "ConfirmResult": {
       "type": "object",
-      "required": ["approved"],
-      "properties": { "approved": { "type": "boolean" } }
+      "required": [
+        "approved"
+      ],
+      "properties": {
+        "approved": {
+          "type": "boolean"
+        }
+      }
     },
     "CancelTask": {
       "type": "object",
       "description": "Stop the running task now (⌥Esc); all=true also clears the queue (⌥⇧Esc).",
-      "properties": { "all": { "type": "boolean" } }
+      "properties": {
+        "all": {
+          "type": "boolean"
+        }
+      }
     },
     "Ask": {
       "type": "object",
       "description": "Ask the user a question; answered by voice or a suggestion. Reply: ask_result.",
-      "required": ["question"],
+      "required": [
+        "question"
+      ],
       "properties": {
-        "question":    { "type": "string" },
-        "suggestions": { "type": "array", "items": { "type": "string" } }
+        "question": {
+          "type": "string"
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "AskResult": {
       "type": "object",
-      "required": ["text", "source"],
+      "required": [
+        "text",
+        "source"
+      ],
       "properties": {
-        "text":   { "type": "string", "description": "Empty if the user cancelled" },
-        "source": { "$ref": "#/$defs/TaskSource" }
+        "text": {
+          "type": "string",
+          "description": "Empty if the user cancelled"
+        },
+        "source": {
+          "$ref": "#/$defs/TaskSource"
+        }
       }
     },
     "RecordStart": {
       "type": "object",
       "description": "Start watching the user demonstrate a flow (\"learn this\"). Reply: act_result.",
       "properties": {
-        "screenshots": { "type": "boolean", "description": "Also capture a screenshot per step (needs Screen Recording)" }
+        "screenshots": {
+          "type": "boolean",
+          "description": "Also capture a screenshot per step (needs Screen Recording)"
+        }
       }
     },
     "RecordStop": {
       "type": "object",
       "description": "Stop recording. Reply: recording.",
       "properties": {
-        "discard": { "type": "boolean", "description": "Throw the recording away (cancelled)" }
+        "discard": {
+          "type": "boolean",
+          "description": "Throw the recording away (cancelled)"
+        }
       }
     },
     "RecordedStep": {
       "type": "object",
-      "required": ["kind", "app", "ts"],
+      "required": [
+        "kind",
+        "app",
+        "ts"
+      ],
       "properties": {
-        "kind":       { "$ref": "#/$defs/RecordedKind" },
-        "app":        { "type": "string", "description": "Bundle id" },
-        "ts":         { "type": "number" },
-        "element":    { "$ref": "#/$defs/AXNode", "description": "The exact element used (no children)" },
-        "value":      { "type": "string", "description": "Typed text / key combo / menu path; never from secure fields" },
-        "before":     { "type": "array", "items": { "$ref": "#/$defs/AXNode" }, "description": "Flat snapshot before the step" },
-        "after":      { "type": "array", "items": { "$ref": "#/$defs/AXNode" }, "description": "Flat snapshot after the step" },
-        "screenshot": { "type": "string", "description": "Temp PNG, deleted once learning finishes" }
+        "kind": {
+          "$ref": "#/$defs/RecordedKind"
+        },
+        "app": {
+          "type": "string",
+          "description": "Bundle id"
+        },
+        "ts": {
+          "type": "number"
+        },
+        "element": {
+          "$ref": "#/$defs/AXNode",
+          "description": "The exact element used (no children)"
+        },
+        "value": {
+          "type": "string",
+          "description": "Typed text / key combo / menu path; never from secure fields"
+        },
+        "before": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AXNode"
+          },
+          "description": "Flat snapshot before the step"
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AXNode"
+          },
+          "description": "Flat snapshot after the step"
+        },
+        "screenshot": {
+          "type": "string",
+          "description": "Temp PNG, deleted once learning finishes"
+        }
       }
     },
     "Recording": {
       "type": "object",
-      "required": ["steps"],
+      "required": [
+        "steps"
+      ],
       "properties": {
-        "steps": { "type": "array", "items": { "$ref": "#/$defs/RecordedStep" } }
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RecordedStep"
+          }
+        }
       }
     },
     "ChatTurn": {
       "type": "object",
-      "required": ["role", "text"],
-      "properties": { "role": { "type": "string", "enum": ["user", "autm"] }, "text": { "type": "string" } }
+      "required": [
+        "role",
+        "text"
+      ],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": [
+            "user",
+            "autm"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      }
     },
     "Chat": {
       "type": "object",
       "description": "Ask Autm: a typed message. Actions run as tasks; questions are answered by Gemma on this Mac.",
-      "required": ["text"],
+      "required": [
+        "text"
+      ],
       "properties": {
-        "text": { "type": "string" },
-        "history": { "type": "array", "items": { "$ref": "#/$defs/ChatTurn" }, "description": "Earlier turns, oldest first" }
+        "text": {
+          "type": "string"
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChatTurn"
+          },
+          "description": "Earlier turns, oldest first"
+        }
       }
     },
     "ChatReply": {
       "type": "object",
-      "required": ["text", "task"],
+      "required": [
+        "text",
+        "task"
+      ],
       "properties": {
-        "text": { "type": "string" },
-        "task": { "type": "boolean", "description": "It was an action: it's running as a task (summary follows)" }
+        "text": {
+          "type": "string"
+        },
+        "task": {
+          "type": "boolean",
+          "description": "It was an action: it's running as a task (summary follows)"
+        }
       }
     },
     "GetScreenText": {
       "type": "object",
       "description": "Eyes: capture the front window (or the whole screen) and read it with on-device OCR.",
-      "required": ["target"],
+      "required": [
+        "target"
+      ],
       "properties": {
-        "target": { "$ref": "#/$defs/ScreenshotTarget" },
-        "keep_image": { "type": "boolean", "description": "Also keep the PNG (for Gemma's vision); deleted after a minute" }
+        "target": {
+          "$ref": "#/$defs/ScreenshotTarget"
+        },
+        "keep_image": {
+          "type": "boolean",
+          "description": "Also keep the PNG (for Gemma's vision); deleted after a minute"
+        }
       }
     },
     "ScreenTextItem": {
       "type": "object",
-      "required": ["text", "x", "y", "w", "h"],
+      "required": [
+        "text",
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
       "properties": {
-        "text": { "type": "string" },
-        "x": { "type": "number", "description": "Global screen points, top-left origin" },
-        "y": { "type": "number" },
-        "w": { "type": "number" },
-        "h": { "type": "number" },
-        "confidence": { "type": "number" }
+        "text": {
+          "type": "string"
+        },
+        "x": {
+          "type": "number",
+          "description": "Global screen points, top-left origin"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        },
+        "confidence": {
+          "type": "number"
+        }
       }
     },
     "ScreenText": {
       "type": "object",
-      "required": ["app", "items"],
+      "required": [
+        "app",
+        "items"
+      ],
       "properties": {
-        "app": { "type": "string", "description": "Bundle id of the captured window's app" },
-        "items": { "type": "array", "items": { "$ref": "#/$defs/ScreenTextItem" } },
-        "path": { "type": "string", "description": "The screenshot, when keep_image was set" }
+        "app": {
+          "type": "string",
+          "description": "Bundle id of the captured window's app"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenTextItem"
+          }
+        },
+        "path": {
+          "type": "string",
+          "description": "The screenshot, when keep_image was set"
+        }
       }
     },
     "WidgetResult": {
       "type": "object",
-      "required": ["ok", "summary"],
-      "properties": { "ok": { "type": "boolean" }, "summary": { "type": "string" } }
+      "required": [
+        "ok",
+        "summary"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
     },
     "TaskQueued": {
       "type": "object",
       "description": "A request is waiting behind the running task.",
-      "required": ["label", "position"],
+      "required": [
+        "label",
+        "position"
+      ],
       "properties": {
-        "label":    { "type": "string" },
-        "position": { "type": "integer", "description": "1 = next up" }
+        "label": {
+          "type": "string"
+        },
+        "position": {
+          "type": "integer",
+          "description": "1 = next up"
+        }
       }
     },
     "SettingsActionKind": {
       "type": "string",
-      "enum": ["refresh", "delete_skill", "rollback_training", "forget_learning", "clear_decisions",
-               "remove_gemma", "set_decision_log"]
+      "enum": [
+        "refresh",
+        "delete_skill",
+        "rollback_training",
+        "forget_learning",
+        "clear_decisions",
+        "remove_gemma",
+        "set_decision_log",
+        "set_auto_practice",
+        "practice"
+      ]
     },
     "SettingsAction": {
       "type": "object",
       "description": "From the Settings window. The backend answers with settings_info (also for refresh).",
-      "required": ["action"],
+      "required": [
+        "action"
+      ],
       "properties": {
-        "action": { "$ref": "#/$defs/SettingsActionKind" },
-        "name":   { "type": "string", "description": "delete_skill: the skill's name" },
-        "value":  { "type": "boolean", "description": "set_decision_log: on/off" }
+        "action": {
+          "$ref": "#/$defs/SettingsActionKind"
+        },
+        "name": {
+          "type": "string",
+          "description": "delete_skill: the skill's name"
+        },
+        "value": {
+          "type": "boolean",
+          "description": "set_decision_log: on/off"
+        }
       }
     },
     "SkillInfo": {
       "type": "object",
-      "required": ["name", "description", "triggers"],
+      "required": [
+        "name",
+        "description",
+        "triggers"
+      ],
       "properties": {
-        "name":        { "type": "string" },
-        "description": { "type": "string" },
-        "triggers":    { "type": "array", "items": { "type": "string" } }
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "ModelInfo": {
       "type": "object",
-      "required": ["name", "repo", "size_bytes", "loaded"],
+      "required": [
+        "name",
+        "repo",
+        "size_bytes",
+        "loaded"
+      ],
       "properties": {
-        "name":       { "type": "string", "description": "Laya / Gemma" },
-        "repo":       { "type": "string", "description": "Hugging Face repo id" },
-        "size_bytes": { "type": "integer", "description": "On disk; 0 = not downloaded" },
-        "loaded":     { "type": "boolean" }
+        "name": {
+          "type": "string",
+          "description": "Laya / Gemma"
+        },
+        "repo": {
+          "type": "string",
+          "description": "Hugging Face repo id"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "description": "On disk; 0 = not downloaded"
+        },
+        "loaded": {
+          "type": "boolean"
+        }
       }
     },
     "SettingsInfo": {
       "type": "object",
       "description": "What the backend knows and stores, for the Settings window.",
-      "required": ["skills", "training_versions", "models", "decision_log", "data_dir"],
+      "required": [
+        "skills",
+        "training_versions",
+        "models",
+        "decision_log",
+        "data_dir"
+      ],
       "properties": {
-        "skills":            { "type": "array", "items": { "$ref": "#/$defs/SkillInfo" } },
-        "training_version":  { "type": "string", "description": "Active Laya head (absent = the base model)" },
-        "training_versions": { "type": "array", "items": { "type": "string" } },
-        "models":            { "type": "array", "items": { "$ref": "#/$defs/ModelInfo" } },
-        "decision_log":      { "type": "boolean" },
-        "decision_count":    { "type": "integer" },
-        "data_dir":          { "type": "string" },
-        "message":           { "type": "string", "description": "Result of the last action, shown once" }
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillInfo"
+          }
+        },
+        "training_version": {
+          "type": "string",
+          "description": "Active Laya head (absent = the base model)"
+        },
+        "training_versions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModelInfo"
+          }
+        },
+        "decision_log": {
+          "type": "boolean"
+        },
+        "decision_count": {
+          "type": "integer"
+        },
+        "data_dir": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "description": "Result of the last action, shown once"
+        },
+        "auto_practice": {
+          "type": "boolean",
+          "description": "Practice (train) right after teaching a skill; off = only when you ask"
+        }
       }
     },
     "ErrorPayload": {
       "type": "object",
-      "required": ["code", "message"],
+      "required": [
+        "code",
+        "message"
+      ],
       "properties": {
-        "code":    { "$ref": "#/$defs/ErrorCode" },
-        "message": { "type": "string" }
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "ProviderKind": {
+      "type": "string",
+      "enum": [
+        "local",
+        "openai",
+        "anthropic",
+        "groq",
+        "elevenlabs",
+        "gemini",
+        "deepgram",
+        "cartesia",
+        "apple",
+        "parakeet",
+        "whisper",
+        "kokoro",
+        "piper"
+      ],
+      "description": "Who runs it: local (on this Mac: Gemma, Parakeet, Whisper, Kokoro), apple (in the app), or a cloud API"
+    },
+    "Provider": {
+      "type": "object",
+      "description": "One model choice. The key is held in memory by the backend, never logged or saved.",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/ProviderKind"
+        },
+        "base_url": {
+          "type": "string",
+          "description": "OpenAI-compatible servers: https://api.openai.com/v1, http://localhost:11434/v1 (Ollama)..."
+        },
+        "api_key": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "voice": {
+          "type": "string",
+          "description": "Talk-back voice id"
+        }
+      }
+    },
+    "ProviderConfig": {
+      "type": "object",
+      "description": "Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Laya always runs on this Mac.",
+      "required": [
+        "writer",
+        "eyes"
+      ],
+      "properties": {
+        "writer": {
+          "$ref": "#/$defs/Provider"
+        },
+        "eyes": {
+          "$ref": "#/$defs/Provider"
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Dictionary terms, so writing spells them right"
+        }
+      }
+    },
+    "TestProvider": {
+      "type": "object",
+      "description": "Settings › Test: reach the provider, list its models.",
+      "required": [
+        "provider",
+        "area"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/Provider"
+        },
+        "area": {
+          "type": "string",
+          "enum": [
+            "writer",
+            "eyes",
+            "hearing",
+            "voice"
+          ]
+        }
+      }
+    },
+    "ProviderResult": {
+      "type": "object",
+      "required": [
+        "ok",
+        "message"
+      ],
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ms": {
+          "type": "number",
+          "description": "Round trip"
+        }
+      }
+    },
+    "Transcribe": {
+      "type": "object",
+      "description": "Speech to text for one utterance (engines that aren't Apple's).",
+      "required": [
+        "path",
+        "provider"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "16 kHz mono WAV, deleted by the backend afterwards"
+        },
+        "provider": {
+          "$ref": "#/$defs/Provider"
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "language": {
+          "type": "string"
+        }
+      }
+    },
+    "Transcript": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "Synthesize": {
+      "type": "object",
+      "description": "Talk back with a voice that isn't Apple's.",
+      "required": [
+        "text",
+        "provider"
+      ],
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "provider": {
+          "$ref": "#/$defs/Provider"
+        },
+        "speed": {
+          "type": "number"
+        }
+      }
+    },
+    "AudioClip": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "An audio file to play, deleted after a minute"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "error": {
+          "type": "string"
+        }
+      }
+    },
+    "Polish": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "description": "Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "terms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "app": {
+          "type": "string",
+          "description": "the app it goes into, for tone"
+        }
       }
     }
   }

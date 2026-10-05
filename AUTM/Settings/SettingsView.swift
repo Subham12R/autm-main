@@ -11,9 +11,9 @@ struct SettingsView: View {
 
     enum Page: String, CaseIterable, Identifiable {
         case general
-        case nowPlaying, calendar, weather                 // live activities
+        case nowPlaying, calendar, weather, notifications  // live activities
         case notch, usage                                  // the notch
-        case voice, skills, shortcuts, models              // assistant
+        case voice, dictation, dictionary, snippets, skills, shortcuts, models   // assistant
         case privacy, about                                // system
         var id: String { rawValue }
 
@@ -21,9 +21,9 @@ struct SettingsView: View {
         var section: String? {
             switch self {
             case .general: nil
-            case .nowPlaying, .calendar, .weather: "Live Activities"
+            case .nowPlaying, .calendar, .weather, .notifications: "Live Activities"
             case .notch, .usage: "Notch"
-            case .voice, .skills, .shortcuts, .models: "Assistant"
+            case .voice, .dictation, .dictionary, .snippets, .skills, .shortcuts, .models: "Assistant"
             case .privacy, .about: "System"
             }
         }
@@ -34,9 +34,13 @@ struct SettingsView: View {
             case .nowPlaying: "Now Playing"
             case .calendar: "Calendar"
             case .weather: "Weather"
+            case .notifications: "Notifications"
             case .notch: "Widgets"
             case .usage: "AI Usage"
             case .voice: "Voice"
+            case .dictionary: "Dictionary"
+            case .snippets: "Snippets"
+            case .dictation: "Dictation"
             case .models: "Models"
             case .skills: "Skills"
             case .privacy: "Privacy"
@@ -51,10 +55,14 @@ struct SettingsView: View {
             case .nowPlaying: "Spotify and Music, in the notch"
             case .calendar: "Your day, and meetings about to start"
             case .weather: "Where, and in which units"
+            case .notifications: "Deliveries, rides and every app, live in the notch"
             case .notch: "What the open notch shows, and how Autm answers"
             case .usage: "Claude, Codex and Copilot, read on this Mac"
             case .voice: "Talking to Autm"
-            case .models: "Reflex decides, Mind writes and reads. Both run on this Mac"
+            case .dictionary: "Words Autm should hear right"
+            case .snippets: "Short triggers that expand into longer text"
+            case .dictation: "Speak, and it types where your cursor is"
+            case .models: "Reflex decides on this Mac; pick what writes and sees"
             case .skills: "Things you taught Autm by showing it once"
             case .privacy: "What Autm keeps, and how to make it forget"
             case .shortcuts: "Keys that work from any app"
@@ -68,9 +76,13 @@ struct SettingsView: View {
             case .nowPlaying: "waveform"
             case .calendar: "calendar"
             case .weather: "cloud.sun.fill"
+            case .notifications: "bell.badge.fill"
             case .notch: "rectangle.topthird.inset.filled"
             case .usage: "chart.bar.fill"
             case .voice: "waveform"
+            case .dictionary: "character.book.closed.fill"
+            case .snippets: "text.badge.plus"
+            case .dictation: "mic.badge.plus"
             case .models: "cpu.fill"
             case .skills: "graduationcap.fill"
             case .privacy: "hand.raised.fill"
@@ -85,9 +97,13 @@ struct SettingsView: View {
             case .nowPlaying: Color(red: 0.96, green: 0.30, blue: 0.45)
             case .calendar: Color(red: 0.94, green: 0.33, blue: 0.27)
             case .weather: Color(red: 0.25, green: 0.60, blue: 0.96)
+            case .notifications: Color(red: 0.96, green: 0.30, blue: 0.30)
             case .notch: Color(red: 0.20, green: 0.20, blue: 0.23)
             case .usage: Color(red: 0.06, green: 0.70, blue: 0.50)
             case .voice: Color(red: 0.56, green: 0.40, blue: 0.93)
+            case .dictionary: Color(red: 0.93, green: 0.45, blue: 0.20)
+            case .snippets: Color(red: 0.20, green: 0.66, blue: 0.62)
+            case .dictation: Color(red: 0.93, green: 0.36, blue: 0.36)
             case .models: Color(red: 0.36, green: 0.42, blue: 0.95)
             case .skills: Color(red: 0.96, green: 0.58, blue: 0.16)
             case .privacy: Color(red: 0.16, green: 0.62, blue: 0.95)
@@ -124,6 +140,27 @@ private struct Sidebar: View {
     @Binding var page: SettingsView.Page
     let model: SettingsModel
     let voice: VoiceSettings
+    @Environment(\.settingsSnapshot) private var snapshot
+
+    private var pages: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(SettingsView.Page.allCases) { p in
+                if let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
+                    Text(section)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Glass.faint)
+                        .padding(.leading, 10)
+                        .padding(.top, 10)
+                        .padding(.bottom, 2)
+                }
+                SidebarItem(title: p.title, symbol: p.symbol, color: p.color, selected: page == p) {
+                    page = p
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -146,24 +183,20 @@ private struct Sidebar: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 18)
 
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(SettingsView.Page.allCases) { p in
-                    if let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
-                        Text(section)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Glass.faint)
-                            .padding(.leading, 10)
-                            .padding(.top, 10)
-                            .padding(.bottom, 2)
-                    }
-                    SidebarItem(title: p.title, symbol: p.symbol, color: p.color, selected: page == p) {
-                        page = p
-                    }
+            // the pages scroll when the window is shorter than the list (header and footer stay put);
+            // without this the column overflows and gets centred, pushing the header under the traffic lights
+            Group {
+                if snapshot {                                  // ImageRenderer can't draw scroll views
+                    pages.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) { pages }
+                        .scrollBounceBehavior(.basedOnSize)
                 }
             }
-            .padding(.horizontal, 10)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
+                                 startPoint: .top, endPoint: .bottom))   // fades out where it scrolls under the footer
 
-            Spacer()
+            Spacer(minLength: 6)
             Text("Everything runs on this Mac")
                 .font(.system(size: 11, weight: .medium))
                 .tracking(-0.05)
@@ -231,7 +264,11 @@ private struct Detail: View {
                     case .calendar: CalendarPage(hub: hub)
                     case .weather: WeatherPage(hub: hub)
                     case .usage: UsagePage(hub: hub)
-                    case .voice: VoicePage(voice: voice)
+                    case .voice: VoicePage(voice: voice, model: model)
+                    case .dictionary: DictionaryPage(voice: voice)
+                    case .snippets: SnippetsPage()
+                    case .notifications: NotificationsPage()
+                    case .dictation: DictationPage()
                     case .models: ModelsPage(model: model)
                     case .skills: SkillsPage(model: model)
                     case .privacy: PrivacyPage(model: model)
@@ -292,6 +329,7 @@ private struct GeneralPage: View {
 
 private struct NotchPage: View {
     @Bindable var hub: HubSettings
+    @AppStorage(MediaKeys.enabledKey) private var hudInNotch = true
 
     var body: some View {
         GlassSection(title: "Tabs", footer: "Hover the notch to open it. Home is always there; Tasks holds to-dos and reminders.") {
@@ -304,6 +342,11 @@ private struct NotchPage: View {
                                              }))
                         .toggleStyle(GlassToggleStyle())
                 }
+            }
+        }
+        GlassSection(title: "Volume & brightness", footer: "The volume and brightness keys show their level in the notch instead of the macOS overlay. Outputs macOS controls itself (HDMI, some USB) keep the overlay.") {
+            GlassRow(title: "Show in the notch", symbol: "speaker.wave.2.fill") {
+                Toggle("", isOn: $hudInNotch).toggleStyle(GlassToggleStyle())
             }
         }
         GlassSection(title: "Closed notch") {
@@ -447,14 +490,35 @@ private struct MascotPicker: View {
     }
 }
 
+/// A settings row with the service's own logo.
+private struct BrandRow: View {
+    let id: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            BrandMark(id: id).frame(width: 18, height: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13.5, weight: .medium)).tracking(-0.2).foregroundStyle(Glass.text)
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(Glass.muted)
+            }
+            Spacer(minLength: 12)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 46)
+    }
+}
+
 private struct UsagePage: View {
     @Bindable var hub: HubSettings
 
     var body: some View {
-        GlassSection(title: "On this Mac", footer: "Tokens come from Claude Code's and Codex's own session logs. Dollar amounts are estimates at API list prices; subscription plans aren't billed per token.") {
-            GlassRow(title: "Claude Code", detail: "~/.claude/projects", symbol: "asterisk")
+        GlassSection(title: "On this Mac", footer: "Tokens come from each tool's own logs on this Mac. Dollar amounts are estimates at API list prices; subscription plans aren't billed per token.") {
+            BrandRow(id: "claude", title: "Claude Code", detail: "~/.claude/projects")
             RowDivider()
-            GlassRow(title: "Codex", detail: "~/.codex/sessions, including its plan limits", symbol: "chevron.left.forwardslash.chevron.right")
+            BrandRow(id: "codex", title: "Codex", detail: "~/.codex/sessions, including its plan limits")
+            RowDivider()
+            BrandRow(id: "copilot", title: "Copilot", detail: "Copilot CLI, ~/.copilot (premium requests come from the cloud)")
         }
         GlassSection(title: "Cloud", footer: "Uses the sign-in Claude Code (keychain) and the GitHub CLI already saved, only to read your own plan limits. macOS asks before Autm can read the keychain item. Off by default.") {
             GlassRow(title: "Plan limits from the cloud",
@@ -492,6 +556,7 @@ private struct MascotSwatch: View {
 
 private struct VoicePage: View {
     @Bindable var voice: VoiceSettings
+    let model: SettingsModel
 
     var body: some View {
         GlassSection(title: "Listening",
@@ -509,7 +574,8 @@ private struct VoicePage: View {
                 Toggle("", isOn: $voice.paused).toggleStyle(GlassToggleStyle())
             }
         }
-        TalkBackSections(voice: voice)
+        HearingSection(voice: voice, model: model)
+        TalkBackSections(voice: voice, model: model)
         GlassSection(title: "Answering by voice") {
             GlassRow(title: "Approve or deny out loud",
                      detail: "When Autm asks before a risky step, say “approve” or “no”. No wake word needed")
@@ -521,8 +587,16 @@ private struct ModelsPage: View {
     @Bindable var model: SettingsModel
     @State private var confirmRemove = false
 
+    @Bindable private var choices = ModelSettings.shared
+
     var body: some View {
-        GlassSection(title: "On this Mac") {
+        ProviderSection(title: "Writing & chat",
+                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. A cloud model gets your request and recent chat; if it can't be reached, Gemma on this Mac answers.",
+                        area: "writer", choice: $choices.writer, model: model)
+        ProviderSection(title: "Seeing the screen",
+                        footer: "Understands a screenshot of the window in front when you ask about it. A cloud model gets that screenshot and its text.",
+                        area: "eyes", choice: $choices.eyes, model: model)
+        GlassSection(title: "On this Mac", footer: "Reflex always runs here: it decides which tool or button, and every approval stays on this Mac.") {
             if let models = model.info?.models {
                 ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
                     if i > 0 { RowDivider() }
@@ -580,6 +654,20 @@ private struct SkillsPage: View {
 
     var body: some View {
         let skills = model.info?.skills ?? []
+        GlassSection(title: "Practice", footer: "Practicing trains Reflex on what you taught. It takes a few minutes and uses memory, so by default it only runs when you ask.") {
+            GlassRow(title: "Practice right after teaching", detail: "Off: only when you press Practice now or say “practice”",
+                     symbol: "graduationcap") {
+                Toggle("", isOn: Binding(get: { model.info?.autoPractice ?? false },
+                                         set: { model.perform(.setAutoPractice, value: $0) }))
+                    .toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Practice now", detail: "Uses what you taught and your corrections") {
+                Button("Practice now") { model.perform(.practice) }
+                    .buttonStyle(.rich(.zinc, size: .small))
+                    .disabled(model.busy)
+            }
+        }
         if skills.isEmpty {
             VStack(spacing: 14) {
                 BlobView(size: 56, state: .idle)
@@ -683,22 +771,23 @@ private struct PrivacyPage: View {
 }
 
 private struct ShortcutsPage: View {
-    private let rows: [(String, String, [String])] = [
-        ("Talk", "Hold, speak, release", ["⌥", "Space"]),
-        ("Stop the current task", "Works even if Autm is stuck", ["⌥", "Esc"]),
-        ("Stop everything", "Also clears waiting tasks", ["⌥", "⇧", "Esc"]),
-    ]
+    @Bindable private var hotkeys = HotkeySettings.shared
 
     var body: some View {
-        GlassSection(title: "Anywhere") {
-            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+        GlassSection(title: "Anywhere", footer: "Click a shortcut and press new keys. Esc cancels, Delete removes it.") {
+            ForEach(Array(ShortcutAction.allCases.enumerated()), id: \.element) { i, action in
                 if i > 0 { RowDivider() }
-                GlassRow(title: row.0, detail: row.1) {
-                    HStack(spacing: 4) { ForEach(row.2, id: \.self) { KeyCap(key: $0) } }
+                GlassRow(title: action.title, detail: action.detail) {
+                    ShortcutRecorder(action: action, settings: hotkeys)
                 }
             }
+            RowDivider()
+            GlassRow(title: "Restore the defaults", detail: "⌥Space talk, ⌥Esc stop, ⌥⇧Esc stop everything, ⌥⇧Space notch") {
+                Button("Restore") { hotkeys.reset() }
+                    .buttonStyle(.rich(.zinc, size: .small))
+            }
         }
-        GlassSection(title: "Say it", footer: "Prefix with “Hey Autm” when the wake word is on, or hold ⌥Space.") {
+        GlassSection(title: "Say it", footer: "Prefix with “Hey Autm” when the wake word is on, or hold your Talk shortcut.") {
             GlassRow(title: "“stop” · “stop everything”", detail: "Same as the keys above")
             RowDivider()
             GlassRow(title: "“learn this” … “done”", detail: "Teach a skill by doing it once")

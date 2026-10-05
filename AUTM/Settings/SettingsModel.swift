@@ -12,6 +12,15 @@ final class SettingsModel {
     var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     @ObservationIgnored var send: ((Message) -> Void)?
+    /// Send and wait for the backend's answer (Test buttons).
+    @ObservationIgnored var request: ((Message) async -> Message?)?
+
+    /// Settings › Test: reach a provider (and list its models).
+    func test(_ provider: Provider, area: String) async -> ProviderResult {
+        guard let request else { return ProviderResult(ok: false, message: "Autm's backend isn't running", models: nil, ms: nil) }
+        if case .providerResult(let r)? = await request(.testProvider(TestProvider(provider: provider, area: area))) { return r }
+        return ProviderResult(ok: false, message: "No answer from Autm's backend", models: nil, ms: nil)
+    }
     @ObservationIgnored private var messageClear: Task<Void, Never>?
 
     static var version: String {

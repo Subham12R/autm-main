@@ -8,7 +8,10 @@ final class NotchState {
     /// False until onboarding is finished: the notch stays hidden and inert.
     var revealed = false
     /// Open while hovered, peeking, talking to it, waiting for your approval, or showing a widget.
-    var expanded: Bool { revealed && (hovering || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown) }
+    var expanded: Bool {
+        // hovering the volume / brightness bar keeps it a bar instead of opening the notch
+        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown)
+    }
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
     var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
@@ -35,6 +38,23 @@ final class NotchState {
     /// "Learn this": the recorder is watching you (red dot, "Learning…").
     var learning = false
     var collapsedSize = CGSize(width: 272, height: 32)   // set from the real notch at launch
+
+    /// Volume or brightness just changed (the media keys): the closed notch widens to show it.
+    struct LevelHUD: Equatable {
+        enum Kind { case volume, brightness }
+        var kind: Kind
+        var value: Double                                  // 0...1
+        var muted = false
+        var micMuted: Bool?                                // nil: the mic can't be muted
+    }
+    var level: LevelHUD?
+    static let hudExtra: CGFloat = 40          // wider on each side
+    static let hudRow: CGFloat = 38            // and a row taller, for the bar and its buttons
+    /// The closed notch's size right now: a little bigger while the volume / brightness bar shows.
+    var restingSize: CGSize {
+        level == nil ? collapsedSize
+            : CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height + Self.hudRow)
+    }
     var hasHardwareNotch = false
 
     /// Before the reveal: exactly the hardware notch (invisible), or the pill itself on
@@ -66,7 +86,10 @@ final class NotchState {
         return false
     }
 
-    var isVoiceActive: Bool { voice == .listening || voice == .processing }
+    var isVoiceActive: Bool { (voice == .listening || voice == .processing) && (!dictating || dictationInNotch) }
+    /// Dictation mode is listening; the notch shows it only when its indicator style is "Notch".
+    var dictating = false
+    var dictationInNotch = false
 
     /// Mascot expression: listening wins, then asleep without a backend, then an explicit
     /// `ui_state`, then the task phase.
@@ -90,6 +113,7 @@ final class NotchState {
 
     /// Big line: what's happening right now. Idle phrases rotate every `period` seconds.
     func headline(at date: Date, period: TimeInterval = 6) -> String {
+        if isVoiceActive && dictating { return transcript.isEmpty ? "Dictating…" : transcript }
         if isVoiceActive { return transcript.isEmpty ? "Listening…" : transcript }
         switch task?.phase {
         case .working: return task?.activity ?? "Thinking"

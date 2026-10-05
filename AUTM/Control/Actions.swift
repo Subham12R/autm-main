@@ -24,7 +24,7 @@ nonisolated enum Actions {
         case .type:
             try requireTrust()
             guard let text = args["text"]?.text else { throw Failure(code: .invalidArgs, message: "type needs text") }
-            type(text)
+            type(await MainActor.run { SnippetStore.shared.expand(text) })   // your snippets, in anything Autm types
         case .key:
             try requireTrust()
             guard let combo = args["combo"]?.text else { throw Failure(code: .invalidArgs, message: "key needs combo") }
@@ -135,6 +135,41 @@ nonisolated enum Actions {
     }
 
     // MARK: type / key
+
+    /// Type text into the app in front (a spoken "insert my address").
+    static func insert(_ text: String) throws {
+        try requireTrust()
+        type(text)
+    }
+
+    /// Paste `text` where the cursor is (⌘V), then put back what was on the clipboard before. Faster
+    /// than typing for long text, and handles any character.
+    static func paste(_ text: String) throws {
+        try requireTrust()
+        let pb = NSPasteboard.general
+        let saved: [[NSPasteboard.PasteboardType: Data]] = (pb.pasteboardItems ?? []).map { item in
+            Dictionary(uniqueKeysWithValues: item.types.compactMap { t in item.data(forType: t).map { (t, $0) } })
+        }
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        pb.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))   // not clipboard history
+        let changed = pb.changeCount
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: down)      // V
+            e?.flags = .maskCommand
+            e?.post(tap: .cghidEventTap)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            guard pb.changeCount == changed else { return }       // something else copied meanwhile: leave it
+            pb.clearContents()
+            for item in saved where !item.isEmpty {
+                let restored = NSPasteboardItem()
+                for (t, d) in item { restored.setData(d, forType: t) }
+                pb.writeObjects([restored])
+            }
+        }
+    }
 
     private static func type(_ text: String) {
         let source = CGEventSource(stateID: .hidSystemState)
