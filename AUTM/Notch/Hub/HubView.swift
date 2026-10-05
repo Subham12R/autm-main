@@ -99,7 +99,7 @@ struct HubView: View {
         case .coding: CodingWidget(store: hub.coding, usage: hub.usage)
         case .batteries: BatteriesWidget(store: hub.system)
         case .timers: TimersWidget(store: hub.timers)
-        case .shelf: ShelfWidget(shelf: hub.shelf, clipboard: hub.clipboard, actions: hub.shelfActions)
+        case .shelf: ShelfWidget(shelf: hub.shelf, state: state, actions: hub.shelfActions)
         case .mirror: MirrorWidget()
         case .notices: NoticesWidget(center: hub.notices)
         case .grid: GridWidget(tabs: hub.settings.gridTabs) { select($0) }

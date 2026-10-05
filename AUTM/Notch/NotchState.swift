@@ -10,7 +10,7 @@ final class NotchState {
     /// Open while hovered, peeking, talking to it, waiting for your approval, or showing a widget.
     var expanded: Bool {
         // hovering the volume / brightness bar keeps it a bar instead of opening the notch
-        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown || editingHome)
+        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown || editingHome || fileDrag)
     }
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
@@ -27,6 +27,9 @@ final class NotchState {
 
     // hub (widgets)
     var tab: WidgetID = .home
+    /// Something from another app is being dragged over the notch: the Shelf shows its drop zones
+    /// (and the notch stays open) until the mouse is let go.
+    var fileDrag = false
     /// Editing Home's cards (stays open until ✕ or ✓).
     var editingHome = false
     /// Pin button in the hub header: stays open until unpinned.

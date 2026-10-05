@@ -103,6 +103,12 @@ enum HubSnapshot {
             hub.activate(tab)
             await save("hub-\(tab.rawValue)")
         }
+        // a file dragged over the notch: the Shelf's drop zones
+        state.tab = .shelf
+        hub.activate(.shelf)
+        state.fileDrag = true
+        await save("hub-shelf-drop")
+        state.fileDrag = false
         // the teleprompter mid-read: paused (controls showing), then running (no tab bar)
         state.tab = .prompter
         hub.prompter.preview("""

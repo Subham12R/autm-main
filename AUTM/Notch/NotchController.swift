@@ -152,17 +152,24 @@ final class NotchController {
         if type == .leftMouseUp {
             dragSeen = pb.changeCount
             Basket.shared.dragEnded()
+            if state.fileDrag {                            // after the drop has landed in its zone
+                Task { [state] in
+                    try? await Task.sleep(for: .milliseconds(400))
+                    state.fileDrag = false
+                }
+            }
             return
         }
-        if type == .leftMouseDragged {                     // a jiggle brings the Basket
-            Basket.shared.dragMoved(to: NSEvent.mouseLocation,
-                                    carrying: pb.changeCount != dragSeen && (pb.types ?? []).contains(.fileURL))
+        guard type == .leftMouseDragged else { return }
+        let carrying = pb.changeCount != dragSeen && !(pb.types ?? []).isEmpty
+        Basket.shared.dragMoved(to: NSEvent.mouseLocation, carrying: carrying && (pb.types ?? []).contains(.fileURL))
+        guard carrying, state.hovering, !state.editingHome else { return }
+        if !state.fileDrag { state.fileDrag = true }
+        if !(state.showsHub && state.tab == .shelf) {
+            state.tab = .shelf
+            state.hubShown = true
+            hub.activate(.shelf)
         }
-        guard type == .leftMouseDragged, state.hovering, !state.editingHome, pb.changeCount != dragSeen,
-              !(pb.types ?? []).isEmpty, !(state.showsHub && state.tab == .shelf) else { return }
-        state.tab = .shelf
-        state.hubShown = true
-        hub.activate(.shelf)
     }
 
     /// Hand typing back to the app you were in (left the notch, or a task started).
