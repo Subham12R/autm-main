@@ -24,7 +24,7 @@ nonisolated enum Actions {
         case .type:
             try requireTrust()
             guard let text = args["text"]?.text else { throw Failure(code: .invalidArgs, message: "type needs text") }
-            type(text)
+            type(await MainActor.run { SnippetStore.shared.expand(text) })   // your snippets, in anything Autm types
         case .key:
             try requireTrust()
             guard let combo = args["combo"]?.text else { throw Failure(code: .invalidArgs, message: "key needs combo") }
@@ -135,6 +135,12 @@ nonisolated enum Actions {
     }
 
     // MARK: type / key
+
+    /// Type text into the app in front (a spoken "insert my address").
+    static func insert(_ text: String) throws {
+        try requireTrust()
+        type(text)
+    }
 
     private static func type(_ text: String) {
         let source = CGEventSource(stateID: .hidSystemState)

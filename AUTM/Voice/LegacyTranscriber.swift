@@ -18,6 +18,7 @@ nonisolated final class LegacyTranscriber: Transcriber, @unchecked Sendable {
     func start(onText: @escaping @Sendable (String) -> Void) async throws {
         try await prepare()
         let request = SFSpeechAudioBufferRecognitionRequest()
+        request.contextualStrings = Array(SpeechVocabulary.terms.prefix(100))   // your Dictionary terms
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
         lock.withLock {

@@ -83,10 +83,16 @@ final class VoiceSettings {
         didSet { UserDefaults.standard.set(speed, forKey: Self.speedKey) }
     }
 
+    /// Which engine turns speech into text (Settings › Voice › Hearing).
+    var hearing: SpeechEngine {
+        didSet { UserDefaults.standard.set(hearing.rawValue, forKey: Self.hearingKey) }
+    }
+
     @ObservationIgnored var onChange: (() -> Void)?
 
     private static let wakeKey = "AUTMWakeWord"
     private static let duckKey = "AUTMDuckAudio"
+    private static let hearingKey = "voice.hearing"
     private static let talkKey = "voice.talkBack", styleKey = "voice.style", voiceKey = "voice.id", speedKey = "voice.speed"
 
     init() {
@@ -99,5 +105,6 @@ final class VoiceSettings {
         style = Style(rawValue: d.string(forKey: Self.styleKey) ?? "") ?? .warm
         voiceID = d.string(forKey: Self.voiceKey)
         speed = d.object(forKey: Self.speedKey) as? Double ?? 1
+        hearing = SpeechEngine(rawValue: d.string(forKey: Self.hearingKey) ?? "") ?? .appleSpeech
     }
 }

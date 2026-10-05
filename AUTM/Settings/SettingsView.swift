@@ -13,7 +13,7 @@ struct SettingsView: View {
         case general
         case nowPlaying, calendar, weather                 // live activities
         case notch, usage                                  // the notch
-        case voice, skills, shortcuts, models              // assistant
+        case voice, dictionary, snippets, skills, shortcuts, models   // assistant
         case privacy, about                                // system
         var id: String { rawValue }
 
@@ -23,7 +23,7 @@ struct SettingsView: View {
             case .general: nil
             case .nowPlaying, .calendar, .weather: "Live Activities"
             case .notch, .usage: "Notch"
-            case .voice, .skills, .shortcuts, .models: "Assistant"
+            case .voice, .dictionary, .snippets, .skills, .shortcuts, .models: "Assistant"
             case .privacy, .about: "System"
             }
         }
@@ -37,6 +37,8 @@ struct SettingsView: View {
             case .notch: "Widgets"
             case .usage: "AI Usage"
             case .voice: "Voice"
+            case .dictionary: "Dictionary"
+            case .snippets: "Snippets"
             case .models: "Models"
             case .skills: "Skills"
             case .privacy: "Privacy"
@@ -54,6 +56,8 @@ struct SettingsView: View {
             case .notch: "What the open notch shows, and how Autm answers"
             case .usage: "Claude, Codex and Copilot, read on this Mac"
             case .voice: "Talking to Autm"
+            case .dictionary: "Words Autm should hear right"
+            case .snippets: "Short triggers that expand into longer text"
             case .models: "Reflex decides, Mind writes and reads. Both run on this Mac"
             case .skills: "Things you taught Autm by showing it once"
             case .privacy: "What Autm keeps, and how to make it forget"
@@ -71,6 +75,8 @@ struct SettingsView: View {
             case .notch: "rectangle.topthird.inset.filled"
             case .usage: "chart.bar.fill"
             case .voice: "waveform"
+            case .dictionary: "character.book.closed.fill"
+            case .snippets: "text.badge.plus"
             case .models: "cpu.fill"
             case .skills: "graduationcap.fill"
             case .privacy: "hand.raised.fill"
@@ -88,6 +94,8 @@ struct SettingsView: View {
             case .notch: Color(red: 0.20, green: 0.20, blue: 0.23)
             case .usage: Color(red: 0.06, green: 0.70, blue: 0.50)
             case .voice: Color(red: 0.56, green: 0.40, blue: 0.93)
+            case .dictionary: Color(red: 0.93, green: 0.45, blue: 0.20)
+            case .snippets: Color(red: 0.20, green: 0.66, blue: 0.62)
             case .models: Color(red: 0.36, green: 0.42, blue: 0.95)
             case .skills: Color(red: 0.96, green: 0.58, blue: 0.16)
             case .privacy: Color(red: 0.16, green: 0.62, blue: 0.95)
@@ -232,6 +240,8 @@ private struct Detail: View {
                     case .weather: WeatherPage(hub: hub)
                     case .usage: UsagePage(hub: hub)
                     case .voice: VoicePage(voice: voice)
+                    case .dictionary: DictionaryPage(voice: voice)
+                    case .snippets: SnippetsPage()
                     case .models: ModelsPage(model: model)
                     case .skills: SkillsPage(model: model)
                     case .privacy: PrivacyPage(model: model)

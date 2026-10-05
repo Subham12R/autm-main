@@ -164,16 +164,16 @@ final class VoiceController {
 
     private func partial(_ text: String) {
         guard state.voice == .listening else { return }
-        state.transcript = text
+        state.transcript = DictionaryStore.shared.correct(text)
         if Date().timeIntervalSince(lastPartialSent) > 0.3 {   // throttle what Python sees
             lastPartialSent = Date()
-            sendVoiceState(.listening, partial: text)
+            sendVoiceState(.listening, partial: state.transcript)
         }
     }
 
     private func complete(_ raw: String, tooShort: Bool) {
         ducker.restoreNow()                      // before the request runs: "volume up" starts from your level
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = DictionaryStore.shared.correct(raw.trimmingCharacters(in: .whitespacesAndNewlines))   // your corrections
         let normalized = text.lowercased().trimmingCharacters(in: .punctuationCharacters)
         let byWake = state.listeningByWake
         if let confirm = state.pendingConfirm, !text.isEmpty, let verdict = Self.approval(in: text) {
@@ -190,6 +190,9 @@ final class VoiceController {
         } else if tooShort || text.isEmpty || Self.cancelPhrases.contains(normalized) {
             log.info("voice cancelled")
             FileLog.write("voice", "cancelled")
+        } else if let snippet = SnippetStore.shared.spoken(text) {    // "insert my address": typed right here
+            FileLog.write("voice", "snippet: \(snippet.trigger)")
+            do { try Actions.insert(snippet.text) } catch { showHint("Allow Accessibility for Autm to type snippets") }
         } else {
             log.info("voice -> user_task: \(text, privacy: .public)")
             FileLog.write("voice", "heard: \(text)")
