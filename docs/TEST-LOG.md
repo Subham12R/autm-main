@@ -38,3 +38,33 @@ What v5 got wrong, and what changed:
 
 Data: 23 of your sentences labeled (held out), 18 new flows (44 in all, 122 clause labels), Gemma paraphrases
 of both for training. Before training, with the fixes: flows 93% complete, your sentences 87% right.
+
+## Round 3 — 2026-10-06, Laya v5 → v7 (114 requests, 64.9% ok)
+
+What v5 got wrong, and what changed:
+
+| Flaw | Example | Fix |
+|---|---|---|
+| Quitting Dia failed | "close my browser", "close Dia" → "Something went wrong" | Dia answers an AppleScript quit with -128; a browser is ended like the Dock's Quit (it keeps its tabs), other apps say they asked to confirm |
+| Closing a tab by its site | "close YouTube", "quit the YouTube tab in the active browser" (ui_action, 47 s) | `browser.close_site_tab` (Dia / Chrome / Arc / Safari scripting, ⌘W fallback), `browser.close_current_tab` |
+| YouTube requests went to Spotify | "in YouTube, play the second video" → Spotify search | "YouTube / video / shorts / tab / browser" veto Spotify; saying where brings that browser forward, then `page.pick` |
+| "Stop the YouTube music" → "Nothing is playing" | ×3 | `media.pause` pauses video and audio in any tab (JavaScript through the browser's own scripting) |
+| Scrolling a browser that isn't in front | "scroll down in YouTube" (18 s, failed) | `browser.scroll`; page keys are Page Up / Down (Space paused YouTube) |
+| Private window | "open incognito mode, my browser" → terminal | `browser.private_window` |
+| Mute | "mute my sound" → terminal; "mute the browser" → `killall -9 Safari` | `mac.mute` takes "my sound"; `media.video_mute`; the terminal never ends an app unless you said to |
+| Time and date | "what's the time" → timers; "today's date" → not understood | `mac.clock` |
+| Trash | "empty my recycle bin" | `finder.empty_trash` (asks first) |
+| Window layout | "make my terminal half my screen", "split layout" | `window.tile` (Window › Move & Resize) |
+| Last notification | "tell me my last notification" | `notch.show_notices` |
+| Notes | "In the notes app, create a new note and name it X" dropped as conversation | named-note trigger; "in the X app, …" counts as addressed |
+| Repos and PRs | "check my repose", "open my get up and check the PRs" | `web.github` |
+| Background process | "steam is running in the background, close the process" | quit rule; helpers end only when you say process / background |
+| Routines | "create a workflow: when I say start dev, open Cursor, my terminal and Spotify…" → terminal | spoken routines saved as skills, run as a chain |
+| Small ones | "open gallery", "remove the current event of today", "open uh, incognito", Spotify playlist rows "didn't start" | Photos alias, delete filler, mid-sentence fillers, a new song counts as playing |
+
+Data: 46 of your sentences labeled (held out), 12 new flows, 317 + 1120 Gemma paraphrases, synth regenerated
+(51,128 train). Trained: **v7** (held-out 95.2% → 96.2%, decision log 97.1% → 97.5%, replay agreement 96%;
+20.5 min). Benchmark without Gemma: your sentences 83.9% → 86.0%, end-to-end flows 86.8% (same), Laya alone on
+held-out tool phrasings 35.0% → 30.0% (more "no pick", which falls to Gemma). v6 (trained in Round 2, within
+noise) was never made current.
+

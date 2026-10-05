@@ -451,7 +451,7 @@ NOTCH = AppAdapter(
             r"^screen ?time$",
         ], spoken=True),
         Intent("show_coding", "show my AI coding sessions (Claude Code, Codex)", _show("coding"), [
-            r"^(?:show|check|list)(?: me)?(?: my| the| all)? (?:ai )?(?:coding |claude(?: code)? |codex )?(?:sessions|agents)(?: running)?$",
+            r"^(?:show|check|list)(?: me)?(?: my| the| all)?(?: current| running| active)? (?:ai )?(?:coding |claude(?: code)? |codex )?(?:sessions|agents)(?: (?:that are |which are )?(?:running|active|working))?$",
             r"^what(?:'s| is| are) (?:my )?(?:agents|claude(?: code)?|codex|coding agents?) (?:doing|working on|up to)\b.*$",
             r"^(?:which|what|how many) (?:coding )?(?:sessions|agents) are (?:running|active|open)\b.*$",
             r"^(?:is|are) (?:claude(?: code)?|codex|my agents?) (?:still )?(?:running|working|done|waiting)\b.*$",
