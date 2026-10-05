@@ -38,6 +38,14 @@ nonisolated enum BlobState: String, CaseIterable, Identifiable, Codable, Sendabl
         }
     }
 
+    /// Whether the eyes follow the mouse pointer (not while thinking, alarmed or asleep).
+    var followsCursor: Bool {
+        switch self {
+        case .idle, .listening, .wink, .happy, .done: true
+        case .thinking, .alert, .sleep: false
+        }
+    }
+
     var breathPeriod: Double { self == .sleep ? 3.0 : 3.4 }
     var breathDepth: Double { self == .sleep ? 0.03 : 0.006 }
 }
