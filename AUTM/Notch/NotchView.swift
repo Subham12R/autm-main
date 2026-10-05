@@ -79,6 +79,9 @@ struct NotchView: View {
                 } else if let task = state.task {
                     WorkGlyph(task: task)
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                } else if hub.settings.liveActivities, NoticeWing.showing(hub.notices) {
+                    NoticeWing(center: hub.notices)                    // a delivery / ride, or who just notified
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 } else if hub.settings.liveActivities, hub.music.playing {
                     Equalizer(paused: state.expanded)                 // music playing, nothing else going on
                         .transition(.opacity)

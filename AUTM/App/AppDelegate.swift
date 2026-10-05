@@ -41,6 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "AUTMNoticeTest") {   // -AUTMNoticeTest YES: check the parser, quit
+            exit(NoticeSamples.run() ? 0 : 1)
+        }
+        #endif
         let live = !Self.snapshotting
         if live { notch.start() }
         permissions.startPolling()

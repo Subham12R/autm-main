@@ -11,7 +11,7 @@ struct SettingsView: View {
 
     enum Page: String, CaseIterable, Identifiable {
         case general
-        case nowPlaying, calendar, weather                 // live activities
+        case nowPlaying, calendar, weather, notifications  // live activities
         case notch, usage                                  // the notch
         case voice, dictation, dictionary, snippets, skills, shortcuts, models   // assistant
         case privacy, about                                // system
@@ -21,7 +21,7 @@ struct SettingsView: View {
         var section: String? {
             switch self {
             case .general: nil
-            case .nowPlaying, .calendar, .weather: "Live Activities"
+            case .nowPlaying, .calendar, .weather, .notifications: "Live Activities"
             case .notch, .usage: "Notch"
             case .voice, .dictation, .dictionary, .snippets, .skills, .shortcuts, .models: "Assistant"
             case .privacy, .about: "System"
@@ -34,6 +34,7 @@ struct SettingsView: View {
             case .nowPlaying: "Now Playing"
             case .calendar: "Calendar"
             case .weather: "Weather"
+            case .notifications: "Notifications"
             case .notch: "Widgets"
             case .usage: "AI Usage"
             case .voice: "Voice"
@@ -54,6 +55,7 @@ struct SettingsView: View {
             case .nowPlaying: "Spotify and Music, in the notch"
             case .calendar: "Your day, and meetings about to start"
             case .weather: "Where, and in which units"
+            case .notifications: "Deliveries, rides and every app, live in the notch"
             case .notch: "What the open notch shows, and how Autm answers"
             case .usage: "Claude, Codex and Copilot, read on this Mac"
             case .voice: "Talking to Autm"
@@ -74,6 +76,7 @@ struct SettingsView: View {
             case .nowPlaying: "waveform"
             case .calendar: "calendar"
             case .weather: "cloud.sun.fill"
+            case .notifications: "bell.badge.fill"
             case .notch: "rectangle.topthird.inset.filled"
             case .usage: "chart.bar.fill"
             case .voice: "waveform"
@@ -94,6 +97,7 @@ struct SettingsView: View {
             case .nowPlaying: Color(red: 0.96, green: 0.30, blue: 0.45)
             case .calendar: Color(red: 0.94, green: 0.33, blue: 0.27)
             case .weather: Color(red: 0.25, green: 0.60, blue: 0.96)
+            case .notifications: Color(red: 0.96, green: 0.30, blue: 0.30)
             case .notch: Color(red: 0.20, green: 0.20, blue: 0.23)
             case .usage: Color(red: 0.06, green: 0.70, blue: 0.50)
             case .voice: Color(red: 0.56, green: 0.40, blue: 0.93)
@@ -246,6 +250,7 @@ private struct Detail: View {
                     case .voice: VoicePage(voice: voice, model: model)
                     case .dictionary: DictionaryPage(voice: voice)
                     case .snippets: SnippetsPage()
+                    case .notifications: NotificationsPage()
                     case .dictation: DictationPage()
                     case .models: ModelsPage(model: model)
                     case .skills: SkillsPage(model: model)

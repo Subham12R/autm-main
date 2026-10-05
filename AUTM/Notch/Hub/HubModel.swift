@@ -18,6 +18,7 @@ final class HubModel {
     let prompter = PrompterStore()
     let clipboard = ClipboardStore()
     let shelf = ShelfStore()
+    let notices = NoticeCenter.shared
     @ObservationIgnored private lazy var prompterListener = PrompterListener(store: prompter)
     /// The mic is the teleprompter's while it follows your voice (the wake word pauses).
     @ObservationIgnored var onPrompterMic: ((Bool) -> Void)?
@@ -57,6 +58,7 @@ final class HubModel {
         system.onPlugIn = { [weak self] b in self?.flashCharging(b) }
         prompter.onListening = { [weak self] on in self?.prompterMic(on) }
         clipboard.start()
+        notices.start()
         timers.onFinish = { [weak self] t in
             guard let self else { return }
             state.tab = .timers
@@ -80,6 +82,7 @@ final class HubModel {
         case .batteries: system.refreshDevices()
         case .skills: refreshSkills()
         case .ask, .timers, .screentime, .prompter, .shelf, .mirror: break
+        case .notices: notices.recheckHistory()
         }
     }
 
@@ -154,6 +157,7 @@ final class HubModel {
             let n = shelf.items.count
             return n == 0 ? "The shelf is empty. Drop anything on the notch to keep it there" : "\(n) thing\(n == 1 ? "" : "s") on your shelf"
         case .mirror: return "Here's your camera"
+        case .notices: return notices.summary
         case .usage:
             await usage.refresh()
             return usage.summary
