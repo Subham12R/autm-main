@@ -121,10 +121,13 @@ class Teacher:
         save(ex, data_path)
         _delete_screenshots(reply)
 
-        # practice in the background: Autm stays usable while Laya trains (minutes)
+        trigger = wf.triggers[0]
+        from ..settings import load_prefs
+        if not load_prefs().get("auto_practice", False):       # Manual (default): no training until you ask
+            return f"Learned “{wf.name}”. Say “{trigger}” to run it. Practice it from Settings › Skills"[:120]
+        # Auto: practice in the background; Autm stays usable while Laya trains (minutes)
         all_data = sorted((data_dir() / "skills").glob("*.examples.jsonl"))
         self.training = asyncio.create_task(self._train(laya, all_data, on_trained))
-        trigger = wf.triggers[0]
         return f"Learned “{wf.name}”. Say “{trigger}” to run it"[:120]
 
     async def _train(self, laya: Any, data: list[Path], on_trained: Callable[[dict], Awaitable[None]] | None) -> None:

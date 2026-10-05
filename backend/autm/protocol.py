@@ -128,6 +128,8 @@ class SettingsActionKind(StrEnum):
     CLEAR_DECISIONS = "clear_decisions"
     REMOVE_GEMMA = "remove_gemma"
     SET_DECISION_LOG = "set_decision_log"
+    SET_AUTO_PRACTICE = "set_auto_practice"
+    PRACTICE = "practice"
 
 
 class ProviderKind(StrEnum):
@@ -400,6 +402,7 @@ class SettingsInfo(Model):
     decision_count: int | None = None
     data_dir: str
     message: str | None = None  # Result of the last action, shown once
+    auto_practice: bool | None = None  # Practice (train) right after teaching a skill; off = only when you ask
 
 
 class ErrorPayload(Model):

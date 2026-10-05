@@ -99,6 +99,8 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case clearDecisions = "clear_decisions"
     case removeGemma = "remove_gemma"
     case setDecisionLog = "set_decision_log"
+    case setAutoPractice = "set_auto_practice"
+    case practice
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -479,6 +481,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var dataDir: String
     /// Result of the last action, shown once
     var message: String?
+    /// Practice (train) right after teaching a skill; off = only when you ask
+    var autoPractice: Bool?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -489,6 +493,7 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case decisionCount = "decision_count"
         case dataDir = "data_dir"
         case message
+        case autoPractice = "auto_practice"
     }
 }
 

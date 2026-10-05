@@ -1125,7 +1125,9 @@
         "forget_learning",
         "clear_decisions",
         "remove_gemma",
-        "set_decision_log"
+        "set_decision_log",
+        "set_auto_practice",
+        "practice"
       ]
     },
     "SettingsAction": {
@@ -1241,6 +1243,10 @@
         "message": {
           "type": "string",
           "description": "Result of the last action, shown once"
+        },
+        "auto_practice": {
+          "type": "boolean",
+          "description": "Practice (train) right after teaching a skill; off = only when you ask"
         }
       }
     },

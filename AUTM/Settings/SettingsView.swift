@@ -621,6 +621,20 @@ private struct SkillsPage: View {
 
     var body: some View {
         let skills = model.info?.skills ?? []
+        GlassSection(title: "Practice", footer: "Practicing trains Reflex on what you taught. It takes a few minutes and uses memory, so by default it only runs when you ask.") {
+            GlassRow(title: "Practice right after teaching", detail: "Off: only when you press Practice now or say “practice”",
+                     symbol: "graduationcap") {
+                Toggle("", isOn: Binding(get: { model.info?.autoPractice ?? false },
+                                         set: { model.perform(.setAutoPractice, value: $0) }))
+                    .toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Practice now", detail: "Uses what you taught and your corrections") {
+                Button("Practice now") { model.perform(.practice) }
+                    .buttonStyle(.rich(.zinc, size: .small))
+                    .disabled(model.busy)
+            }
+        }
         if skills.isEmpty {
             VStack(spacing: 14) {
                 BlobView(size: 56, state: .idle)
