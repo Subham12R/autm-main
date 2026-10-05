@@ -7,13 +7,15 @@ struct NotchView: View {
     var body: some View {
         let e = state.expanded
         let shown = state.revealed
-        let size = e ? state.expandedSize : (shown ? state.collapsedSize : state.hiddenSize)
+        let size = e ? state.expandedSize : (shown ? state.restingSize : state.hiddenSize)
         let r = e ? (state.showsHub ? Theme.hubRadii : Theme.expandedRadii) : Theme.collapsedRadii
         let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom)
 
         ZStack(alignment: .top) {
             shape.fill(Theme.notchBlack)
-            collapsedContent
+            Group {
+                if let level = state.level { LevelBar(level: level, state: state) } else { collapsedContent }
+            }
                 .opacity(e || !shown ? 0 : 1)
                 .animation(e ? Theme.contentOut : Theme.contentIn, value: e)
             Group {
@@ -49,6 +51,7 @@ struct NotchView: View {
         .offset(y: shown || state.hasHardwareNotch ? 0 : -size.height - 2)
         .animation(Theme.reveal, value: shown)
         .animation(e ? Theme.open : Theme.close, value: e)
+        .animation(.spring(duration: 0.28, bounce: 0.2), value: state.level == nil)
         // fixed window size; only the content above animates
         .frame(width: Theme.panelSize.width, height: Theme.panelSize.height, alignment: .top)
     }

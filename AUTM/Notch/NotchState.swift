@@ -35,6 +35,20 @@ final class NotchState {
     /// "Learn this": the recorder is watching you (red dot, "Learning…").
     var learning = false
     var collapsedSize = CGSize(width: 272, height: 32)   // set from the real notch at launch
+
+    /// Volume or brightness just changed (the media keys): the closed notch widens to show it.
+    struct LevelHUD: Equatable {
+        enum Kind { case volume, brightness }
+        var kind: Kind
+        var value: Double                                  // 0...1
+        var muted = false
+    }
+    var level: LevelHUD?
+    static let hudExtra: CGFloat = 54
+    /// The closed notch's size right now: wider while the volume / brightness bar shows.
+    var restingSize: CGSize {
+        level == nil ? collapsedSize : CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height)
+    }
     var hasHardwareNotch = false
 
     /// Before the reveal: exactly the hardware notch (invisible), or the pill itself on

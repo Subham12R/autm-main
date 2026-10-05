@@ -307,6 +307,7 @@ private struct GeneralPage: View {
 
 private struct NotchPage: View {
     @Bindable var hub: HubSettings
+    @AppStorage(MediaKeys.enabledKey) private var hudInNotch = true
 
     var body: some View {
         GlassSection(title: "Tabs", footer: "Hover the notch to open it. Home is always there; Tasks holds to-dos and reminders.") {
@@ -319,6 +320,11 @@ private struct NotchPage: View {
                                              }))
                         .toggleStyle(GlassToggleStyle())
                 }
+            }
+        }
+        GlassSection(title: "Volume & brightness", footer: "The volume and brightness keys show their level in the notch instead of the macOS overlay. Outputs macOS controls itself (HDMI, some USB) keep the overlay.") {
+            GlassRow(title: "Show in the notch", symbol: "speaker.wave.2.fill") {
+                Toggle("", isOn: $hudInNotch).toggleStyle(GlassToggleStyle())
             }
         }
         GlassSection(title: "Closed notch") {

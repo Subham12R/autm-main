@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var speaker = Speaker(settings: voiceSettings)
     private var watchingGlow: WatchingGlow?
     private let dictationIndicator = DictationIndicator()
+    private var mediaKeys: MediaKeys?
     private var shortcuts: ShortcutCenter?
     /// A question is being read out; listening for the answer starts when it's done.
     private var speakingPrompt = false
@@ -78,6 +79,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.hub.refreshSkills = { [settingsModel] in settingsModel.perform(.refresh) }
         watchingGlow = WatchingGlow(state: notch.state)
         dictationIndicator.start()
+        let keys = MediaKeys(state: notch.state)                    // volume / brightness in the notch
+        mediaKeys = keys
+        keys.start()
+        permissions.observe { _ in keys.start() }                   // once Accessibility is granted
         bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
         bridge.onSpeak = { [speaker, notch, voiceSettings] text in
             // never over your own voice, and only if you want Autm to talk back
