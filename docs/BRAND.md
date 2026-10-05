@@ -1,4 +1,20 @@
-# Brand: the mascot and the logo
+# Brand: the orb, the mascot and the logo
+
+## The agent is an orb (since 2026-10-06)
+
+<img src="brand/orb-states.png" width="900" alt="The orb in every state and palette">
+
+In the app, Autm is a living orb, Grok-voice style (`AUTM/Agents/Orb.metal`, drawn by `BlobView`): a sphere of slow
+luminous nebula (domain-warped noise wrapped on the sphere), a hot core, a fresnel rim, a highlight that leans toward
+the pointer, and a soft bloom. States change its energy, churn and tint: listening swells with your voice, speaking
+pulses with Autm's own, thinking sweeps a bright arc around the rim, done pops, alert turns rose and shivers, sleep
+dims. Palettes (Settings › Appearance › The orb, `AUTMAgentColor`): Nebula (default: white core, blue-violet rim),
+Aurora, Ember, Rose, Violet, Solar, Ice, Mono. The menu-bar icon is a ring with a core. `-AUTMOrbSnapshot <dir>`
+(debug builds) renders every state and palette.
+
+The logo and app icon below still show the earlier screen-face mascot until they're redrawn as the orb.
+
+## The earlier mascot (logo and app icon)
 
 <img src="brand/autm-logo.png" width="220" alt="Autm logo: the mascot peeking up, head tilted"> <img src="brand/autm-app-icon.png" width="220" alt="Autm app icon">
 
