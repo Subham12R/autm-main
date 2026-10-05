@@ -75,6 +75,7 @@ struct NotchView: View {
         .animation(e ? Theme.open : Theme.close, value: e)
         .animation(.spring(duration: 0.28, bounce: 0.2), value: state.level == nil)
         .animation(Theme.open, value: state.showsBanner)
+        .animation(Theme.open, value: state.hubHeight)
         // satellites: small round activities beside the closed notch
         .overlay(alignment: .top) {
             if !e && shown && !state.showsBanner && state.level == nil && Appearance.shared.satellites {

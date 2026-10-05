@@ -7,6 +7,7 @@ enum Theme {
     static let hubSize      = CGSize(width: 640, height: 280)   // widgets: header + one widget + tab bar
     static let panelSize    = CGSize(width: 760, height: 440)   // fixed; only SwiftUI content animates (room for the
                                                                 // floating island's gap, the tab capsule, satellites)
+    static let homeHeight: CGFloat = 214                        // Home is a row of cards: a shorter notch
     static let tabBand: CGFloat = 44                            // the inline tab bar's share of the hub's height
     static let capsuleGap: CGFloat = 8                          // floating tab capsule: below the notch
     static let capsuleHeight: CGFloat = 40

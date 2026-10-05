@@ -141,11 +141,11 @@ struct HomeCanvas: View {
         let up = lifted == card
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         HomeCardView(card: card, state: state, hub: hub)
-            .padding(16)
+            .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .allowsHitTesting(!editing)
             .background(CardBackdrop(card: card, hub: hub))
-            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.16), .white.opacity(0.03)],
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.11), .white.opacity(0.02)],
                                                        startPoint: .top, endPoint: .bottom), lineWidth: 0.75))
             .clipShape(shape)                                     // nothing spills into the next card
             .overlay {
@@ -327,7 +327,7 @@ private struct CardBackdrop: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [.white.opacity(0.075), .white.opacity(0.02)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.white.opacity(0.055), .white.opacity(0.015)], startPoint: .top, endPoint: .bottom)
             switch card {
             case .nowPlaying:
                 if let art = hub.music.artwork {
@@ -339,10 +339,10 @@ private struct CardBackdrop: View {
                         .transition(.opacity)
                 }
             case .agent:
-                RadialGradient(colors: [AgentStyle.named(orb).rim.opacity(0.32), .clear], center: UnitPoint(x: 0.18, y: 0.2),
-                               startRadius: 0, endRadius: 210)
+                RadialGradient(colors: [AgentStyle.named(orb).rim.opacity(0.22), .clear], center: UnitPoint(x: 0.15, y: 0.2),
+                               startRadius: 0, endRadius: 170)
             default:
-                RadialGradient(colors: [card.tint.opacity(0.2), .clear], center: .topTrailing, startRadius: 0, endRadius: 220)
+                RadialGradient(colors: [card.tint.opacity(0.12), .clear], center: .topTrailing, startRadius: 0, endRadius: 180)
             }
         }
         .animation(.easeInOut(duration: 0.6), value: hub.music.track?.title)
@@ -356,40 +356,28 @@ private struct AgentCard: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 6)) { ctx in
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top) {
-                    BlobView(size: 52, state: state.blob, level: state.micLevel)
-                        .frame(width: 56, height: 56)
-                        .offset(x: -6, y: -6)
-                    Spacer()
-                    Text(ctx.date.formatted(date: .omitted, time: .shortened))
-                        .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
-                }
-                Spacer(minLength: 6)
+                BlobView(size: 40, state: state.blob, level: state.micLevel)
+                    .frame(width: 44, height: 44)
+                    .offset(x: -4, y: -4)
+                Spacer(minLength: 4)
                 Text(Self.greeting(ctx.date))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
                 Text(HomeWidget.firstName)
-                    .font(.system(size: 28, weight: .bold))
-                    .tracking(-0.8)
+                    .font(.system(size: 24, weight: .bold))
+                    .tracking(-0.7)
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 let line = state.headline(at: ctx.date)
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(state.isWorking ? Glass.amber : state.backendConnected ? Color(red: 0.3, green: 0.85, blue: 0.5) : Glass.faint)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: state.backendConnected ? Color(red: 0.3, green: 0.85, blue: 0.5).opacity(0.8) : .clear, radius: 3)
-                    Text(line)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Glass.muted)
-                        .lineLimit(1)
-                        .id(line)
-                        .transition(.opacity.combined(with: .offset(y: 4)))
-                }
-                .padding(.top, 6)
-                .animation(Theme.textSwap, value: line)
+                Text(line)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Glass.muted)
+                    .lineLimit(1)
+                    .id(line)
+                    .transition(.opacity.combined(with: .offset(y: 4)))
+                    .animation(Theme.textSwap, value: line)
+                    .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
@@ -419,9 +407,9 @@ private struct NowPlayingCard: View {
                     Group {
                         if let art = music.artwork { Image(nsImage: art).resizable().scaledToFill() } else { Color.white.opacity(0.08) }
                     }
-                    .frame(width: 60, height: 60)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+                    .frame(width: 48, height: 48)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .shadow(color: .black.opacity(0.45), radius: 6, y: 3)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(t.title.isEmpty ? "Unknown" : t.title)
                             .font(.system(size: 15, weight: .bold)).foregroundStyle(.white).lineLimit(1)
@@ -451,22 +439,22 @@ private struct NowPlayingCard: View {
                     }
                 }
                 .frame(height: 22)
-                HStack(spacing: 26) {
+                HStack(spacing: 24) {
                     Spacer()
-                    HubIconButton(symbol: "backward.fill", size: 14, tint: .white) { music.previous() }
+                    HubIconButton(symbol: "backward.fill", size: 13, tint: .white) { music.previous() }
                     Button { music.playPause() } label: {
                         Image(systemName: music.playing ? "pause.fill" : "play.fill")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
+                            .frame(width: 32, height: 32)
                             .background(Circle().fill(tint.opacity(0.35)))
                             .overlay(Circle().strokeBorder(.white.opacity(0.15), lineWidth: 0.75))
                     }
                     .buttonStyle(PressableStyle())
-                    HubIconButton(symbol: "forward.fill", size: 14, tint: .white) { music.next() }
+                    HubIconButton(symbol: "forward.fill", size: 13, tint: .white) { music.next() }
                     Spacer()
                 }
-                .padding(.top, 6)
+                .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
@@ -701,32 +689,20 @@ private struct WeatherCard: View {
     }
 }
 
-/// CPU, memory and battery as three rings, and the disk underneath.
+/// CPU, memory and battery as three bars, filled to their level.
 private struct SystemCard: View {
     let store: SystemStore
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 3)) { _ in
-            VStack(alignment: .leading, spacing: 0) {
-                Label("System", systemImage: "gauge.with.dots.needle.33percent")
-                    .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Glass.muted)
-                Spacer(minLength: 6)
-                HStack(spacing: 0) {
-                    gauge("CPU", store.cpu, Color(red: 0.35, green: 0.75, blue: 1.0))
-                    gauge("RAM", Double(store.memoryUsed) / Double(max(1, store.memoryTotal)), Color(red: 0.7, green: 0.5, blue: 1.0))
-                    if let b = store.battery {
-                        gauge(b.charging ? "Charging" : "Battery", Double(b.percent) / 100,
-                              b.percent <= 20 ? Glass.rose : Color(red: 0.3, green: 0.85, blue: 0.5))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                Spacer(minLength: 6)
-                if store.diskTotal > 0 {
-                    Text("\(ByteCountFormatter.string(fromByteCount: store.diskFree, countStyle: .file)) free on disk")
-                        .font(.system(size: 10.5, weight: .medium)).foregroundStyle(Glass.faint).lineLimit(1)
+            VStack(spacing: 8) {
+                bar("CPU", store.cpu, "cpu")
+                bar("RAM", Double(store.memoryUsed) / Double(max(1, store.memoryTotal)), "memorychip")
+                if let b = store.battery {
+                    bar(b.charging ? "Power" : "Battery", Double(b.percent) / 100, b.charging ? "bolt.fill" : "battery.75percent")
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear { store.sample() }
         .task {
@@ -737,23 +713,23 @@ private struct SystemCard: View {
         }
     }
 
-    private func gauge(_ title: String, _ value: Double, _ tint: Color) -> some View {
+    private func bar(_ title: String, _ value: Double, _ symbol: String) -> some View {
         let v = min(1, max(0, value))
-        return VStack(spacing: 5) {
-            ZStack {
-                Circle().stroke(.white.opacity(0.1), lineWidth: 4)
-                Circle().trim(from: 0, to: v)
-                    .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .shadow(color: tint.opacity(0.5), radius: 3)
-                Text("\(Int((v * 100).rounded()))")
-                    .font(.system(size: 13, weight: .bold).monospacedDigit())
-                    .foregroundStyle(.white)
+        return ZStack(alignment: .leading) {
+            Capsule().fill(.white.opacity(0.08))
+            GeometryReader { g in
+                Capsule().fill(.white.opacity(0.24)).frame(width: max(28, g.size.width * v))
             }
-            .frame(width: 42, height: 42)
-            Text(title).font(.system(size: 10, weight: .semibold)).foregroundStyle(Glass.muted).lineLimit(1)
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).frame(width: 13)
+                Text(title).font(.system(size: 11.5, weight: .semibold)).lineLimit(1).fixedSize()
+                Spacer(minLength: 4)
+                Text("\(Int((v * 100).rounded()))%").font(.system(size: 11.5, weight: .bold).monospacedDigit()).fixedSize()
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 9)
         }
-        .frame(maxWidth: .infinity)
+        .frame(height: 28)
         .animation(.smooth, value: v)
     }
 }
