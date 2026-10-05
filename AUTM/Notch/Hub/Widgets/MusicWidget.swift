@@ -7,6 +7,8 @@ struct MusicWidget: View {
     let settings: HubSettings
     var output: AudioOutputStore? = nil
     @State private var panel: Panel = .lyrics
+    /// The lyrics panel: on by default when the song has lyrics, or when you asked for it.
+    @State private var showLyrics = true
 
     enum Panel { case lyrics, queue, output }
 
@@ -38,6 +40,11 @@ struct MusicWidget: View {
                     HStack(spacing: 0) {
                         Toggled(symbol: "list.bullet", on: panel == .queue, tint: accent) { flip(.queue) }
                             .help("Playing Next")
+                        Toggled(symbol: "quote.bubble", on: panel == .lyrics && showLyrics, tint: accent) {
+                            if panel == .lyrics && sidePanel { showLyrics = false; askedForLyrics = false }
+                            else { panel = .lyrics; showLyrics = true; askedForLyrics = true }
+                        }
+                        .help("Lyrics")
                         if store.canFavorite {
                             Toggled(symbol: store.favorited ? "star.fill" : "star", on: store.favorited, tint: accent) {
                                 store.toggleFavorite()
@@ -69,7 +76,7 @@ struct MusicWidget: View {
                             if !store.lyrics.isEmpty {
                                 LyricsPanel(store: store, tint: accent)
                             } else {
-                                JumpIn()
+                                NoLyrics(store: store, tint: accent)
                             }
                         }
                     }
@@ -88,12 +95,60 @@ struct MusicWidget: View {
     }
 
     /// Lyrics, Up Next or outputs beside the player; with none of them the player spreads out.
-    private var sidePanel: Bool { panel != .lyrics || !store.lyrics.isEmpty }
+    private var sidePanel: Bool {
+        panel != .lyrics || (showLyrics && (!store.lyrics.isEmpty || askedForLyrics))
+    }
+    /// You pressed Lyrics for a song that has none found: show why, and other versions.
+    @State private var askedForLyrics = false
 
     private func flip(_ p: Panel) {
         panel = panel == p ? .lyrics : p
         if panel == .queue { store.loadQueue() }
         if panel == .output { output?.refresh() }
+    }
+}
+
+/// No lyrics matched this song: say so, and offer other versions with the same title to pick from.
+private struct NoLyrics: View {
+    let store: NowPlayingStore
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("LYRICS").font(.system(size: 10, weight: .bold)).tracking(0.8).foregroundStyle(Glass.faint)
+            if store.lyricsLoading {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking for lyrics…") }
+                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Glass.muted)
+            } else {
+                Text("No lyrics for this version yet")
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                Text(store.lyricCandidates.isEmpty ? "LRCLIB doesn't have this recording." : "Same title, other versions. Pick one:")
+                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(store.lyricCandidates) { c in
+                            Button { store.useLyrics(c) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: c.synced ? "text.line.first.and.arrowtriangle.forward" : "text.alignleft")
+                                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(tint).frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(c.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                                        Text("\(c.artist) · \(Int(c.duration) / 60):\(String(format: "%02d", Int(c.duration) % 60))\(c.synced ? " · synced" : "")")
+                                            .font(.system(size: 10.5)).foregroundStyle(Glass.muted).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 8).frame(height: 34)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.06)))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressableStyle())
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { if store.lyricCandidates.isEmpty { store.searchLyricVersions() } }
     }
 }
 

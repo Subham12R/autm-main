@@ -46,6 +46,19 @@ final class NowPlayingStore {
     /// Synced lyrics when LRCLIB has them (lrclib.net: open, no key); plain lines otherwise.
     private(set) var lyrics: [LyricLine] = []
     private(set) var lyricsSynced = false
+    /// Still looking for this song's lyrics.
+    private(set) var lyricsLoading = false
+    /// Other songs with this title on LRCLIB (when nothing matched): pick one to use its lyrics.
+    private(set) var lyricCandidates: [LyricCandidate] = []
+
+    struct LyricCandidate: Identifiable, Equatable {
+        let id: Int
+        let title: String
+        let artist: String
+        let duration: Double
+        let synced: Bool
+        let raw: [String: String]        // syncedLyrics / plainLyrics
+    }
     @ObservationIgnored var lyricsEnabled: () -> Bool = { true }
     @ObservationIgnored private var lyricsKey = ""
     private(set) var shuffle = false
@@ -292,48 +305,99 @@ final class NowPlayingStore {
         lyricsKey = key
         lyrics = []
         lyricsSynced = false
+        lyricCandidates = []
         guard lyricsEnabled(), !t.title.isEmpty else { return }
+        lyricsLoading = true
         Task { [weak self] in
             let found = await Self.fetchLyrics(t)
-            guard let self, self.lyricsKey == key, let found else { return }
+            guard let self, self.lyricsKey == key else { return }
+            self.lyricsLoading = false
+            guard let found else { return }
             self.lyrics = found.lines
             self.lyricsSynced = found.synced
         }
     }
 
-    /// LRCLIB: exact match first (title, artist, album, length), then a search with the title
-    /// stripped of "(From …)" / "(feat. …)".
-    private static func fetchLyrics(_ t: Track) async -> (lines: [LyricLine], synced: Bool)? {
-        func request(_ path: String, _ items: [URLQueryItem]) async -> Any? {
-            var c = URLComponents(string: "https://lrclib.net/api/\(path)")!
-            c.queryItems = items
-            var req = URLRequest(url: c.url!)
-            req.setValue("Autm (macOS notch app)", forHTTPHeaderField: "User-Agent")
-            req.timeoutInterval = 8
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-            return try? JSONSerialization.jsonObject(with: data)
+    /// Every song on LRCLIB with this title (other artists, covers, versions), closest length first.
+    func searchLyricVersions() {
+        guard let t = track else { return }
+        let key = lyricsKey
+        Task { [weak self] in
+            let found = await Self.versions(of: t)
+            guard let self, self.lyricsKey == key else { return }
+            self.lyricCandidates = found
         }
-        let title = t.title.replacingOccurrences(of: #"\s*[\(\[](?:from|feat\.?|ft\.?|with)[^\)\]]*[\)\]]"#,
-                                                 with: "", options: [.regularExpression, .caseInsensitive])
-        var hit = await request("get", [.init(name: "track_name", value: t.title), .init(name: "artist_name", value: t.artist),
-                                        .init(name: "album_name", value: t.album),
-                                        .init(name: "duration", value: String(Int(t.duration)))]) as? [String: Any]
+    }
+
+    /// Use the lyrics of a version you picked.
+    func useLyrics(_ c: LyricCandidate) {
+        guard let parsed = Self.parse(c.raw) else { return }
+        lyrics = parsed.lines
+        lyricsSynced = parsed.synced
+        lyricCandidates = []
+    }
+
+    private static func versions(of t: Track) async -> [LyricCandidate] {
+        let title = cleanTitle(t.title)
+        let results = await lrclib("search", [.init(name: "q", value: title)]) as? [[String: Any]] ?? []
+        return results.enumerated().compactMap { i, r -> LyricCandidate? in
+            let raw = ["syncedLyrics": r["syncedLyrics"] as? String, "plainLyrics": r["plainLyrics"] as? String].compactMapValues { $0 }
+            guard !raw.isEmpty else { return nil }
+            return LyricCandidate(id: (r["id"] as? Int) ?? i, title: r["trackName"] as? String ?? title,
+                                  artist: r["artistName"] as? String ?? "", duration: r["duration"] as? Double ?? 0,
+                                  synced: raw["syncedLyrics"] != nil, raw: raw)
+        }
+        .sorted { abs($0.duration - t.duration) < abs($1.duration - t.duration) }
+        .prefix(6).map { $0 }
+    }
+
+    private static func lrclib(_ path: String, _ items: [URLQueryItem]) async -> Any? {
+        var c = URLComponents(string: "https://lrclib.net/api/\(path)")!
+        c.queryItems = items
+        var req = URLRequest(url: c.url!)
+        req.setValue("Autm (macOS notch app)", forHTTPHeaderField: "User-Agent")
+        req.timeoutInterval = 8
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+    }
+
+    private static func cleanTitle(_ title: String) -> String {
+        title.replacingOccurrences(of: #"\s*[\(\[](?:from|feat\.?|ft\.?|with)[^\)\]]*[\)\]]"#,
+                                   with: "", options: [.regularExpression, .caseInsensitive])
+    }
+
+    /// LRCLIB: exact match first (title, artist, album, length), then a search by title and artist, then by
+    /// title alone, but only a song of the same length (within 3 s) so another song's words never show.
+    private static func fetchLyrics(_ t: Track) async -> (lines: [LyricLine], synced: Bool)? {
+        let title = cleanTitle(t.title)
+        var hit = await lrclib("get", [.init(name: "track_name", value: t.title), .init(name: "artist_name", value: t.artist),
+                                       .init(name: "album_name", value: t.album),
+                                       .init(name: "duration", value: String(Int(t.duration)))]) as? [String: Any]
         if hit == nil || (hit?["syncedLyrics"] as? String) == nil {
-            let results = await request("search", [.init(name: "track_name", value: title),
-                                                   .init(name: "artist_name", value: t.artist)]) as? [[String: Any]] ?? []
+            let results = await lrclib("search", [.init(name: "track_name", value: title),
+                                                  .init(name: "artist_name", value: t.artist)]) as? [[String: Any]] ?? []
             hit = results.first { $0["syncedLyrics"] is String } ?? results.first ?? hit
         }
+        if hit == nil, t.duration > 0 {
+            let results = await lrclib("search", [.init(name: "q", value: title)]) as? [[String: Any]] ?? []
+            let same = results.filter { abs(($0["duration"] as? Double ?? -99) - t.duration) <= 3 }
+            hit = same.first { $0["syncedLyrics"] is String } ?? same.first
+        }
         guard let hit else { return nil }
-        if let synced = hit["syncedLyrics"] as? String {
-            let lines = synced.split(separator: "\n").enumerated().compactMap { i, raw -> LyricLine? in
-                guard let m = raw.firstMatch(of: /\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/) else { return nil }
+        return parse(["syncedLyrics": hit["syncedLyrics"] as? String, "plainLyrics": hit["plainLyrics"] as? String].compactMapValues { $0 })
+    }
+
+    private static func parse(_ raw: [String: String]) -> (lines: [LyricLine], synced: Bool)? {
+        if let synced = raw["syncedLyrics"] {
+            let lines = synced.split(separator: "\n").enumerated().compactMap { i, line -> LyricLine? in
+                guard let m = line.firstMatch(of: /\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)/) else { return nil }
                 let text = String(m.3).trimmingCharacters(in: .whitespaces)
                 return LyricLine(id: i, time: (Double(m.1) ?? 0) * 60 + (Double(m.2) ?? 0), text: text.isEmpty ? "♪" : text)
             }
             if !lines.isEmpty { return (lines, true) }
         }
-        if let plain = hit["plainLyrics"] as? String {
+        if let plain = raw["plainLyrics"] {
             let lines = plain.split(separator: "\n").enumerated().map { LyricLine(id: $0.offset, time: 0, text: String($0.element)) }
             return lines.isEmpty ? nil : (lines, false)
         }
