@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Body outline as `samples` radii around a center (clockwise from top), plus a transform.
-/// Units: 1 = half the blob's frame. Every silhouette has the same sample count, so any two morph.
+/// Face outline as `samples` radii around a center (clockwise from top), plus a transform.
+/// Units: 1 = half the mascot's frame. Every silhouette has the same sample count, so any two morph.
 struct Silhouette {
     static let samples = 64
 
@@ -10,39 +10,12 @@ struct Silhouette {
     var cx: Double = 0, cy: Double = 0  // offset (y down)
     var sx: Double = 1, sy: Double = 1
 
-    static func circle(_ r: Double) -> Silhouette {
-        Silhouette(radii: Array(repeating: r, count: samples))
-    }
-
-    /// Smooth periodic resample of a few coarse radii (an agent's pebble), scaled to `scale`.
-    static func pebble(_ coarse: [Double], scale: Double) -> Silhouette {
-        let n = coarse.count
-        guard n >= 3 else { return circle(scale) }
+    /// The face screen: a superellipse (rounded rectangle with soft, continuous corners),
+    /// half-width `a`, half-height `b`; higher `power` is squarer.
+    static func screen(halfWidth a: Double, halfHeight b: Double, power n: Double = 3.6) -> Silhouette {
         let radii = (0..<samples).map { i -> Double in
-            let u = Double(i) / Double(samples) * Double(n)
-            let k = Int(u), f = u - Double(k)
-            let p0 = coarse[(k - 1 + n) % n], p1 = coarse[k % n]
-            let p2 = coarse[(k + 1) % n],     p3 = coarse[(k + 2) % n]
-            let v = 0.5 * (2 * p1 + (p2 - p0) * f
-                           + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f * f
-                           + (3 * p1 - p0 - 3 * p2 + p3) * f * f * f)
-            return v * scale
-        }
-        return Silhouette(radii: radii)
-    }
-
-    /// Vertical capsule centered on the origin: straight half-length `h`, end radius `r`.
-    static func capsule(halfLength h: Double, radius r: Double) -> Silhouette {
-        let radii = (0..<samples).map { i -> Double in
-            let a = Double(i) / Double(samples) * 2 * .pi
-            let dx = sin(a), dy = -cos(a)
-            if abs(dx) > 1e-9 {
-                let t = r / abs(dx)
-                if abs(t * dy) <= h { return t }           // hits a straight side
-            }
-            let c = h * (dy < 0 ? -1 : 1)                  // hits an end cap
-            let dc = dy * c
-            return dc + sqrt(max(0, dc * dc - c * c + r * r))
+            let t = Double(i) / Double(samples) * 2 * .pi
+            return pow(pow(abs(sin(t) / a), n) + pow(abs(cos(t) / b), n), -1 / n)
         }
         return Silhouette(radii: radii)
     }

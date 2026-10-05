@@ -1,17 +1,29 @@
 import SwiftUI
 
+/// The mascot's palette: one hue, every color a tint or shade of it (monochromatic).
+/// A lit screen face in a shell nearly as dark as the notch it lives in; saturation 0 is grayscale.
 struct AgentStyle: Identifiable {
     let id = UUID()
     let name: String
-    let color: Color
-    let radii: [Double]
-    var eyeColor: Color = .white
+    let hue: Double
+    var saturation: Double = 1
+
+    private func tone(_ s: Double, _ b: Double) -> Color {
+        Color(hue: hue, saturation: s * saturation, brightness: b)
+    }
+
+    var face: Color { tone(0.80, 0.99) }          // the screen, top
+    var faceDeep: Color { tone(0.92, 0.80) }      // the screen, bottom
+    var shellLit: Color { tone(0.60, 0.30) }      // head and shoulders, where the light hits
+    var shellDeep: Color { tone(0.70, 0.12) }     // ... and in shade
+    var eyeColor: Color { tone(0.80, 0.16) }      // eyes, mouth, screen marks
+    var shine: Color { tone(0.25, 1.00) }         // highlights
 
     static let all: [AgentStyle] = [
-        .init(name: "white",  color: .white, radii: [1.0, 0.92, 0.98, 0.88, 1.0, 0.9, 0.97, 0.9], eyeColor: .black),
-        .init(name: "pink",   color: Color(red: 0.93, green: 0.27, blue: 0.51), radii: [1.0, 0.92, 0.98, 0.88, 1.0, 0.9, 0.97, 0.9]),
-        .init(name: "green",  color: Color(red: 0.27, green: 0.72, blue: 0.40), radii: [0.95, 1.0, 0.86, 1.0, 0.92, 1.0, 0.86, 1.0]),
-        .init(name: "violet", color: Color(red: 0.43, green: 0.30, blue: 0.95), radii: [1.0, 0.85, 0.95, 0.8, 1.0, 0.88, 0.96, 0.82]),
-        .init(name: "orange", color: Color(red: 0.93, green: 0.40, blue: 0.12), radii: [1.0, 0.94, 1.0, 0.94, 1.0, 0.94, 1.0, 0.94]),
+        .init(name: "orange", hue: 0.075),
+        .init(name: "graphite", hue: 0.075, saturation: 0),
+        .init(name: "pink", hue: 0.93),
+        .init(name: "green", hue: 0.38),
+        .init(name: "violet", hue: 0.72),
     ]
 }

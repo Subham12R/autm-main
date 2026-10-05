@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 /// Menu-bar item (spec M8): what Autm is doing, stop, pause listening, settings, quit.
-/// The icon is a tiny mascot: plain while idle, tinted while working or learning, faded when paused.
+/// The icon is the mascot's bust: plain while idle, tinted while working or learning, faded when paused.
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let state: NotchState
     private let voice: VoiceSettings
@@ -60,17 +60,21 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
-    /// A rounded blob with two eyes; template (adapts to the menu bar) unless tinted.
+    /// The mascot's bust: notch-shaped head with a hollow screen, two eyes and a smile.
+    /// Template (adapts to the menu bar) unless tinted.
     private static func mascot(tint: NSColor?) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
-            let body = NSBezierPath(roundedRect: NSRect(x: 2, y: 3, width: 14, height: 12), xRadius: 6, yRadius: 6)
             (tint ?? .black).setFill()
-            body.fill()
+            NSBezierPath(ovalIn: NSRect(x: 4, y: -4, width: 10, height: 9)).fill()                  // shoulders
+            NSBezierPath(roundedRect: NSRect(x: 1, y: 4.5, width: 16, height: 11), xRadius: 4.5, yRadius: 4.5).fill()
             NSGraphicsContext.current?.compositingOperation = .destinationOut
-            for x in [6.0, 10.5] {
-                NSBezierPath(ovalIn: NSRect(x: x, y: 8, width: 2, height: 3)).fill()
+            NSBezierPath(roundedRect: NSRect(x: 2.8, y: 6.3, width: 12.4, height: 7.4), xRadius: 3, yRadius: 3).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            for x in [5.9, 10.1] {
+                NSBezierPath(roundedRect: NSRect(x: x, y: 9.4, width: 2, height: 3.2), xRadius: 1, yRadius: 1).fill()
             }
+            NSBezierPath(roundedRect: NSRect(x: 7.6, y: 7.5, width: 2.8, height: 1.3), xRadius: 0.65, yRadius: 0.65).fill()
             return true
         }
         image.isTemplate = tint == nil
