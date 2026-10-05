@@ -81,7 +81,9 @@ final class PrompterStore {
         (lines, keys) = Self.layout(script)
         position = 0
         steadyFrom = nil
-        if save {
+        if save && script.isEmpty {
+            try? FileManager.default.removeItem(at: Self.file)                // cleared: not back on the next launch
+        } else if save {
             try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? script.write(to: Self.file, atomically: true, encoding: .utf8)
         }

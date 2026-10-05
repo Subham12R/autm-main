@@ -56,18 +56,23 @@ private struct ProviderCard: View {
                 }
                 Spacer(minLength: 0)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(UsageStore.tokens(p.todayTokens))
-                    .font(.system(size: 18, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(Glass.text)
-                Text("tokens today").font(.system(size: 10.5, weight: .medium)).foregroundStyle(Glass.faint)
-                    .lineLimit(1)
-                    .fixedSize()
-                Spacer(minLength: 0)
+            // the count on its own line (it never wraps), "tokens today" under it, cost on the right
+            HStack(alignment: .top, spacing: 4) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(UsageStore.tokens(p.todayTokens))
+                        .font(.system(size: 18, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(Glass.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("tokens today").font(.system(size: 10, weight: .medium)).foregroundStyle(Glass.faint)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
                 if let c = p.todayCost, c > 0.005 {
                     Text(String(format: "$%.2f", c))
                         .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Glass.muted)
+                        .padding(.top, 3)
                 }
             }
             if p.limits.isEmpty {
@@ -88,8 +93,9 @@ private struct LimitBar: View {
     let limit: UsageLimit
 
     var body: some View {
-        let tint = limit.used >= 0.85 ? Glass.rose : limit.used >= 0.6 ? Glass.amber : .white.opacity(0.85)
-        let stale = limit.resets.map { $0 < .now } ?? false
+        let stale = limit.resets.map { $0 < .now } ?? false        // that window has reset since
+        let used = stale ? 0 : limit.used
+        let tint = used >= 0.85 ? Glass.rose : used >= 0.6 ? Glass.amber : .white.opacity(0.85)
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
                 Text(limit.name).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Glass.text.opacity(0.85))
@@ -100,11 +106,11 @@ private struct LimitBar: View {
                     .foregroundStyle(Glass.faint)
                     .lineLimit(1)
                 Spacer(minLength: 2)
-                Text("\(Int(limit.used * 100))%")
+                Text("\(Int(used * 100))%")
                     .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(Glass.text.opacity(0.85))
             }
-            HubBar(value: limit.used, tint: tint)
+            HubBar(value: used, tint: tint)
                 .opacity(stale ? 0.4 : 1)
         }
     }
@@ -115,7 +121,7 @@ extension LimitBar {
     func detail(stale: Bool) -> String {
         guard let r = limit.resets else { return "" }
         if stale {
-            return "· old, " + (limit.asOf ?? r).formatted(.dateTime.month(.abbreviated).day())
+            return "· reset"
         }
         return "· " + r.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))
     }

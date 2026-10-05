@@ -457,14 +457,35 @@ private struct MascotPicker: View {
     }
 }
 
+/// A settings row with the service's own logo.
+private struct BrandRow: View {
+    let id: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            BrandMark(id: id).frame(width: 18, height: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13.5, weight: .medium)).tracking(-0.2).foregroundStyle(Glass.text)
+                Text(detail).font(.system(size: 11.5)).foregroundStyle(Glass.muted)
+            }
+            Spacer(minLength: 12)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 46)
+    }
+}
+
 private struct UsagePage: View {
     @Bindable var hub: HubSettings
 
     var body: some View {
-        GlassSection(title: "On this Mac", footer: "Tokens come from Claude Code's and Codex's own session logs. Dollar amounts are estimates at API list prices; subscription plans aren't billed per token.") {
-            GlassRow(title: "Claude Code", detail: "~/.claude/projects", symbol: "asterisk")
+        GlassSection(title: "On this Mac", footer: "Tokens come from each tool's own logs on this Mac. Dollar amounts are estimates at API list prices; subscription plans aren't billed per token.") {
+            BrandRow(id: "claude", title: "Claude Code", detail: "~/.claude/projects")
             RowDivider()
-            GlassRow(title: "Codex", detail: "~/.codex/sessions, including its plan limits", symbol: "chevron.left.forwardslash.chevron.right")
+            BrandRow(id: "codex", title: "Codex", detail: "~/.codex/sessions, including its plan limits")
+            RowDivider()
+            BrandRow(id: "copilot", title: "Copilot", detail: "Copilot CLI, ~/.copilot (premium requests come from the cloud)")
         }
         GlassSection(title: "Cloud", footer: "Uses the sign-in Claude Code (keychain) and the GitHub CLI already saved, only to read your own plan limits. macOS asks before Autm can read the keychain item. Off by default.") {
             GlassRow(title: "Plan limits from the cloud",

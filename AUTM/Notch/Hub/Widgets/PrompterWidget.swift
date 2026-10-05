@@ -302,9 +302,16 @@ private struct PrompterEditor: View {
                 .padding(.horizontal, 10)
                 .frame(height: 32)
                 .glassCard(radius: 10)
-                Button(store.isEmpty && draft.isEmpty ? "Done" : "Read") {
+                if !store.isEmpty || !draft.isEmpty {
+                    Button("Clear") {                                   // removes the script for good
+                        draft = ""
+                        store.load("")
+                    }
+                    .buttonStyle(.rich(.zinc, size: .small))
+                }
+                Button("Read") {
                     let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if text != store.script { store.load(text) }
+                    if text != store.script { store.load(text) }          // empty text clears it too
                     store.editing = false
                 }
                 .buttonStyle(.rich(.emerald, size: .small))

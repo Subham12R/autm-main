@@ -7,6 +7,8 @@ struct NotchTimer: Identifiable, Equatable {
     var label: String
     /// Pomodoro focus: when it ends, a break of this length starts on its own.
     var breakAfter: TimeInterval?
+    /// Part of the Pomodoro session (its focus and break timers).
+    var isPomodoro = false
     var duration: TimeInterval
     var ends: Date
     /// Set while paused: what was left when it stopped.
@@ -83,13 +85,59 @@ final class TimerStore {
         return timers.first { $0.id == t.id }
     }
 
+    // MARK: Pomodoro: focus, break, repeat for a number of rounds
+
+    struct Pomodoro: Equatable {
+        var focus: TimeInterval
+        var rest: TimeInterval
+        var rounds: Int
+        var round = 1
+        var resting = false
+    }
+
+    private(set) var session: Pomodoro?
+    var pomodoroTimer: NotchTimer? { timers.first(where: \.isPomodoro) }
+
     @discardableResult
-    func pomodoro(focus: TimeInterval, rest: TimeInterval) -> NotchTimer {
-        var t = NotchTimer(label: "Focus", duration: focus, ends: .now.addingTimeInterval(focus))
-        t.breakAfter = rest
+    func pomodoro(focus: TimeInterval, rest: TimeInterval, rounds: Int = 4) -> NotchTimer {
+        stopPomodoro()
+        session = Pomodoro(focus: focus, rest: rest, rounds: max(1, rounds))
+        return startPhase()
+    }
+
+    @discardableResult
+    private func startPhase() -> NotchTimer {
+        guard let s = session else { return start(seconds: 60) }
+        let length = s.resting ? s.rest : s.focus
+        var t = NotchTimer(label: s.resting ? "Break" : "Focus", duration: length, ends: .now.addingTimeInterval(length))
+        t.isPomodoro = true
         timers.append(t)
         tick()
         return t
+    }
+
+    /// The phase ended (or you skipped it): focus -> break -> next round, until the rounds are done.
+    private func advancePomodoro() {
+        guard var s = session else { return }
+        if s.resting {
+            s.round += 1
+            s.resting = false
+            if s.round > s.rounds { session = nil; return }
+        } else {
+            s.resting = true
+        }
+        session = s
+        startPhase()
+    }
+
+    func skipPhase() {
+        timers.removeAll(where: \.isPomodoro)
+        advancePomodoro()
+    }
+
+    func stopPomodoro() {
+        timers.removeAll(where: \.isPomodoro)
+        session = nil
     }
 
     // MARK: stopwatch
@@ -140,7 +188,8 @@ final class TimerStore {
                     for t in done {
                         NSSound(named: "Glass")?.play()
                         self.onFinish?(t)
-                        if let rest = t.breakAfter { self.start(seconds: rest, label: "Break") }
+                        if t.isPomodoro { self.advancePomodoro() }
+                        else if let rest = t.breakAfter { self.start(seconds: rest, label: "Break") }
                     }
                 }
                 try? await Task.sleep(for: .milliseconds(250))

@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Observation
 import Security
 
@@ -58,7 +59,15 @@ final class UsageStore {
                 found[i].limits = limits.limits
                 found[i].plan = limits.plan ?? found[i].plan
             }
-            if let copilot = await UsageScan.copilotCloud() { found.append(copilot) }
+            if let copilot = await UsageScan.copilotCloud() {
+                if let i = found.firstIndex(where: { $0.id == "copilot" }) {
+                    var merged = copilot
+                    merged.todayTokens = max(copilot.todayTokens, found[i].todayTokens)
+                    found[i] = merged
+                } else {
+                    found.append(copilot)
+                }
+            }
         }
         providers = found
         updated = .now
@@ -106,7 +115,28 @@ nonisolated enum UsageScan {
     static let days = 30
 
     static func local() -> [ProviderUsage] {
-        [claude(), codex()].compactMap { $0 }
+        [claude(), codex(), copilotLocal()].compactMap { $0 }
+    }
+
+    /// The Copilot CLI's own store (~/.copilot/data.db): context tokens per session today, when it records them.
+    static func copilotLocal() -> ProviderUsage? {
+        let db = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".copilot/data.db")
+        guard FileManager.default.fileExists(atPath: db.path) else { return nil }
+        var today = 0
+        var handle: OpaquePointer?
+        if sqlite3_open_v2(db.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+            let start = Int64(Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000)
+            var stmt: OpaquePointer?
+            let sql = "select coalesce(sum(t), 0) from (select max(current_tokens) t from session_context_usage where ts_ms >= ? group by session_id)"
+            if sqlite3_prepare_v2(handle, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_int64(stmt, 1, start)
+                if sqlite3_step(stmt) == SQLITE_ROW { today = Int(sqlite3_column_int64(stmt, 0)) }
+            }
+            sqlite3_finalize(stmt)
+        }
+        sqlite3_close(handle)
+        return ProviderUsage(id: "copilot", name: "Copilot", plan: nil, todayTokens: today, todayCost: nil, monthCost: nil,
+                             daily: [], limits: [], note: "Copilot CLI, ~/.copilot")
     }
 
     private static let iso: ISO8601DateFormatter = {
