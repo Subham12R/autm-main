@@ -1,0 +1,708 @@
+import EventKit
+import SwiftUI
+
+/// Autm's control panel: dark glass, sidebar on the left, one page of glass cards on the right.
+struct SettingsView: View {
+    @Bindable var model: SettingsModel
+    @Bindable var voice: VoiceSettings
+    @Bindable var hub: HubSettings
+    @AppStorage("AUTMSettingsPage") private var page: Page = .general
+    @Environment(\.settingsSnapshot) private var snapshot
+
+    enum Page: String, CaseIterable, Identifiable {
+        case general
+        case nowPlaying, calendar, weather                 // live activities
+        case notch, usage                                  // the notch
+        case voice, skills, shortcuts, models              // assistant
+        case privacy, about                                // system
+        var id: String { rawValue }
+
+        /// Sidebar group heading (nil: top, no heading).
+        var section: String? {
+            switch self {
+            case .general: nil
+            case .nowPlaying, .calendar, .weather: "Live Activities"
+            case .notch, .usage: "Notch"
+            case .voice, .skills, .shortcuts, .models: "Assistant"
+            case .privacy, .about: "System"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .nowPlaying: "Now Playing"
+            case .calendar: "Calendar"
+            case .weather: "Weather"
+            case .notch: "Widgets"
+            case .usage: "AI Usage"
+            case .voice: "Voice"
+            case .models: "Models"
+            case .skills: "Skills"
+            case .privacy: "Privacy"
+            case .shortcuts: "Shortcuts"
+            case .about: "About"
+            }
+        }
+
+        var subtitle: String {
+            switch self {
+            case .general: "How Autm starts and runs"
+            case .nowPlaying: "Spotify and Music, in the notch"
+            case .calendar: "Your day, and meetings about to start"
+            case .weather: "Where, and in which units"
+            case .notch: "What the open notch shows, and how Autm answers"
+            case .usage: "Claude, Codex and Copilot, read on this Mac"
+            case .voice: "Talking to Autm"
+            case .models: "Reflex decides, Mind writes and reads. Both run on this Mac"
+            case .skills: "Things you taught Autm by showing it once"
+            case .privacy: "What Autm keeps, and how to make it forget"
+            case .shortcuts: "Keys that work from any app"
+            case .about: "Version and build"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape.fill"
+            case .nowPlaying: "waveform"
+            case .calendar: "calendar"
+            case .weather: "cloud.sun.fill"
+            case .notch: "rectangle.topthird.inset.filled"
+            case .usage: "chart.bar.fill"
+            case .voice: "waveform"
+            case .models: "cpu.fill"
+            case .skills: "graduationcap.fill"
+            case .privacy: "hand.raised.fill"
+            case .shortcuts: "command"
+            case .about: "info"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .general: Color(red: 0.45, green: 0.47, blue: 0.52)
+            case .nowPlaying: Color(red: 0.96, green: 0.30, blue: 0.45)
+            case .calendar: Color(red: 0.94, green: 0.33, blue: 0.27)
+            case .weather: Color(red: 0.25, green: 0.60, blue: 0.96)
+            case .notch: Color(red: 0.20, green: 0.20, blue: 0.23)
+            case .usage: Color(red: 0.06, green: 0.70, blue: 0.50)
+            case .voice: Color(red: 0.56, green: 0.40, blue: 0.93)
+            case .models: Color(red: 0.36, green: 0.42, blue: 0.95)
+            case .skills: Color(red: 0.96, green: 0.58, blue: 0.16)
+            case .privacy: Color(red: 0.16, green: 0.62, blue: 0.95)
+            case .shortcuts: Color(red: 0.40, green: 0.42, blue: 0.95)
+            case .about: Color(red: 0.06, green: 0.70, blue: 0.50)
+            }
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Sidebar(page: $page, model: model, voice: voice)
+                .frame(width: 216)
+            Rectangle().fill(.black.opacity(0.45)).frame(width: 1)
+            Detail(page: page, model: model, voice: voice, hub: hub)
+        }
+        .background {
+            ZStack {
+                if !snapshot { VisualEffect(material: .hudWindow) }
+                Color.black.opacity(0.28)        // darker than stock HUD glass
+            }
+            .ignoresSafeArea()
+        }
+        .overlay(alignment: .bottom) { Toast(message: model.message).padding(.bottom, 18) }
+        .environment(\.colorScheme, .dark)
+        .tint(Glass.accent)
+        .frame(minWidth: 760, minHeight: 520)
+    }
+}
+
+// MARK: sidebar
+
+private struct Sidebar: View {
+    @Binding var page: SettingsView.Page
+    let model: SettingsModel
+    let voice: VoiceSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Spacer().frame(height: 50)                     // traffic lights
+            HStack(spacing: 10) {
+                BlobView(style: AgentStyle.all[0], size: 30, state: voice.paused ? .sleep : .idle)
+                    .frame(width: 34, height: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Autm")
+                        .font(.system(size: 17, weight: .bold))
+                        .tracking(-0.5)
+                        .foregroundStyle(.white)
+                    Text(status)
+                        .font(.system(size: 11, weight: .medium))
+                        .tracking(-0.05)
+                        .foregroundStyle(Glass.muted)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 18)
+
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(SettingsView.Page.allCases) { p in
+                    if let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
+                        Text(section)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Glass.faint)
+                            .padding(.leading, 10)
+                            .padding(.top, 10)
+                            .padding(.bottom, 2)
+                    }
+                    SidebarItem(title: p.title, symbol: p.symbol, color: p.color, selected: page == p) {
+                        page = p
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+
+            Spacer()
+            Text("Everything runs on this Mac")
+                .font(.system(size: 11, weight: .medium))
+                .tracking(-0.05)
+                .foregroundStyle(Glass.faint)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 16)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background {
+            ZStack(alignment: .bottom) {
+                Color.white.opacity(0.035)
+                AuroraGradient(intensity: 0.55)          // a faint glow rising from the bottom
+                    .frame(height: 220)
+                    .opacity(0.45)
+                    .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
+                    .blendMode(.plusLighter)
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private var status: String {
+        if voice.paused { return "Listening paused" }
+        guard let laya = model.info?.models.first(where: { $0.name == "Laya" }) else { return "Starting…" }
+        return laya.loaded ? "Ready" : "Getting ready…"
+    }
+}
+
+// MARK: detail
+
+private struct Detail: View {
+    let page: SettingsView.Page
+    @Bindable var model: SettingsModel
+    @Bindable var voice: VoiceSettings
+    @Bindable var hub: HubSettings
+    @Environment(\.settingsSnapshot) private var snapshot
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(page.title)
+                        .font(.system(size: 22, weight: .bold))
+                        .tracking(-0.7)
+                        .foregroundStyle(.white)
+                    Text(page.subtitle)
+                        .font(.system(size: 12.5))
+                        .tracking(-0.1)
+                        .foregroundStyle(Glass.muted)
+                }
+                Spacer()
+                Button("Quit Autm") { NSApp.terminate(nil) }
+                    .buttonStyle(.rich(.zinc, size: .small))
+            }
+            .padding(.horizontal, 28)
+            .padding(.top, 22)
+            .padding(.bottom, 16)
+
+            scroller {
+                VStack(alignment: .leading, spacing: 24) {
+                    switch page {
+                    case .general: GeneralPage(model: model)
+                    case .notch: NotchPage(hub: hub)
+                    case .nowPlaying: NowPlayingPage(hub: hub)
+                    case .calendar: CalendarPage(hub: hub)
+                    case .weather: WeatherPage(hub: hub)
+                    case .usage: UsagePage(hub: hub)
+                    case .voice: VoicePage(voice: voice)
+                    case .models: ModelsPage(model: model)
+                    case .skills: SkillsPage(model: model)
+                    case .privacy: PrivacyPage(model: model)
+                    case .shortcuts: ShortcutsPage()
+                    case .about: AboutPage(model: model)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 4)
+                .padding(.bottom, 64)
+                .id(page)
+                .transition(.opacity.combined(with: .offset(y: 6)))
+            }
+            .animation(.easeOut(duration: 0.22), value: page)
+        }
+        .background(Color.black.opacity(0.22))
+    }
+
+    /// ScrollView, except in snapshots (ImageRenderer can't draw scroll views).
+    @ViewBuilder private func scroller<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+        if snapshot {
+            content().frame(maxHeight: .infinity, alignment: .top).clipped()
+        } else {
+            ScrollView { content() }.scrollIndicators(.never)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Rendering offscreen for a design snapshot: skip AppKit-backed views.
+    @Entry var settingsSnapshot = false
+}
+
+// MARK: pages
+
+private struct GeneralPage: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        GlassSection(title: "Startup") {
+            GlassRow(title: "Launch at login", detail: "Autm starts quietly in the menu bar and notch") {
+                Toggle("", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
+                    .toggleStyle(GlassToggleStyle())
+            }
+        }
+        GlassSection(title: "Data") {
+            GlassRow(title: "Data folder",
+                     detail: (model.info?.dataDir).map { ($0 as NSString).abbreviatingWithTildeInPath }
+                         ?? "~/Library/Application Support/Autm") {
+                Button("Open") { model.openDataFolder() }.buttonStyle(.rich(.zinc, size: .small))
+            }
+        }
+    }
+}
+
+private struct NotchPage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        GlassSection(title: "Tabs", footer: "Hover the notch to open it. Home is always there; Tasks holds to-dos and reminders.") {
+            ForEach(Array(WidgetID.tabs.filter { $0 != .home }.enumerated()), id: \.element) { i, tab in
+                if i > 0 { RowDivider() }
+                GlassRow(title: tab.title, symbol: tab.symbol) {
+                    Toggle("", isOn: Binding(get: { !hub.hiddenTabs.contains(tab) },
+                                             set: { on in
+                                                 if on { hub.hiddenTabs.remove(tab) } else { hub.hiddenTabs.insert(tab) }
+                                             }))
+                        .toggleStyle(GlassToggleStyle())
+                }
+            }
+        }
+        GlassSection(title: "Closed notch") {
+            GlassRow(title: "Live activities",
+                     detail: "Album art and an equalizer while music plays, running timers, meetings about to start, charging") {
+                Toggle("", isOn: $hub.liveActivities).toggleStyle(GlassToggleStyle())
+            }
+        }
+
+    }
+}
+
+private struct NowPlayingPage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        GlassSection(title: "Player", footer: "Works with Spotify and Music. Autm never opens a player that's closed.") {
+            GlassRow(title: "Color the player with the album art", symbol: "paintpalette") {
+                Toggle("", isOn: $hub.artworkTint).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Album art and equalizer in the closed notch", symbol: "waveform") {
+                Toggle("", isOn: $hub.liveActivities).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Synced lyrics", detail: "From LRCLIB, an open lyrics library. Sends only the song's title, artist and length",
+                     symbol: "quote.bubble") {
+                Toggle("", isOn: $hub.lyrics).toggleStyle(GlassToggleStyle())
+            }
+        }
+    }
+}
+
+private struct CalendarPage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Show a meeting in the closed notch")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Glass.muted)
+                .padding(.leading, 4)
+            OptionCards(selection: $hub.meetingLead, options: [
+                .init(value: 5, title: "5 min before", symbol: "clock"),
+                .init(value: 10, title: "10 min before", symbol: "clock.badge"),
+                .init(value: 15, title: "15 min before", symbol: "clock.arrow.circlepath"),
+            ])
+        }
+        GlassSection(title: "Access", footer: "Autm adds events only when you ask, and asks first if it had to guess the time. It deletes one only when you ask, and always shows you which first.") {
+            GlassRow(title: "Calendar", detail: Self.status(.event), symbol: "calendar")
+            RowDivider()
+            GlassRow(title: "Reminders", detail: Self.status(.reminder), symbol: "checklist")
+        }
+    }
+
+    static func status(_ type: EKEntityType) -> String {
+        switch EKEventStore.authorizationStatus(for: type) {
+        case .fullAccess: "Allowed"
+        case .notDetermined: "Asked the first time you open it in the notch"
+        default: "Off. Turn it on in System Settings › Privacy & Security"
+        }
+    }
+}
+
+private struct WeatherPage: View {
+    @Bindable var hub: HubSettings
+    @Environment(\.settingsSnapshot) private var snapshot
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Units")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Glass.muted)
+                .padding(.leading, 4)
+            OptionCards(selection: $hub.fahrenheit, options: [
+                .init(value: false, title: "Celsius", symbol: "thermometer.medium", glyph: "°C"),
+                .init(value: true, title: "Fahrenheit", symbol: "thermometer.medium", glyph: "°F"),
+            ])
+        }
+        GlassSection(title: "Place", footer: "Forecasts come from Open-Meteo. Only the city or rough location is sent.") {
+            GlassRow(title: "City", detail: "Leave empty to use this Mac’s location", symbol: "mappin.and.ellipse") {
+                if snapshot {
+                    RowValue(text: hub.weatherCity.isEmpty ? "My location" : hub.weatherCity)
+                } else {
+                    TextField("My location", text: $hub.weatherCity)
+                        .textFieldStyle(.plain)
+                        .multilineTextAlignment(.trailing)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(Glass.text)
+                        .frame(width: 160)
+                }
+            }
+        }
+    }
+}
+
+private struct UsagePage: View {
+    @Bindable var hub: HubSettings
+
+    var body: some View {
+        GlassSection(title: "On this Mac", footer: "Tokens come from Claude Code's and Codex's own session logs. Dollar amounts are estimates at API list prices; subscription plans aren't billed per token.") {
+            GlassRow(title: "Claude Code", detail: "~/.claude/projects", symbol: "asterisk")
+            RowDivider()
+            GlassRow(title: "Codex", detail: "~/.codex/sessions, including its plan limits", symbol: "chevron.left.forwardslash.chevron.right")
+        }
+        GlassSection(title: "Cloud", footer: "Uses the sign-in Claude Code (keychain) and the GitHub CLI already saved, only to read your own plan limits. macOS asks before Autm can read the keychain item. Off by default.") {
+            GlassRow(title: "Plan limits from the cloud",
+                     detail: "Claude’s 5-hour and weekly limits, Copilot’s premium requests", symbol: "icloud") {
+                Toggle("", isOn: $hub.cloudUsage).toggleStyle(GlassToggleStyle())
+            }
+        }
+    }
+}
+
+private struct VoicePage: View {
+    @Bindable var voice: VoiceSettings
+
+    var body: some View {
+        GlassSection(title: "Listening",
+                     footer: "Speech is recognized on this Mac. Audio is never saved or sent anywhere.") {
+            GlassRow(title: "Listen for “Hey Autm”", detail: "Shows the orange mic indicator while it listens") {
+                Toggle("", isOn: $voice.wakeWordEnabled).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Lower other audio while listening",
+                     detail: "Music and videos dim while you talk, then come back") {
+                Toggle("", isOn: $voice.duckAudio).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Pause all listening", detail: "No wake word and no ⌥Space until you resume") {
+                Toggle("", isOn: $voice.paused).toggleStyle(GlassToggleStyle())
+            }
+        }
+        TalkBackSections(voice: voice)
+        GlassSection(title: "Answering by voice") {
+            GlassRow(title: "Approve or deny out loud",
+                     detail: "When Autm asks before a risky step, say “approve” or “no”. No wake word needed")
+        }
+    }
+}
+
+private struct ModelsPage: View {
+    @Bindable var model: SettingsModel
+    @State private var confirmRemove = false
+
+    var body: some View {
+        GlassSection(title: "On this Mac") {
+            if let models = model.info?.models {
+                ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
+                    if i > 0 { RowDivider() }
+                    GlassRow(title: ModelName.display(m.name),
+                             detail: m.name == "Laya" ? "Decides and acts: which tool, what to click. Always loaded"
+                                : "Writes, answers and reads your screen. Loads when needed",
+                             symbol: m.name == "Laya" ? "bolt.fill" : "sparkles") {
+                        HStack(spacing: 8) {
+                            RowValue(text: m.sizeBytes > 0
+                                     ? ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file)
+                                     : "Not downloaded")
+                            // Laya is always meant to be loaded, so "not loaded" means it's still starting
+                            StatusChip(text: m.loaded ? "In memory" : m.name == "Laya" ? "Loading…" : "Idle",
+                                       color: m.loaded ? Glass.accent : m.name == "Laya" ? .orange : Glass.faint,
+                                       dot: true)
+                        }
+                    }
+                }
+            } else {
+                GlassRow(title: "Checking models…") { ProgressView().controlSize(.small) }
+            }
+        }
+
+        GlassSection(title: "Training",
+                     footer: "Every time Autm practices, it keeps the new version only if it got better.") {
+            GlassRow(title: "Reflex version in use") {
+                StatusChip(text: model.info?.trainingVersion ?? "Original", color: Glass.text)
+            }
+            RowDivider()
+            GlassRow(title: "Roll back", detail: model.info?.trainingVersions.isEmpty == false
+                     ? "Trained so far: \(model.info!.trainingVersions.joined(separator: ", "))" : "Nothing trained yet") {
+                Button("Roll back") { model.perform(.rollbackTraining) }
+                    .buttonStyle(.rich(.zinc, size: .small))
+                    .disabled(model.info?.trainingVersion == nil || model.busy)
+            }
+        }
+
+        GlassSection(title: "Storage") {
+            GlassRow(title: "Remove Mind’s download", detail: "Frees disk space. It downloads again when needed") {
+                Button("Remove…") { confirmRemove = true }
+                    .buttonStyle(.rich(.rose, size: .small))
+                    .disabled((model.info?.models.first { $0.name == "Gemma" }?.sizeBytes ?? 0) == 0 || model.busy)
+            }
+        }
+        .alert("Remove Mind’s download?", isPresented: $confirmRemove) {
+            Button("Remove", role: .destructive) { model.perform(.removeGemma) }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+private struct SkillsPage: View {
+    @Bindable var model: SettingsModel
+    @State private var deleting: String?
+
+    var body: some View {
+        let skills = model.info?.skills ?? []
+        if skills.isEmpty {
+            VStack(spacing: 14) {
+                BlobView(style: AgentStyle.all[0], size: 56, state: .idle)
+                    .frame(width: 64, height: 64)
+                Text("No skills yet")
+                    .font(.system(size: 15, weight: .semibold))
+                    .tracking(-0.3)
+                    .foregroundStyle(Glass.text)
+                Text("Say “Hey Autm, learn this”, do it once while Autm watches, then say “done”.")
+                    .font(.system(size: 12.5))
+                    .tracking(-0.1)
+                    .foregroundStyle(Glass.muted)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 36)
+            .padding(.horizontal, 24)
+            .glassCard()
+        } else {
+            GlassSection(title: "\(skills.count) taught",
+                         footer: "Deleting a skill also deletes its training examples.") {
+                ForEach(Array(skills.enumerated()), id: \.element.name) { i, s in
+                    if i > 0 { RowDivider() }
+                    HStack(alignment: .top, spacing: 12) {
+                        SymbolTile(symbol: "sparkles", color: SettingsView.Page.skills.color, size: 28)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(s.name)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .tracking(-0.2)
+                                .foregroundStyle(Glass.text)
+                            Text(s.description)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Glass.muted)
+                            HStack(spacing: 6) {
+                                ForEach(s.triggers.prefix(2), id: \.self) { StatusChip(text: "“\($0)”") }
+                            }
+                            .padding(.top, 2)
+                        }
+                        Spacer()
+                        Button { deleting = s.name } label: { Image(systemName: "trash") }
+                            .buttonStyle(.rich(.zinc, size: .small))
+                            .help("Delete this skill")
+                    }
+                    .padding(14)
+                }
+            }
+        }
+        Color.clear.frame(height: 0)
+            .alert("Delete “\(deleting ?? "")”?", isPresented: Binding(get: { deleting != nil },
+                                                                       set: { if !$0 { deleting = nil } })) {
+                Button("Delete", role: .destructive) {
+                    if let name = deleting { model.perform(.deleteSkill, name: name) }
+                }
+                Button("Cancel", role: .cancel) {}
+            }
+    }
+}
+
+private struct PrivacyPage: View {
+    @Bindable var model: SettingsModel
+    @State private var confirmForget = false
+    @State private var confirmClear = false
+
+    var body: some View {
+        GlassSection(title: "Decision log",
+                     footer: "Which element Autm picked at each step and whether it worked, so “practice” can learn from your corrections. What you type is never recorded, and secrets are masked.") {
+            GlassRow(title: "Keep a decision log") {
+                Toggle("", isOn: Binding(get: { model.info?.decisionLog ?? true },
+                                         set: { model.perform(.setDecisionLog, value: $0) }))
+                    .toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Decisions recorded") { RowValue(text: "\(model.info?.decisionCount ?? 0)") }
+            RowDivider()
+            GlassRow(title: "Clear the log") {
+                Button("Clear…") { confirmClear = true }
+                    .buttonStyle(.rich(.zinc, size: .small))
+                    .disabled((model.info?.decisionCount ?? 0) == 0)
+            }
+        }
+
+        GlassSection(title: "Start over",
+                     footer: "Everything Autm keeps is in its data folder, readable only by you. Nothing is uploaded.") {
+            GlassRow(title: "Forget everything learned",
+                     detail: "Deletes taught skills and training. Reflex goes back to its original version") {
+                Button("Forget…") { confirmForget = true }
+                    .buttonStyle(.rich(.rose, size: .small))
+            }
+        }
+        .alert("Clear the decision log?", isPresented: $confirmClear) {
+            Button("Clear", role: .destructive) { model.perform(.clearDecisions) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Forget every taught skill and all training?", isPresented: $confirmForget) {
+            Button("Forget everything", role: .destructive) { model.perform(.forgetLearning) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This can’t be undone.")
+        }
+    }
+}
+
+private struct ShortcutsPage: View {
+    private let rows: [(String, String, [String])] = [
+        ("Talk", "Hold, speak, release", ["⌥", "Space"]),
+        ("Stop the current task", "Works even if Autm is stuck", ["⌥", "Esc"]),
+        ("Stop everything", "Also clears waiting tasks", ["⌥", "⇧", "Esc"]),
+    ]
+
+    var body: some View {
+        GlassSection(title: "Anywhere") {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                if i > 0 { RowDivider() }
+                GlassRow(title: row.0, detail: row.1) {
+                    HStack(spacing: 4) { ForEach(row.2, id: \.self) { KeyCap(key: $0) } }
+                }
+            }
+        }
+        GlassSection(title: "Say it", footer: "Prefix with “Hey Autm” when the wake word is on, or hold ⌥Space.") {
+            GlassRow(title: "“stop” · “stop everything”", detail: "Same as the keys above")
+            RowDivider()
+            GlassRow(title: "“learn this” … “done”", detail: "Teach a skill by doing it once")
+            RowDivider()
+            GlassRow(title: "“practice” · “roll back the training”", detail: "Train Reflex on your corrections, or undo that")
+        }
+    }
+}
+
+private struct AboutPage: View {
+    @Bindable var model: SettingsModel
+
+    var body: some View {
+        VStack(spacing: 12) {
+            BlobView(style: AgentStyle.all[0], size: 76, state: .happy)
+                .frame(width: 84, height: 84)
+            Text("Autm")
+                .font(.system(size: 26, weight: .bold))
+                .tracking(-0.9)
+                .foregroundStyle(.white)
+            HStack(spacing: 6) {
+                StatusChip(text: "Version \(SettingsModel.version)", color: Glass.text)
+                StatusChip(text: "Build \(SettingsModel.shortSHA)", color: Glass.text)
+            }
+            Text("An on-device agent in your notch.\nSpeech, Reflex and Mind all run on this Mac.")
+                .font(.system(size: 12.5))
+                .tracking(-0.1)
+                .foregroundStyle(Glass.muted)
+                .multilineTextAlignment(.center)
+                .padding(.top, 4)
+            if SettingsModel.buildSHA != "dev",
+               let url = URL(string: "https://github.com/Subham12R/autm-main/releases/tag/build-\(SettingsModel.shortSHA)") {
+                Button("View this build on GitHub") { NSWorkspace.shared.open(url) }
+                    .buttonStyle(.rich(.light, size: .small))
+                    .padding(.top, 6)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 32)
+        .glassCard()
+    }
+}
+
+// MARK: toast
+
+private struct Toast: View {
+    let message: String?
+
+    var body: some View {
+        ZStack {
+            if let message {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(Glass.accent)
+                    Text(message)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .tracking(-0.15)
+                        .foregroundStyle(Glass.text)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 34)
+                .background(Capsule().fill(.ultraThinMaterial))
+                .overlay(Capsule().strokeBorder(LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0.05)],
+                                                               startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: message)
+    }
+}
+
+
+/// The models by what they do, not their model names (Laya, Gemma stay internal).
+enum ModelName {
+    static func display(_ name: String) -> String {
+        switch name {
+        case "Laya": "Reflex"
+        case "Gemma": "Mind"
+        default: name
+        }
+    }
+}

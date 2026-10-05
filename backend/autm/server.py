@@ -14,14 +14,16 @@ from pydantic import ValidationError
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
-from . import __version__
+from . import __version__, settings
 from .actor.log import DecisionLog
+from .agent.conversation import Conversation
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
 from .agent.rules import AppIndex
 from .learn import jobs, teach
 from .learn.workflow import Library
 from .models.base import ModelWorker
+from .models.eyes import GemmaEyes
 from .models.gemma import GemmaWriter
 from .models.laya import LayaDecider
 from .protocol import (
@@ -79,10 +81,12 @@ class Backend:
         self.worker = ModelWorker()
         self.laya = LayaDecider(self.worker)
         self.gemma = GemmaWriter(self.worker)
+        self.eyes = GemmaEyes(self.worker)
         self.apps: AppIndex | None = None
-        self.decisions = DecisionLog()
+        self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
         self.teacher = teach.Teacher()
         self.skills = Library()
+        self.conversation = Conversation()          # follow-ups ("bit more", "play it") across tasks
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
@@ -133,8 +137,11 @@ class Backend:
                 await session.send("hello_ack", HelloAck(backend_version=__version__), reply_to=env.id)
                 if self.demo:
                     from . import dev
-                    script = dev.run_control if self.demo == "control" else dev.run
-                    asyncio.create_task(script(session))
+                    if self.demo.startswith("inspect:"):
+                        asyncio.create_task(dev.run_inspect(session, self.demo.removeprefix("inspect:")))
+                    else:
+                        script = dev.run_control if self.demo == "control" else dev.run
+                        asyncio.create_task(script(session))
             case "user_task" if self.teacher.recording and teach.is_done(payload.text):
                 log.info("learning: done")
                 self.teacher.finish()                      # "done" ends the demonstration, it isn't a task
@@ -147,6 +154,18 @@ class Backend:
             case "cancel_task":
                 log.info("cancel requested (all=%s)", bool(payload.all))
                 self.tasks.cancel(all=bool(payload.all))
+            case "settings_action":
+                try:
+                    message = await settings.apply(self, payload)
+                except Exception as e:
+                    log.exception("settings action %s failed", payload.action)
+                    message = f"That didn't work: {e}"[:120]
+                info = await settings.info(self, message)
+                log.info("settings %s: %s (%d skills, models %s)", payload.action.value, message or "ok", len(info.skills),
+                         {m.name: m.size_bytes for m in info.models})
+                await session.send("settings_info", info, reply_to=env.id)
+            case "chat":
+                asyncio.create_task(self._chat(session, env.id, payload))
             case "confirm_result" | "ask_result":
                 pass        # answer to a question whose task was already stopped
             case "voice_state" | "permission_status":
@@ -162,7 +181,29 @@ class Backend:
         if self.session is None:
             return
         await AgentLoop(self.session, self.laya, self.gemma, self.apps or AppIndex(), decisions=self.decisions,
-                        teacher=self.teacher, skills=self.skills, on_trained=self._trained).run(text, source=source)
+                        teacher=self.teacher, skills=self.skills, on_trained=self._trained,
+                        conversation=self.conversation, eyes=self.eyes).run(text, source=source)
+
+    async def _chat(self, session: Session, reply_to: str, payload) -> None:
+        from .agent import chat
+        from .protocol import ChatReply
+        try:
+            r = await chat.reply(payload.text, payload.history, self.gemma, self.apps,
+                                 lambda text, source: self.tasks.submit(text, source),
+                                 look=lambda q: self._look(session, q))
+        except Exception:
+            log.exception("chat failed")
+            r = ChatReply(text="Something went wrong answering that", task=False)
+        await session.send("chat_reply", r, reply_to=reply_to)
+
+    async def _look(self, session: Session, question: str) -> str:
+        """Ask Autm, about the screen: OCR + Gemma's vision on the front window."""
+        from .control import Control
+        from .perception import eyes
+        st = await Control(session).screen_text("window", keep_image=True)
+        if not st.path:
+            return "I couldn't see the screen. Allow Screen Recording for Autm in Privacy & Security"
+        return await self.eyes.look(st.path, question, eyes.as_text(st)) or "I looked, but couldn't make sense of it"
 
     async def _trained(self, result: dict) -> None:
         """Background training finished: say so in the notch."""
@@ -176,7 +217,9 @@ class Backend:
             await self.session.send("task_queued", TaskQueued(label=label, position=position))
 
     async def run(self, port: int, parent_pid: int | None = None) -> None:
-        async with serve(self.handler, "127.0.0.1", port, process_request=self.process_request) as server:
+        # a recording carries a before / after snapshot per step: far over the 1 MB default
+        async with serve(self.handler, "127.0.0.1", port, process_request=self.process_request,
+                         max_size=64 * 1024 * 1024) as server:
             log.info("listening on 127.0.0.1:%d", port)
             if self.load_models:
                 asyncio.create_task(self.start_models())

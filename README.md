@@ -11,6 +11,13 @@ Everything runs on your Mac: Apple's on-device speech recognition, a 421M decisi
 | Ask | What happens |
 |---|---|
 | "Open Safari", "press ⌘T", "type 'hello'" | Rules handle it instantly, with no model involved |
+| "Close Spotify", "close the app", "hide WhatsApp", "close this tab" | Quits or hides the app, or presses the window key; "stop the music" never quits |
+| "Open WhatsApp and message Archie that I'll be late" | Opens the chat (confirms a name that isn't exact, checks the header), types, asks before sending; a "no" clears the text |
+| "Search for RG" … "message him I'm outside" | Opens that chat, then writes to whoever's chat is open |
+| "Play Rakh Lo Tum Chupake by Arpit Bala" | Spotify search, then plays the best-matching song and checks it's the one playing |
+| "Bit more", "again", "play it" | Follow-ups to your previous request (within 3 minutes) |
+| "Search for RG in Telegram and send him hi" | Apps with no adapter: Gemma plans the steps from the screen, Laya does each one; Return after a message asks first |
+| "Run git status in Ghostty" | Typed into a terminal you can see; otherwise runs quietly and shows `$ command → output` |
 | "Play my liked songs on Spotify", "what's playing?", "set volume to 30" | The app's own scripting (AppleScript or deep links), with no clicking |
 | "Archive the email from Sam", "make the text bold", "turn on dark mode" | **Laya** reads the app's Accessibility tree, picks the element, clicks, and checks it worked |
 | "Fill in my name Ada Lovelace and ada@example.com" | Typed form fill: values come from your words, not from a language model |
@@ -34,6 +41,23 @@ Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) 
 | "practice", "roll back the training" | Train Laya on your corrections / undo the last training |
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
+
+The **menu-bar mascot** shows what Autm is doing (green while working, red while learning, faded when paused). Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
+- launching at login, the wake word and the shortcuts;
+- models and their disk use, rolling back training, and removing Gemma's download;
+- your taught skills (delete any of them);
+- privacy: turning the decision log on or off, clearing it, and forgetting everything learned;
+- the build version.
+
+## Install a build
+
+Every push to `main` publishes a build on the repo's **Releases** page, tagged `build-<commit>`. Version tags (`v1.0`…) publish normal releases.
+
+1. Download `Autm-<commit>.dmg`, open it, and drag **Autm** to Applications.
+2. Open Autm. macOS blocks the first launch because the build isn't notarized: go to **System Settings › Privacy & Security** and click **Open Anyway**.
+3. Grant the permissions onboarding asks for. Later builds are signed with the same certificate, so you keep them.
+
+The app embeds its own Python, so you don't need `uv` or this repo to run it. The models download on first launch. Check a download against `SHA256SUMS.txt` with `shasum -a 256 -c SHA256SUMS.txt`.
 
 ## Requirements
 
@@ -88,6 +112,27 @@ scripts/dev.sh train      # train Laya's head on the decision log + taught skill
 cd backend && uv run python -m autm.bench    # model latency benchmark (Laya + Gemma)
 ```
 
+### Releases
+
+```sh
+scripts/package.sh        # Release build → embedded Python → signed → dist/Autm-<sha7>.{dmg,zip} + SHA256SUMS.txt
+```
+
+`package.sh` runs three steps: `bundle.sh` embeds Python (python-build-standalone 3.13 via uv, dependencies from `uv.lock`) and the backend into `Contents/Resources`, `sign.sh` signs everything inside-out with the hardened runtime (entitlements in `config/`), and the result is packaged. GitHub Actions runs the same script (`.github/workflows/release.yml`). Pull requests run tests and a Debug build (`ci.yml`).
+
+**One-time setup** so CI signs with your certificate (permissions then survive updates):
+
+```sh
+# Keychain Access › My Certificates › "Autm Dev" › Export… › autm-dev.p12 (choose a password)
+base64 -i autm-dev.p12 | gh secret set AUTM_SIGNING_P12
+gh secret set AUTM_SIGNING_PASSWORD          # the export password
+rm autm-dev.p12
+```
+
+**Notarization** (once you have a paid Apple Developer account) needs these secrets, and then CI notarizes and staples automatically: `DEVELOPER_ID_P12`, `DEVELOPER_ID_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` (an app-specific password).
+
+Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.debug.dylib`, which library validation rejects under a self-signed certificate.
+
 **Never hand-edit** `AUTM/Bridge/Protocol.swift` or `backend/autm/protocol.py`. They're generated from the schema, which is also the single source of the guardrail word and key lists.
 
 ### Debug launch flags (`open … --args <flag> <value>`)
@@ -101,6 +146,10 @@ cd backend && uv run python -m autm.bench    # model latency benchmark (Laya + G
 | `-AUTMWakeWord YES` | Wake word on for this launch |
 | `-AUTMDemo YES` | UI-only demo timeline (no backend) |
 | `-AUTMDevBoard YES` | Window with every mascot state |
+| `-AUTMOpenSettings YES` | Open Settings once the backend is up |
+| `-AUTMSettingsSnapshot <dir>` | Render every Settings page to PNGs off-screen, then quit (design review) |
+| `-AUTMHubSnapshot <dir>` | Render the closed notch and every hub tab to PNGs off-screen, then quit |
+| `-AUTMHubTab <tab>` | Open the notch pinned on a hub tab (`home`, `weather`, `calendar`, `todos`, …) |
 | `-AUTMBackendEnv "K=V,K2=V2"` | Extra environment for the spawned backend (e.g. `AUTM_DEMO=control`) |
 | `-AUTMBackendPort 8765 -AUTMBackendToken dev` | Connect to a backend you started with `scripts/dev.sh backend` |
 | `-AUTMBackendDir <path>` | Use a different backend folder |

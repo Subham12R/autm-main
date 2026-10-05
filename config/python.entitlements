@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- ctypes / cffi need writable+executable memory under the hardened runtime -->
+	<key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+	<true/>
+	<!-- extension modules are signed with our identity; a self-signed certificate has no Team ID to match -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+	<!-- osascript for app adapters is launched from the backend -->
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

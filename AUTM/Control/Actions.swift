@@ -98,11 +98,11 @@ nonisolated enum Actions {
                 throw Failure(code: .nodeNotFound, message: "\(id) isn't in the latest tree")
             }
             // pressing through AX is precise and works even if something overlaps the element
-            if button == "left", count == 1, supports(element, kAXPressAction),
+            if button == "left", count == 1, args["anchor"] == nil, supports(element, kAXPressAction),
                AXUIElementPerformAction(element, kAXPressAction as CFString) == .success {
                 return
             }
-            guard let point = AXTree.center(of: element) else {
+            guard let point = args["anchor"]?.text == "leading" ? AXTree.leading(of: element) : AXTree.center(of: element) else {
                 throw Failure(code: .nodeNotFound, message: "\(id) has no position")
             }
             postClick(at: point, right: button == "right", count: count)

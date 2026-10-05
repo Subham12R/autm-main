@@ -14,7 +14,9 @@ extension NSScreen {
 @MainActor
 final class NotchController {
     let state = NotchState()
+    let hubSettings = HubSettings()
     lazy var feed = TaskFeed(state: state)
+    lazy var hub = HubModel(state: state, settings: hubSettings)
     private var panel: NotchPanel?
     private var monitors: [Any] = []
     private var demo: Task<Void, Never>?
@@ -31,14 +33,20 @@ final class NotchController {
         p.hidesOnDeactivate = false
         p.ignoresMouseEvents = true      // transparent area must never eat clicks
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.becomesKeyOnlyIfNeeded = true
+        p.allowsKey = { [state] in state.expanded && state.showsHub && !state.isWorking }
 
-        let host = NSHostingView(rootView: NotchView(state: state))
+        let host = NSHostingView(rootView: NotchView(state: state, hub: hub))
         host.sizingOptions = []          // don't let SwiftUI resize the window
         p.contentView = host
         panel = p
 
         placePanel()
         p.orderFrontRegardless()
+
+        hub.start()
+        feed.onStarted = { [weak self] in self?.releaseKeyboard() }
+        feed.onFinished = { [hub] summary, ok in hub.taskFinished(summary: summary, ok: ok) }
 
         // Hover is driven from mouse position, not SwiftUI .onHover,
         // because the panel ignores mouse events while collapsed.
@@ -102,5 +110,13 @@ final class NotchController {
         guard inside != state.hovering else { return }
         state.hovering = inside
         panel.ignoresMouseEvents = !inside   // a peek alone never eats clicks
+        if !state.expanded { releaseKeyboard() }
+    }
+
+    /// Hand typing back to the app you were in (left the notch, or a task started).
+    func releaseKeyboard() {
+        guard let panel, panel.isKeyWindow else { return }
+        panel.makeFirstResponder(nil)
+        panel.resignKey()
     }
 }

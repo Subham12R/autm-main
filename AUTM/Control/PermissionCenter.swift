@@ -36,6 +36,7 @@ final class PermissionCenter {
 
     func request(_ p: Permission) {
         if p == .screenRecording { requestedScreenRecording = true }
+        defer { if p == .screenRecording { Task { await ScreenAccess.probe(); refresh() } } }
         p.request()
         refresh()
     }

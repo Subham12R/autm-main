@@ -8,12 +8,14 @@ struct RichButtonStyle: ButtonStyle {
         case light      // spell "default" in dark mode: zinc-100 with dark text
         case zinc       // quiet secondary
         case emerald    // success / go
+        case rose       // destructive
 
         var top: Color {
             switch self {
             case .light: Color(red: 0.957, green: 0.957, blue: 0.961)    // zinc-100
             case .zinc: Color(red: 0.247, green: 0.247, blue: 0.275)     // zinc-700
             case .emerald: Color(red: 0.020, green: 0.588, blue: 0.412)  // emerald-600
+            case .rose: Color(red: 0.882, green: 0.114, blue: 0.282)     // rose-600
             }
         }
         /// Bottom of the gradient: same color, slightly see-through.
@@ -24,6 +26,7 @@ struct RichButtonStyle: ButtonStyle {
             case .light: .white
             case .zinc: Color(red: 0.153, green: 0.153, blue: 0.165)     // zinc-800
             case .emerald: Color(red: 0.024, green: 0.373, blue: 0.275)  // emerald-800
+            case .rose: Color(red: 0.533, green: 0.075, blue: 0.216)     // rose-900
             }
         }
     }
@@ -53,6 +56,7 @@ struct RichButtonStyle: ButtonStyle {
         let tint: Tint
         let size: Size
         @State private var hovering = false
+        @Environment(\.isEnabled) private var enabled
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -77,7 +81,9 @@ struct RichButtonStyle: ButtonStyle {
                 }
                 .clipShape(shape)
                 .shadow(color: Color(red: 0.035, green: 0.035, blue: 0.043).opacity(0.35), radius: 4, y: 3)
-                .brightness(configuration.isPressed ? -0.05 : hovering ? 0.06 : 0)
+                .brightness(!enabled ? 0 : configuration.isPressed ? -0.05 : hovering ? 0.06 : 0)
+                .saturation(enabled ? 1 : 0.3)
+                .opacity(enabled ? 1 : 0.4)                    // disabled: dimmed and flat
                 .animation(.easeOut(duration: 0.2), value: hovering)
                 .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
                 .onHover { hovering = $0 }

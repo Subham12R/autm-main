@@ -1,0 +1,161 @@
+"""Backend side of the Settings window: what Autm stores, and what you can do about it.
+
+Swift sends `settings_action` (refresh, delete a skill, roll back training, forget everything
+learned, clear the decision log, remove Gemma's download, turn the decision log on/off) and gets
+back a `settings_info` snapshot. Preferences live in `<data>/settings.json`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shutil
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from . import guard
+from .actor.log import data_dir
+from .learn import jobs
+from .learn.adapters import BASE, Adapters
+from .learn.workflow import slug
+from .models import gemma as gemma_mod
+from .models import laya as laya_mod
+from .protocol import ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
+
+if TYPE_CHECKING:
+    from .server import Backend
+
+log = logging.getLogger("autm.settings")
+
+
+# MARK: preferences
+
+def _prefs_path() -> Path:
+    return data_dir() / "settings.json"
+
+
+def load_prefs() -> dict:
+    try:
+        return json.loads(_prefs_path().read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_prefs(prefs: dict) -> None:
+    guard.private_dir(_prefs_path().parent)
+    _prefs_path().write_text(json.dumps(prefs, indent=2) + "\n")
+    _prefs_path().chmod(0o600)
+
+
+# MARK: snapshot
+
+def _model_sizes(repos: list[str]) -> dict[str, int]:
+    try:
+        from huggingface_hub import scan_cache_dir
+        cache = scan_cache_dir()
+    except Exception:
+        return {}
+    return {r.repo_id: r.size_on_disk for r in cache.repos if r.repo_id in repos}
+
+
+def _decision_count(path: Path) -> int:
+    try:
+        with path.open("rb") as f:
+            return sum(1 for _ in f)
+    except OSError:
+        return 0
+
+
+async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
+    adapters = Adapters()
+    repos = [laya_mod.MODEL_ID, gemma_mod.MODEL_ID]
+    sizes = await asyncio.to_thread(_model_sizes, repos)
+    current = adapters.current
+    return SettingsInfo(
+        skills=[SkillInfo(name=wf.name, description=wf.description, triggers=list(wf.triggers))
+                for wf in backend.skills.all()],
+        training_version=None if current == BASE else current,
+        training_versions=[v.name for v in adapters.versions()],
+        models=[
+            ModelInfo(name="Laya", repo=laya_mod.MODEL_ID, size_bytes=sizes.get(laya_mod.MODEL_ID, 0),
+                      loaded=backend.laya.ready.is_set()),
+            ModelInfo(name="Gemma", repo=gemma_mod.MODEL_ID, size_bytes=sizes.get(gemma_mod.MODEL_ID, 0),
+                      loaded=backend.gemma.loaded),
+        ],
+        decision_log=backend.decisions.enabled,
+        decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
+        data_dir=str(data_dir()),
+        message=message,
+    )
+
+
+# MARK: actions
+
+async def apply(backend: Backend, action: SettingsAction) -> str | None:
+    """Do it; returns a short line for the Settings window (None for a plain refresh)."""
+    match action.action:
+        case SettingsActionKind.REFRESH:
+            return None
+
+        case SettingsActionKind.DELETE_SKILL:
+            if not action.name:
+                return "Which skill?"
+            return "Deleted “%s”" % action.name if delete_skill(backend, action.name) else "That skill is already gone"
+
+        case SettingsActionKind.ROLLBACK_TRAINING:
+            name = await jobs.rollback(backend.laya)
+            return "Back to the original Laya" if name == BASE else f"Back to {name}"
+
+        case SettingsActionKind.FORGET_LEARNING:
+            for wf in list(backend.skills.all()):
+                delete_skill(backend, wf.name)
+            folder = Adapters().folder
+            if folder.is_dir():
+                shutil.rmtree(folder)
+            await backend.laya.use_adapter(None, BASE)
+            return "Forgot every taught skill and all training"
+
+        case SettingsActionKind.CLEAR_DECISIONS:
+            for p in (backend.decisions.path, backend.decisions.path.with_suffix(".jsonl.1")):
+                p.unlink(missing_ok=True)
+            return "Cleared the decision log"
+
+        case SettingsActionKind.REMOVE_GEMMA:
+            if backend.gemma.loaded:
+                await backend.gemma.unload()
+            freed = await asyncio.to_thread(_delete_download, gemma_mod.MODEL_ID)
+            return f"Removed Gemma ({freed / 1e9:.1f} GB). It downloads again when needed" if freed else \
+                "Gemma isn't downloaded"
+
+        case SettingsActionKind.SET_DECISION_LOG:
+            on = bool(action.value)
+            backend.decisions.enabled = on
+            save_prefs(load_prefs() | {"decision_log": on})
+            return "Decision log on" if on else "Decision log off (nothing new is recorded)"
+
+    return None
+
+
+def delete_skill(backend: Backend, name: str) -> bool:
+    folder = backend.skills.folder
+    gone = False
+    for p in (folder / f"{slug(name)}.yaml", folder / f"{slug(name)}.examples.jsonl"):
+        if p.exists():
+            p.unlink()
+            gone = True
+    backend.skills.invalidate()
+    return gone
+
+
+def _delete_download(repo: str) -> int:
+    from huggingface_hub import scan_cache_dir
+    cache = scan_cache_dir()
+    revisions = [rev.commit_hash for r in cache.repos if r.repo_id == repo for rev in r.revisions]
+    if not revisions:
+        return 0
+    strategy = cache.delete_revisions(*revisions)
+    freed = strategy.expected_freed_size
+    strategy.execute()
+    log.info("removed %s (%d bytes)", repo, freed)
+    return freed

@@ -9,6 +9,11 @@ final class TaskFeed {
     private var clearTask: Task<Void, Never>?
     private var overrideTask: Task<Void, Never>?
 
+    /// A task started: the notch must give keyboard focus back before anything is typed.
+    var onStarted: (() -> Void)?
+    /// A task finished (Ask Autm shows the summary as its answer).
+    var onFinished: ((String?, Bool) -> Void)?
+
     init(state: NotchState) { self.state = state }
 
     /// `ui_state`: show a mascot state directly. One-shots (wink, happy...) return on their own;
@@ -37,6 +42,7 @@ final class TaskFeed {
         clearOverride()
         let app = bundleID.flatMap(TargetApp.resolve) ?? TargetApp.frontmost()
         state.task = AgentTask(label: label, app: app, activity: activity)
+        onStarted?()
         peek(Theme.Peek.start)
     }
 
@@ -56,6 +62,9 @@ final class TaskFeed {
         clearOverride()
         task.phase = ok ? .done(summary: summary) : .failed(message: summary)
         state.task = task
+        state.history.insert(TaskRecord(label: task.label, summary: summary, ok: ok, at: .now), at: 0)
+        if state.history.count > 20 { state.history.removeLast() }
+        onFinished?(summary, ok)
         let duration = ok ? Theme.Peek.done : Theme.Peek.failed
         peek(duration)
 

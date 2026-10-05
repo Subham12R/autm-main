@@ -137,6 +137,9 @@ class Library:
         self._cache = (stamp, out)
         return out
 
+    def invalidate(self) -> None:
+        self._cache = None
+
     def save(self, wf: Workflow) -> Path:
         guard.private_dir(self.folder)
         path = self.folder / f"{slug(wf.name)}.yaml"

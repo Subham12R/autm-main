@@ -11,3 +11,7 @@ DerivedData/
 # tool scratch
 .playwright-mcp/
 .DS_Store
+
+# builds
+build/
+dist/

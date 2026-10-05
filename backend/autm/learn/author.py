@@ -124,10 +124,13 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
         log.warning("author fell back to a draft: %s", e)
         d = _fallback(steps, hint)
 
-    name = str(d.get("name") or hint or "my skill").strip()[:60]
+    # the name you gave wins over Gemma's ("learn how to email the weekly report")
+    name = str(hint or d.get("name") or "my skill").strip()[:60]
     params = {str(k): str(v) for k, v in (d.get("params") or {}).items() if re.fullmatch(r"\w+", str(k))}
     triggers = [str(t).strip() for t in d.get("triggers") or [] if str(t).strip()][:8] or [name]
     triggers = [t for t in triggers if set(re.findall(r"\{(\w+)\}", t)) <= set(params)] or [name]
+    if hint and hint.lower() not in (t.lower() for t in triggers):
+        triggers = [hint] + triggers[:7]                    # saying its name runs it
     gsteps = d.get("steps") if isinstance(d.get("steps"), list) else []
     for i, (ws, _) in enumerate(steps):
         g = gsteps[i] if i < len(gsteps) and isinstance(gsteps[i], dict) else {}
@@ -149,12 +152,19 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
 
 
 async def paraphrases(gemma: Any, text: str, n: int = PARAPHRASES) -> list[str]:
+    out: list[str] = []
     try:
-        d = await gemma.generate_json("paraphrase", f"Instruction: {text}\nHow many: {n}", max_tokens=300)
-        out = [str(p).strip() for p in d.get("phrases", []) if str(p).strip()]
+        raw = (await gemma.generate("paraphrase", f"Instruction: {text}\nHow many: {n}", max_tokens=700)).text
+        try:
+            from ..models.gemma import parse_json
+            out = [str(p).strip() for p in parse_json(raw).get("phrases", []) if str(p).strip()]
+        except ValueError:
+            # cut off mid-list (or fenced): keep the complete quoted sentences
+            out = [q.strip() for q in re.findall(r'"([^"\n]{4,240})"', raw) if q.strip().lower() != "phrases"]
+            if not out:
+                log.warning("paraphrase failed: %r", raw[:120])
     except Exception as e:
         log.warning("paraphrase failed: %s", e)
-        out = []
     seen, uniq = set(), []
     for p in [text] + out:
         if p.lower() not in seen:

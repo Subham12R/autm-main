@@ -46,10 +46,13 @@ def _el(e: Element) -> dict[str, Any]:
 
 
 class DecisionLog:
-    def __init__(self, path: Path | None = None):
+    def __init__(self, path: Path | None = None, enabled: bool = True):
         self.path = path or data_dir() / "decisions.jsonl"
+        self.enabled = enabled            # Settings › Privacy can turn it off
 
     def _write(self, entry: dict) -> None:
+        if not self.enabled:
+            return
         try:
             guard.private_dir(self.path.parent)
             if self.path.exists() and self.path.stat().st_size > MAX_BYTES:
@@ -72,6 +75,14 @@ class DecisionLog:
             "scores": [round(s, 4) for s in (scores or [])], "yes": [round(y, 4) for y in (yes or [])],
             "snapshot": [_el(e) for e in (snapshot or [])][:60],
         })
+        return id_
+
+    def route(self, *, kind: str, task: str, options: list[str], choice: int, how: str, confidence: float,
+              **extra: Any) -> str:
+        """A request-level decision (which tool): one choice among labels, plus e.g. the tool's name."""
+        id_ = uuid.uuid4().hex[:12]
+        self._write({"id": id_, "ts": round(time.time(), 3), "kind": kind, "task": guard.redact(task),
+                     "options": options, "choice": choice, "how": how, "confidence": round(confidence, 4), **extra})
         return id_
 
     def outcome(self, ref: str, outcome: str, **extra: Any) -> None:

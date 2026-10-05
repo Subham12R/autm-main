@@ -86,6 +86,9 @@ class GemmaWriter:
                 await self.worker.run(self._unload_sync)
                 log.info("gemma unloaded after %ds idle", self.idle_unload_s)
 
+    async def unload(self) -> None:
+        await self.worker.run(self._unload_sync)
+
     def _unload_sync(self) -> None:
         import mlx.core as mx
         self.model = self.tok = None
@@ -153,6 +156,34 @@ class GemmaWriter:
         self._last_used = time.monotonic()
         log.info("gemma %s: ttft=%.0fms tokens=%d %.0f tok/s", skill, g.ttft_ms, g.tokens, g.tps)
         return g
+
+    def _tool_calls_sync(self, request: str, declarations: list[dict], context: str, max_tokens: int) -> str:
+        from mlx_lm import stream_generate
+        from mlx_lm.sample_utils import make_sampler
+
+        msgs = [{"role": "system", "content": SYSTEM["tools"] + (f"\n\n{context}" if context else "")},
+                {"role": "user", "content": request}]
+        prompt = self.tok.apply_chat_template(msgs, tools=declarations, add_generation_prompt=True,
+                                              tokenize=True, enable_thinking=False)
+        text = ""
+        for r in stream_generate(self.model, self.tok, prompt, max_tokens=max_tokens, sampler=make_sampler(temp=0.0)):
+            text += r.text
+        return text
+
+    async def tool_calls(self, request: str, declarations: list[dict], context: str = "",
+                         max_tokens: int = 220) -> list[tuple[str, dict]]:
+        """Gemma 4's native function calling: which of `declarations` to call, with what arguments
+        (several for compound requests). [] when it answers in words instead."""
+        from ..tools.spec import parse_calls
+
+        await self.ensure_loaded()
+        self._last_used = time.monotonic()
+        t = time.perf_counter()
+        text = await self.worker.run(self._tool_calls_sync, request, declarations, context, max_tokens)
+        self._last_used = time.monotonic()
+        calls = parse_calls(text)
+        log.info("gemma tool calls in %.0fms: %s", (time.perf_counter() - t) * 1000, [c[0] for c in calls])
+        return calls
 
     async def generate_json(self, skill: str, user: str, max_tokens: int = 120) -> dict:
         g = await self.generate(skill, user, max_tokens)

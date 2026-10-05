@@ -11,24 +11,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var voice = VoiceController(state: notch.state, permissions: permissions, settings: voiceSettings,
                                              feed: notch.feed,
                                              send: { [bridge] in bridge.send($0) })
+    private let settingsModel = SettingsModel()
+    private lazy var settingsWindow = SettingsWindow(model: settingsModel, voice: voiceSettings, hub: notch.hubSettings)
+    private var statusMenu: StatusMenu?
+    private lazy var speaker = Speaker(settings: voiceSettings)
+    private var watchingGlow: WatchingGlow?
+    /// A question is being read out; listening for the answer starts when it's done.
+    private var speakingPrompt = false
     private var devBoard: NSWindow?
+
+    /// The Swift demo drives the notch without Python (debug builds only).
+    private static var uiOnlyDemo: Bool {
+        #if DEBUG
+        DemoTimeline.isEnabled
+        #else
+        false
+        #endif
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         notch.start()
         permissions.startPolling()
         ScreenCapture.clearAll()           // stale captures from a previous run
+        Task.detached(priority: .utility) { ScreenCapture.warmUpOCR() }   // eyes ready before they're needed
 
-        #if DEBUG
-        let uiOnly = DemoTimeline.isEnabled     // the Swift demo drives the notch without Python
-        #else
-        let uiOnly = false
-        #endif
+        let uiOnly = Self.uiOnlyDemo
         if uiOnly {
             notch.state.backendConnected = true
         } else {
             bridge.start()
         }
+        settingsModel.send = { [bridge] in bridge.send($0) }
+        notch.hub.send = uiOnly ? nil : { [bridge] in bridge.send($0) }
+        notch.hub.openSettings = { [settingsWindow] in settingsWindow.show() }
+        bridge.onWidget = { [hub = notch.hub] in await hub.handle($0) }
+        notch.hub.onPrompterMic = { [weak self] held in self?.voice.holdMic(held) }
+        notch.hub.skills = { [settingsModel] in settingsModel.info?.skills ?? [] }
+        notch.hub.refreshSkills = { [settingsModel] in settingsModel.perform(.refresh) }
+        watchingGlow = WatchingGlow(state: notch.state)
+        bridge.onChatReply = { [hub = notch.hub] in hub.received($0) }
+        bridge.onSpeak = { [speaker, notch, voiceSettings] text in
+            // never over your own voice, and only if you want Autm to talk back
+            guard voiceSettings.talkBack != .off, !notch.state.isVoiceActive else { return }
+            speaker.say(text)
+        }
+        bridge.onFinished = { [weak self] ok, summary in
+            // "Everything": say what happened, for requests you spoke (unless the answer was just said)
+            guard let self, voiceSettings.talkBack == .everything, bridge.lastTaskByVoice,
+                  !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastSpoke) > 3,
+                  let summary, !summary.isEmpty else { return }
+            speaker.say(ok ? summary : "That didn't work. \(summary)")
+        }
+        bridge.onPromptText = { [weak self] text in
+            guard let self, voiceSettings.talkBack == .everything, bridge.lastTaskByVoice else { return }
+            speakingPrompt = true
+            speaker.say(text) { [weak self] in          // then listen for "approve" / the answer
+                guard let self, speakingPrompt else { return }
+                speakingPrompt = false
+                voice.listenForReply()
+            }
+        }
+        notch.state.onListening = { [speaker] in speaker.stop() }
+        bridge.onSettingsInfo = { [settingsModel] in settingsModel.received($0) }
+        let menu = StatusMenu(state: notch.state, voice: voiceSettings)
+        menu.onStop = { [bridge] all in bridge.stopTask(all: all) }
+        menu.onSettings = { [settingsWindow] in settingsWindow.show() }
+        menu.onOpenData = { [settingsModel] in settingsModel.openDataFolder() }
+        menu.onQuit = { NSApp.terminate(nil) }          // applicationWillTerminate stops the backend
+        statusMenu = menu
 
         // first run, or something required was revoked; -AUTMOnboarding YES forces it.
         // The notch stays hidden until onboarding is closed, then animates in.
@@ -36,8 +87,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             notch.reveal()
             if !uiOnly { voice.start() }      // ⌥Space only once the notch is live
-            bridge.onPrompt = { [weak self] in self?.voice.listenForReply() }
-            bridge.onPromptClosed = { [weak self] in self?.voice.stopReplyListening() }
+            bridge.onPrompt = { [weak self] in
+                guard let self, !speakingPrompt else { return }     // starts after the question is read
+                voice.listenForReply()
+            }
+            bridge.onPromptClosed = { [weak self] in
+                if self?.speakingPrompt == true { self?.speakingPrompt = false; self?.speaker.stop() }
+                self?.voice.stopReplyListening()
+            }
             voice.onStop = { [weak self] all in self?.bridge.stopTask(all: all) }
         }
         #if DEBUG
@@ -54,12 +111,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         #if DEBUG
         let defaults = UserDefaults.standard
-        // -AUTMTask "<text>": send one typed task once the backend is up (agent end-to-end tests)
+        // -AUTMTask "<text>" (or "a || b || c"): send typed tasks once the backend is up, each after
+        // the previous one finished (agent end-to-end tests)
         if let text = defaults.string(forKey: "AUTMTask") {
             Task { [notch, bridge] in
                 while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
                 try? await Task.sleep(for: .seconds(1.5))
-                bridge.send(.userTask(UserTask(text: text, source: .text)))
+                for task in text.components(separatedBy: "||").map({ $0.trimmingCharacters(in: .whitespaces) })
+                where !task.isEmpty {
+                    bridge.send(.userTask(UserTask(text: task, source: .voice)))
+                    try? await Task.sleep(for: .seconds(1))
+                    while notch.state.isWorking { try? await Task.sleep(for: .milliseconds(200)) }
+                    try? await Task.sleep(for: .seconds(2))
+                }
             }
         }
         // -AUTMVoiceFile <path>: push-to-talk from an audio file; -AUTMWakeFile <path>: same for the wake word
@@ -75,6 +139,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
 
         #if DEBUG
+        // -AUTMOpenSettings YES: open Settings at launch (UI checks)
+        if UserDefaults.standard.bool(forKey: "AUTMOpenSettings") {
+            Task { [notch, settingsWindow] in
+                while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
+                settingsWindow.show()
+            }
+        }
+        // -AUTMDuckTest YES: dim and restore the output volume once, log the levels, quit
+        if UserDefaults.standard.bool(forKey: "AUTMDuckTest") {
+            Task {
+                await AudioDucker().selfTest()
+                NSApp.terminate(nil)
+            }
+        }
+        // -AUTMSettingsSnapshot <dir>: render every Settings page to PNGs (no screen capture), then quit
+        if let dir = UserDefaults.standard.string(forKey: "AUTMSettingsSnapshot") {
+            Task { [notch, settingsModel, voiceSettings] in
+                let hubSettings = notch.hubSettings
+                while !notch.state.backendConnected { try? await Task.sleep(for: .milliseconds(200)) }
+                settingsModel.refresh()
+                while settingsModel.info == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                SettingsSnapshot.render(model: settingsModel, voice: voiceSettings, hub: hubSettings, to: URL(fileURLWithPath: dir))
+                NSApp.terminate(nil)
+            }
+        }
+        // -AUTMHubTab <tab>: open the notch pinned on a widget tab (UI checks)
+        if let tab = UserDefaults.standard.string(forKey: "AUTMHubTab").flatMap(WidgetID.init(rawValue:)) {
+            Task { [notch] in
+                while !notch.state.revealed { try? await Task.sleep(for: .milliseconds(100)) }
+                notch.state.tab = tab
+                notch.hub.activate(tab)
+                notch.state.hubPinned = true
+            }
+        }
+        // -AUTMHubSnapshot <dir>: render every notch hub tab to PNGs, then quit
+        if let dir = UserDefaults.standard.string(forKey: "AUTMHubSnapshot") {
+            Task { await HubSnapshot.render(to: URL(fileURLWithPath: dir)) }
+        }
         // launch with -AUTMDevBoard YES to see every mascot state in a window
         if UserDefaults.standard.bool(forKey: "AUTMDevBoard") {
             let w = NSWindow(contentViewController: NSHostingController(rootView: BlobDevBoard()))
@@ -89,6 +191,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        voice.shutdown()
         bridge.stop()
     }
 }

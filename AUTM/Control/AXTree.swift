@@ -355,6 +355,17 @@ nonisolated enum AXTree {
     }
 
     /// Center of an element in global top-left coordinates (CGEvent space).
+    /// A point just inside the left edge, vertically centered: for list rows whose middle is a
+    /// link (Spotify's album column), so a double-click plays the row instead of following the link.
+    static func leading(of element: AXUIElement) -> CGPoint? {
+        guard let p = copy(element, kAXPositionAttribute), let s = copy(element, kAXSizeAttribute) else { return nil }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &point)
+        AXValueGetValue(s as! AXValue, .cgSize, &size)
+        return CGPoint(x: point.x + min(28, size.width * 0.1), y: point.y + size.height / 2)
+    }
+
     static func center(of element: AXUIElement) -> CGPoint? {
         guard let p = copy(element, kAXPositionAttribute), let s = copy(element, kAXSizeAttribute) else { return nil }
         var point = CGPoint.zero

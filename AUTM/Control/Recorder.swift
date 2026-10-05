@@ -35,7 +35,7 @@ nonisolated final class Recorder: @unchecked Sendable {
         let alreadyActive = lock.withLock {
             let was = active
             active = true
-            self.screenshots = screenshots && CGPreflightScreenCaptureAccess()
+            self.screenshots = screenshots && Permission.screenRecording.currentStatus == .granted
             steps = []
             pendingType = nil
             inFlight = 0

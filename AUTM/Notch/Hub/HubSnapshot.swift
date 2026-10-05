@@ -1,0 +1,100 @@
+#if DEBUG
+import SwiftUI
+
+/// Debug: renders the open notch on every hub tab (plus the closed notch) to PNGs with
+/// an offscreen window, for design review without capturing the screen. To-dos and timers get sample
+/// data in a scratch store; everything else is live.
+enum HubSnapshot {
+    static func render(to dir: URL) async {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let state = NotchState()
+        state.revealed = true
+        state.backendConnected = true
+        state.hasHardwareNotch = true
+        state.collapsedSize = CGSize(width: 185 + 2 * Theme.wing, height: 32)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("autm-hub-todos.json")
+        try? FileManager.default.removeItem(at: scratch)
+        let todos = TodoStore(url: scratch)
+        todos.add("Update landing page")
+        if let t = todos.add("Setup Resend") { todos.toggleStar(t.id) }
+        if let t = todos.add("Reply to Nikhil") { todos.toggleDone(t.id) }
+        let hub = HubModel(state: state, settings: HubSettings(), todos: todos)
+        hub.music.start()
+        hub.timers.start(seconds: 25 * 60, label: "Focus")
+        hub.timers.start(seconds: 5 * 60)
+        hub.received(ChatReply(text: "Hi! Ask me anything, or tell me what to do.", task: false))
+        await hub.weather.refresh()
+        let t0 = Date.now
+        await hub.usage.refresh()
+        NSLog("hub snapshot: usage scan took %.1fs", Date.now.timeIntervalSince(t0))
+        let t1 = Date.now
+        await hub.usage.refresh()
+        NSLog("hub snapshot: usage rescan (cached) took %.1fs", Date.now.timeIntervalSince(t1))
+        hub.calendar.reload()
+        hub.system.startBattery()
+        hub.system.sample()
+        try? await Task.sleep(for: .seconds(1.2))
+        hub.system.sample()
+
+        // a real hosting view in an offscreen window: unlike ImageRenderer it draws text fields and scroll views
+        let host = NSHostingView(rootView: NotchView(state: state, hub: hub).background(Color(white: 0.82)))
+        host.frame = CGRect(origin: .zero, size: Theme.panelSize)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFrontRegardless()
+
+        func save(_ name: String) async {
+            try? await Task.sleep(for: .milliseconds(700))         // let the springs settle
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+        }
+
+        await save("closed")
+        state.task = AgentTask(label: "what's on my screen", activity: "Looking at your screen")
+        await save("closed-working")
+        state.task = nil
+        state.hubPinned = true
+        for tab in WidgetID.allCases {
+            state.tab = tab
+            hub.activate(tab)
+            await save("hub-\(tab.rawValue)")
+        }
+        // the teleprompter mid-read: paused (controls showing), then running (no tab bar)
+        state.tab = .prompter
+        hub.prompter.preview("""
+            Hi, I'm Subham, and this is Autm. It lives in the notch of your Mac.
+
+            You ask, and it does the thing. Play a song, move a meeting, find that PDF from yesterday. Everything runs on this Mac, so nothing you say leaves it.
+
+            Today I want to show you three things it does better than any assistant I've used.
+            """, position: 17, running: false)
+        await save("hub-prompter-paused")
+        hub.prompter.preview(hub.prompter.script, position: 24, running: true)
+        await save("hub-prompter-reading")
+        hub.prompter.preview("", position: 0, running: false)
+        // Laya opened the weather and is answering on top of it
+        state.task = AgentTask(label: "what's the weather", phase: .done(summary: hub.weather.summary))
+        state.hubShown = true
+        state.tab = .weather
+        await save("hub-laya-answer")
+        // the learning glow, over a stand-in desktop
+        let glowHost = NSHostingView(rootView: ZStack {
+            LinearGradient(colors: [Color(white: 0.86), Color(white: 0.72)], startPoint: .top, endPoint: .bottom)
+            GlowEdges(visible: true)
+        })
+        glowHost.frame = CGRect(x: 0, y: 0, width: 960, height: 600)
+        window.setContentSize(glowHost.frame.size)
+        window.contentView = glowHost
+        try? await Task.sleep(for: .seconds(1.2))
+        glowHost.layoutSubtreeIfNeeded()
+        if let rep = glowHost.bitmapImageRepForCachingDisplay(in: glowHost.bounds) {
+            glowHost.cacheDisplay(in: glowHost.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("learning-glow.png"))
+        }
+        NSApp.terminate(nil)
+    }
+}
+#endif
