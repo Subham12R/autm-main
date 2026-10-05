@@ -108,8 +108,17 @@ Hovering the idle notch opens the hub: a title row level with the hardware notch
 - **Screen Time** (`Widgets/ScreenTimeStore.swift`): Autm counts it itself (frontmost app, paused after 2 minutes idle, on lock and sleep), one JSON per day in `screentime/`, 30 days. macOS's own Screen Time store needs Full Disk Access, so it isn't read.
 - **Device batteries** (`SystemStore.bluetoothBatteries`): connected Bluetooth devices from `system_profiler SPBluetoothDataType` (AirPods left / right / case, keyboards, mice), every 30 s while the System tab is open.
 - **AI Usage** (`Widgets/UsageStore.swift`, logos in `Resources/Logos`, see docs/LOGOS.md): Claude Code and Codex session logs on this Mac (tokens, estimated cost at list prices, Codex's plan limits); with Settings › AI Usage › cloud on, Claude's and Copilot's plan limits using the CLIs' own sign-in.
-- **Live activities** in the closed notch (`LiveActivity`): charging flash, running timer, meeting within 10 minutes, album art; an equalizer replaces the blob while music plays.
+- **Timers** (`Widgets/TimerStore.swift`): plain countdowns, and a Pomodoro session (focus, break, rounds; skip / stop) with one big phase ring.
+- **Shelf** (`Widgets/ShelfStore.swift`, `Hub/Widgets/ShelfWidget.swift`): drop files, images, links or text on the notch (a drag with content reaching the closed notch opens it on the Shelf: `NotchController.watchDrag`), drag them back out, AirDrop, remove. Files stay where they are; ones in temporary places, and dropped images or text without a file, are copied to `shelf/`. Beside it, recent copies from `ClipboardStore` (in memory, concealed items skipped).
+- **Mirror** (`Hub/Widgets/MirrorWidget.swift`): the front camera, mirrored; the capture session runs only while the tab is on screen. Nothing is recorded.
+- **Alerts** (`Widgets/Notices.swift`, `Hub/Widgets/NoticesWidget.swift`): live notifications, read two ways: Notification Center's banners as they appear (Accessibility; each is an `AXNotificationCenterBanner` with `title` / `subtitle` / `body` texts, found on `AXWindowCreated` / `AXLayoutChanged`), and macOS's notification history (`group.com.apple.usernoted/db2/db`, needs Full Disk Access) for the ones that never showed a banner; the two are de-duplicated. `NoticeParser` turns delivery and ride apps' words into a `Trip` (brand, 5 stages, ETA, OTP, cancelled): Zomato, Swiggy, Instamart, Blinkit, Zepto, bigbasket, Dunzo, Uber / Uber Eats, Ola, Rapido, Namma Yatri, Amazon, Flipkart and others; any app talking about an order or a parcel counts, chat apps never do. In memory only; `-AUTMNoticeTest YES` checks the parser.
+- **Live activities** in the closed notch (`LiveActivity`): charging flash, running timer, meeting within 10 minutes, album art; a delivery / ride in progress (brand and minutes left, or the ride's OTP) or for 6 s the app that just notified; an equalizer while music plays. The mascot sits in the left wing.
+- **Volume and brightness** (`Control/MediaKeys.swift`, `Notch/LevelHUD.swift`): an event tap takes the media keys, sets the default output's volume / mute (CoreAudio) or the built-in display's brightness (DisplayServices) itself, and drops the key, so macOS draws no overlay; the closed notch grows a row with a draggable bar and speaker / mic mute. Outputs and displays it can't control pass through. Autm's own volume and brightness tools ask the app first (`widget volume|brightness set`) and fall back to AppleScript / the brightness keys.
 - **Keyboard**: the panel can take key status only while the hub is open and idle, and only when you click a text field; it gives it back when the pointer leaves or a task starts, so the agent's typing never lands in the notch.
+
+## Dictation (`Voice/Dictation.swift`, `Voice/DictationIndicator.swift`)
+
+A separate mode from talking to Autm: its own shortcut (⌃⌥Space, hold or toggle), the same capture and Hearing engine, up to 5 minutes. The text never becomes a task: Dictionary corrections, then filler removal (`Dictation.tidy`) or "Clean up with Mind" (`polish` → `polished`, `voice/polish.py`: the writer you chose, with the `dictation` prompt; the result is kept only if almost every word is one you said, else the plain cleanup), then Snippets, then it's pasted (the clipboard is put back) or typed into the focused field. The indicator is its own click-through panel (Overlay pill or Indicator dot; Classic / Glass / Light; Compact / Regular; top or bottom of the active or main screen; waveform or timer), or the notch itself. History in `dictation.jsonl`, kept 0 / 1 / 7 / 30 days or forever.
 
 ## Models and voices you choose
 
@@ -197,6 +206,10 @@ Measured caveat: with little data, fine-tuning keeps general accuracy (98% repla
 | `skills/<name>.examples.jsonl` | Training examples for that skill |
 | `laya-adapters/vN.safetensors`, `current` | Fine-tuned heads and which one is active |
 | `fixtures/` | Snapshots saved with `AUTM_CAPTURE=1` |
+| `dictation.jsonl` | Dictation history (what was typed, what was heard, the app), as long as Settings › Dictation keeps it |
+| `shelf/` | `shelf.json` (what's on the Shelf) and the copies it made |
+| `settings.json` | Backend preferences (decision log, practice after teaching) |
+| `logs/` | `autm.log` (backend) and `app.log` (app events: never transcripts, dictation or notification text) |
 
 Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`). Backend log lines pass through the redaction filter.
 

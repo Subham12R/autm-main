@@ -128,6 +128,18 @@ Everything runs on this Mac unless you pick a provider. What leaves the Mac then
 
 LM Studio and Ollama run on this Mac. API keys live in the macOS Keychain (service "Autm"), reach the backend only over its token-protected local socket, are held in memory and are redacted from every log (`guard.register_secret`, plus patterns for Groq, ElevenLabs and Cartesia keys). If a provider fails, Gemma on this Mac answers instead.
 
+## What the notch features read (all on this Mac)
+
+| Feature | Reads | Kept |
+|---|---|---|
+| Dictation | your voice while the Dictate key is held / on | `dictation.jsonl` for the days you choose (0 = nothing); partial text is not sent to the backend. "Clean up with Mind" sends the text to your writer model (Gemma on device unless you picked a provider) |
+| Live notifications | banners on screen (Accessibility), and macOS's notification history only with Full Disk Access | in memory; `app.log` records the app's name only |
+| Mirror | the front camera, only while the tab is on screen | nothing |
+| Shelf / Copied | what you drop; the clipboard (concealed / transient items skipped) | Shelf items in `shelf/`; clipboard history in memory |
+| Volume / brightness | the media keys (event tap) | nothing |
+
+Paste-based typing (dictation, history "Insert") marks its clipboard item transient and restores what was there.
+
 ## Other limits
 
 | Limit | Value |
