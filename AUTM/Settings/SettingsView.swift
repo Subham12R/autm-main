@@ -140,6 +140,27 @@ private struct Sidebar: View {
     @Binding var page: SettingsView.Page
     let model: SettingsModel
     let voice: VoiceSettings
+    @Environment(\.settingsSnapshot) private var snapshot
+
+    private var pages: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(SettingsView.Page.allCases) { p in
+                if let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
+                    Text(section)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Glass.faint)
+                        .padding(.leading, 10)
+                        .padding(.top, 10)
+                        .padding(.bottom, 2)
+                }
+                SidebarItem(title: p.title, symbol: p.symbol, color: p.color, selected: page == p) {
+                    page = p
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -162,24 +183,20 @@ private struct Sidebar: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 18)
 
-            VStack(alignment: .leading, spacing: 1) {
-                ForEach(SettingsView.Page.allCases) { p in
-                    if let section = p.section, p == SettingsView.Page.allCases.first(where: { $0.section == section }) {
-                        Text(section)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Glass.faint)
-                            .padding(.leading, 10)
-                            .padding(.top, 10)
-                            .padding(.bottom, 2)
-                    }
-                    SidebarItem(title: p.title, symbol: p.symbol, color: p.color, selected: page == p) {
-                        page = p
-                    }
+            // the pages scroll when the window is shorter than the list (header and footer stay put);
+            // without this the column overflows and gets centred, pushing the header under the traffic lights
+            Group {
+                if snapshot {                                  // ImageRenderer can't draw scroll views
+                    pages.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) { pages }
+                        .scrollBounceBehavior(.basedOnSize)
                 }
             }
-            .padding(.horizontal, 10)
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
+                                 startPoint: .top, endPoint: .bottom))   // fades out where it scrolls under the footer
 
-            Spacer()
+            Spacer(minLength: 6)
             Text("Everything runs on this Mac")
                 .font(.system(size: 11, weight: .medium))
                 .tracking(-0.05)
