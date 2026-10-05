@@ -60,7 +60,7 @@ final class VoiceController {
     func start() {
         hotkey.onDown = { [weak self] in self?.begin() }
         hotkey.onUp = { [weak self] in self?.end() }
-        hotkey.register()
+        HotkeySettings.shared.bind(hotkey, to: .talk)               // ⌥Space unless changed in Settings
         state.voice = .armed
         wireWake()
         settings.onChange = { [weak self] in self?.applyWake() }

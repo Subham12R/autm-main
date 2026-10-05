@@ -683,22 +683,23 @@ private struct PrivacyPage: View {
 }
 
 private struct ShortcutsPage: View {
-    private let rows: [(String, String, [String])] = [
-        ("Talk", "Hold, speak, release", ["⌥", "Space"]),
-        ("Stop the current task", "Works even if Autm is stuck", ["⌥", "Esc"]),
-        ("Stop everything", "Also clears waiting tasks", ["⌥", "⇧", "Esc"]),
-    ]
+    @Bindable private var hotkeys = HotkeySettings.shared
 
     var body: some View {
-        GlassSection(title: "Anywhere") {
-            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+        GlassSection(title: "Anywhere", footer: "Click a shortcut and press new keys. Esc cancels, Delete removes it.") {
+            ForEach(Array(ShortcutAction.allCases.enumerated()), id: \.element) { i, action in
                 if i > 0 { RowDivider() }
-                GlassRow(title: row.0, detail: row.1) {
-                    HStack(spacing: 4) { ForEach(row.2, id: \.self) { KeyCap(key: $0) } }
+                GlassRow(title: action.title, detail: action.detail) {
+                    ShortcutRecorder(action: action, settings: hotkeys)
                 }
             }
+            RowDivider()
+            GlassRow(title: "Restore the defaults", detail: "⌥Space talk, ⌥Esc stop, ⌥⇧Esc stop everything, ⌥⇧Space notch") {
+                Button("Restore") { hotkeys.reset() }
+                    .buttonStyle(.rich(.zinc, size: .small))
+            }
         }
-        GlassSection(title: "Say it", footer: "Prefix with “Hey Autm” when the wake word is on, or hold ⌥Space.") {
+        GlassSection(title: "Say it", footer: "Prefix with “Hey Autm” when the wake word is on, or hold your Talk shortcut.") {
             GlassRow(title: "“stop” · “stop everything”", detail: "Same as the keys above")
             RowDivider()
             GlassRow(title: "“learn this” … “done”", detail: "Teach a skill by doing it once")

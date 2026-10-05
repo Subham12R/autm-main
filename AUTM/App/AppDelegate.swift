@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusMenu: StatusMenu?
     private lazy var speaker = Speaker(settings: voiceSettings)
     private var watchingGlow: WatchingGlow?
+    private var shortcuts: ShortcutCenter?
     /// A question is being read out; listening for the answer starts when it's done.
     private var speakingPrompt = false
     private var devBoard: NSWindow?
@@ -87,6 +88,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             notch.reveal()
             if !uiOnly { voice.start() }      // ⌥Space only once the notch is live
+            if !uiOnly {
+                let center = ShortcutCenter(state: notch.state, hub: notch.hub)
+                center.start()
+                shortcuts = center
+            }
             bridge.onPrompt = { [weak self] in
                 guard let self, !speakingPrompt else { return }     // starts after the question is read
                 voice.listenForReply()

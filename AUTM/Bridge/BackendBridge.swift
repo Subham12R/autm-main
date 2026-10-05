@@ -47,9 +47,9 @@ final class BackendBridge {
             self.client.send(.permissionStatus(snapshot))
         }
         stopKey.onDown = { [weak self] in self?.stopTask() }
-        stopKey.register(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey))
+        HotkeySettings.shared.bind(stopKey, to: .stop)
         stopAllKey.onDown = { [weak self] in self?.stopTask(all: true) }
-        stopAllKey.register(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey | shiftKey))
+        HotkeySettings.shared.bind(stopAllKey, to: .stopAll)
 
         // dev: connect to a backend started by hand (scripts/dev.sh backend)
         let port = UserDefaults.standard.integer(forKey: "AUTMBackendPort")
