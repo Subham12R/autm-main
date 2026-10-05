@@ -58,7 +58,7 @@ struct SettingsView: View {
             case .voice: "Talking to Autm"
             case .dictionary: "Words Autm should hear right"
             case .snippets: "Short triggers that expand into longer text"
-            case .models: "Reflex decides, Mind writes and reads. Both run on this Mac"
+            case .models: "Reflex decides on this Mac; pick what writes and sees"
             case .skills: "Things you taught Autm by showing it once"
             case .privacy: "What Autm keeps, and how to make it forget"
             case .shortcuts: "Keys that work from any app"
@@ -239,7 +239,7 @@ private struct Detail: View {
                     case .calendar: CalendarPage(hub: hub)
                     case .weather: WeatherPage(hub: hub)
                     case .usage: UsagePage(hub: hub)
-                    case .voice: VoicePage(voice: voice)
+                    case .voice: VoicePage(voice: voice, model: model)
                     case .dictionary: DictionaryPage(voice: voice)
                     case .snippets: SnippetsPage()
                     case .models: ModelsPage(model: model)
@@ -502,6 +502,7 @@ private struct MascotSwatch: View {
 
 private struct VoicePage: View {
     @Bindable var voice: VoiceSettings
+    let model: SettingsModel
 
     var body: some View {
         GlassSection(title: "Listening",
@@ -519,7 +520,8 @@ private struct VoicePage: View {
                 Toggle("", isOn: $voice.paused).toggleStyle(GlassToggleStyle())
             }
         }
-        TalkBackSections(voice: voice)
+        HearingSection(voice: voice, model: model)
+        TalkBackSections(voice: voice, model: model)
         GlassSection(title: "Answering by voice") {
             GlassRow(title: "Approve or deny out loud",
                      detail: "When Autm asks before a risky step, say “approve” or “no”. No wake word needed")
@@ -531,8 +533,16 @@ private struct ModelsPage: View {
     @Bindable var model: SettingsModel
     @State private var confirmRemove = false
 
+    @Bindable private var choices = ModelSettings.shared
+
     var body: some View {
-        GlassSection(title: "On this Mac") {
+        ProviderSection(title: "Writing & chat",
+                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. A cloud model gets your request and recent chat; if it can't be reached, Gemma on this Mac answers.",
+                        area: "writer", choice: $choices.writer, model: model)
+        ProviderSection(title: "Seeing the screen",
+                        footer: "Understands a screenshot of the window in front when you ask about it. A cloud model gets that screenshot and its text.",
+                        area: "eyes", choice: $choices.eyes, model: model)
+        GlassSection(title: "On this Mac", footer: "Reflex always runs here: it decides which tool or button, and every approval stays on this Mac.") {
             if let models = model.info?.models {
                 ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
                     if i > 0 { RowDivider() }

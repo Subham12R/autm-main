@@ -44,6 +44,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             bridge.start()
         }
         settingsModel.send = { [bridge] in bridge.send($0) }
+        settingsModel.request = { [bridge] in await bridge.request($0) }
+        Speaker.synthesize = { [bridge] text, speed in
+            let req = Synthesize(text: text, provider: ModelSettings.shared.voiceProvider(), speed: speed)
+            guard case .audioClip(let a)? = await bridge.request(.synthesize(req), timeout: 30), a.error == nil,
+                  !a.path.isEmpty else { return nil }
+            return URL(fileURLWithPath: a.path)
+        }
+        voice.transcribe = { [bridge] url, engine in
+            let req = Transcribe(path: url.path, provider: ModelSettings.shared.hearingProvider(engine),
+                                 terms: DictionaryStore.shared.terms, language: nil)
+            guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else { return nil }
+            if let e = t.error { FileLog.write("voice", "\(engine.rawValue) failed: \(e)") }
+            return t.error == nil ? t.text : nil
+        }
+        // which models write and see: sent on every (re)connect and whenever Settings changes them
+        bridge.onConnected = { [bridge] in bridge.send(.providerConfig(ModelSettings.shared.config())) }
+        ModelSettings.shared.onChange = { [bridge, notch] in
+            if notch.state.backendConnected { bridge.send(.providerConfig(ModelSettings.shared.config())) }
+        }
         notch.hub.send = uiOnly ? nil : { [bridge] in bridge.send($0) }
         notch.hub.openSettings = { [settingsWindow] in settingsWindow.show() }
         bridge.onWidget = { [hub = notch.hub] in await hub.handle($0) }

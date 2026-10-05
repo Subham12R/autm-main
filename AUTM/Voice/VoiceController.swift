@@ -21,6 +21,10 @@ final class VoiceController {
     private let hotkey = Hotkey()
     private let capture = AudioCapture()
     private let transcriber = makeTranscriber()
+    /// Engines that transcribe the whole utterance (Parakeet, Whisper, cloud) get it recorded here.
+    private var recorder: UtteranceRecorder?
+    /// Send a recorded utterance to the backend's engine; nil if it failed (Apple's text is used then).
+    var transcribe: ((URL, SpeechEngine) async -> String?)?
     private var ready = false
     private var starting: Task<Bool, Never>?
     private var limit: Task<Void, Never>?
@@ -119,10 +123,12 @@ final class VoiceController {
             guard let self else { return }
             Task { @MainActor in self.state.micLevel = level }
         }
+        let rec = settings.hearing.live ? nil : UtteranceRecorder()
+        recorder = rec
         starting = Task { [transcriber, capture, log] in
             do {
                 try await transcriber.start(onText: onText)
-                try capture.start(sink: { transcriber.append($0) }, level: onLevel)
+                try capture.start(sink: { transcriber.append($0); rec?.append($0) }, level: onLevel)
                 return true
             } catch {
                 log.error("couldn't start listening: \(String(describing: error), privacy: .public)")
@@ -149,7 +155,15 @@ final class VoiceController {
             let started = await starting?.value ?? false
             try? await Task.sleep(for: .milliseconds(250))   // people let go on the last syllable
             capture.stop()
-            let text = started ? await transcriber.finish() : ""
+            var text = started ? await transcriber.finish() : ""
+            if let rec = recorder, let url = rec.finish(), started, !tooShort, let transcribe {
+                // your engine's text replaces Apple's live preview (kept if the engine fails)
+                if let better = await transcribe(url, settings.hearing), !better.isEmpty {
+                    FileLog.write("voice", "\(settings.hearing.rawValue): \(better) (apple heard: \(text))")
+                    text = better
+                }
+            }
+            recorder = nil
             complete(text, tooShort: tooShort)
         }
     }

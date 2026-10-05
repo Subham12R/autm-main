@@ -85,7 +85,10 @@ final class VoiceSettings {
 
     /// Which engine turns speech into text (Settings › Voice › Hearing).
     var hearing: SpeechEngine {
-        didSet { UserDefaults.standard.set(hearing.rawValue, forKey: Self.hearingKey) }
+        didSet {
+            UserDefaults.standard.set(hearing.rawValue, forKey: Self.hearingKey)
+            HearingChoice.set(hearing)
+        }
     }
 
     @ObservationIgnored var onChange: (() -> Void)?
@@ -106,5 +109,6 @@ final class VoiceSettings {
         voiceID = d.string(forKey: Self.voiceKey)
         speed = d.object(forKey: Self.speedKey) as? Double ?? 1
         hearing = SpeechEngine(rawValue: d.string(forKey: Self.hearingKey) ?? "") ?? .appleSpeech
+        HearingChoice.set(hearing)
     }
 }

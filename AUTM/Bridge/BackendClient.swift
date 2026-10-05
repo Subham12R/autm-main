@@ -31,10 +31,10 @@ final class BackendClient {
         task = nil
     }
 
-    func send(_ message: Message, replyTo: String? = nil) {
+    func send(_ message: Message, replyTo: String? = nil, id: String = UUID().uuidString) {
         guard let task else { return }
         do {
-            let data = try JSONEncoder().encode(Envelope(message, replyTo: replyTo))
+            let data = try JSONEncoder().encode(Envelope(message, replyTo: replyTo, id: id))
             task.send(.string(String(decoding: data, as: UTF8.self))) { [log] error in
                 guard let error else { return }
                 // hello fails routinely while the backend is still starting; the receive loop retries

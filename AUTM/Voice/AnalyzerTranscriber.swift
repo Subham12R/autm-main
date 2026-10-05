@@ -35,9 +35,23 @@ nonisolated final class AnalyzerTranscriber: Transcriber, @unchecked Sendable {
 
     func start(onText: @escaping @Sendable (String) -> Void) async throws {
         try await prepare()
-        let module = Self.module(lock.withLock { locale })
-        let analyzer = SpeechAnalyzer(modules: [module], options: Self.options)
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
+        let locale = lock.withLock { self.locale }
+        // Apple Dictation honors your Dictionary terms; Apple Speech (the default) doesn't take a vocabulary
+        let dictation = HearingChoice.dictation
+        let speech = dictation ? nil : Self.module(locale)
+        let dict = dictation ? DictationTranscriber(locale: locale, contentHints: [.shortForm], transcriptionOptions: [],
+                                                    reportingOptions: [.volatileResults], attributeOptions: []) : nil
+        let modules: [any SpeechModule] = speech.map { [$0] } ?? dict.map { [$0] } ?? []
+        if let dict, let request = try? await AssetInventory.assetInstallationRequest(supporting: [dict]) {
+            try await request.downloadAndInstall()
+        }
+        let analyzer = SpeechAnalyzer(modules: modules, options: Self.options)
+        if dictation {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = Array(SpeechVocabulary.terms.prefix(100))
+            try? await analyzer.setContext(context)
+        }
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules) else {
             throw VoiceError.noAudioFormat
         }
         try await analyzer.prepareToAnalyze(in: format)
@@ -46,17 +60,20 @@ nonisolated final class AnalyzerTranscriber: Transcriber, @unchecked Sendable {
         let results = Task {
             var finalized = ""
             var volatile = ""
+            func take(_ text: String, final: Bool) {
+                if final {
+                    finalized += text
+                    volatile = ""
+                } else {
+                    volatile = text
+                }
+                onText(Self.clean(finalized + volatile))
+            }
             do {
-                for try await result in module.results {
-                    let text = String(result.text.characters)
-                    Self.log.debug("result final=\(result.isFinal) \(text, privacy: .public)")
-                    if result.isFinal {
-                        finalized += text
-                        volatile = ""
-                    } else {
-                        volatile = text
-                    }
-                    onText(Self.clean(finalized + volatile))
+                if let speech {
+                    for try await r in speech.results { take(String(r.text.characters), final: r.isFinal) }
+                } else if let dict {
+                    for try await r in dict.results { take(String(r.text.characters), final: r.isFinal) }
                 }
             } catch {}
             return Self.clean(finalized + volatile)

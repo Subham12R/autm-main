@@ -111,6 +111,14 @@ Hovering the idle notch opens the hub: a title row level with the hardware notch
 - **Live activities** in the closed notch (`LiveActivity`): charging flash, running timer, meeting within 10 minutes, album art; an equalizer replaces the blob while music plays.
 - **Keyboard**: the panel can take key status only while the hub is open and idle, and only when you click a text field; it gives it back when the pointer leaves or a task starts, so the agent's typing never lands in the notch.
 
+## Models and voices you choose
+
+- **Writing & seeing** (`models/providers.py`): `RemoteWriter` / `RemoteEyes` keep Gemma's interface (`generate`, `generate_json`, `tool_calls`, `look`) on an OpenAI-compatible server (OpenAI, Groq, OpenRouter, Gemini's endpoint, LM Studio, Ollama) or Claude (official `anthropic` SDK, tools as `input_schema`). Local servers are asked not to "think" (`reasoning_effort: none`); a reply emptied by reasoning is asked again. Any failure falls back to Gemma. The app sends `provider_config` on every connect and change; `test_provider` powers the Test buttons.
+- **Hearing** (`voice/stt.py`): Apple Speech (live) and Apple Dictation (live, honors Dictionary terms through `AnalysisContext`) run in the app. For Parakeet, Whisper (mlx-audio) and the cloud engines, the app records the utterance (`UtteranceRecorder`, 16 kHz WAV) next to Apple's live preview and asks the backend (`transcribe`); that text replaces the preview, or the preview stands if the engine fails. Measured: Parakeet TDT v3 ~50 ms per utterance warm.
+- **Talking back** (`voice/tts.py`): Piper (ONNX, CPU, ~70 ms for 3 s of speech warm), Kokoro (mlx-audio), OpenAI, ElevenLabs, Gemini, Cartesia; `synthesize` returns a file the app plays; Apple's voice says it if the engine fails.
+- **Dictionary and Snippets** (`Widgets/DictionaryStore.swift`): corrections run in the app on every transcript (final and live); terms go to engines that take a vocabulary; snippets expand inside anything Autm types (`Actions.type`) and on "insert / paste / type <trigger>".
+- **Logs**: `<data>/logs/autm.log` (backend, 10 MB × 10) and `app.log` (app events, 5 MB × 5); `learn/review.py` reads them.
+
 ## The two models
 
 | | Laya (`laya-mlx`) | Gemma 4 E2B (`mlx-community/gemma-4-e2b-it-4bit`) |

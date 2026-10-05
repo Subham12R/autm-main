@@ -42,3 +42,13 @@ enum SpeechEngine: String, CaseIterable, Identifiable, Codable {
     var supportsTerms: Bool { [.appleDictation, .whisper, .openai, .groq, .gemini, .deepgram].contains(self) }
     var needsKey: Bool { !onDevice }
 }
+
+
+/// The hearing engine, readable off the main thread (the transcribers run there).
+nonisolated enum HearingChoice {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var engine: SpeechEngine = .appleSpeech
+    static var current: SpeechEngine { lock.withLock { engine } }
+    static var dictation: Bool { current == .appleDictation }
+    static func set(_ e: SpeechEngine) { lock.withLock { engine = e } }
+}

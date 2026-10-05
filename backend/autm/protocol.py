@@ -130,6 +130,22 @@ class SettingsActionKind(StrEnum):
     SET_DECISION_LOG = "set_decision_log"
 
 
+class ProviderKind(StrEnum):
+    LOCAL = "local"
+    OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    GROQ = "groq"
+    ELEVENLABS = "elevenlabs"
+    GEMINI = "gemini"
+    DEEPGRAM = "deepgram"
+    CARTESIA = "cartesia"
+    APPLE = "apple"
+    PARAKEET = "parakeet"
+    WHISPER = "whisper"
+    KOKORO = "kokoro"
+    PIPER = "piper"
+
+
 class AppRef(Model):
     bundle_id: str
 
@@ -391,6 +407,62 @@ class ErrorPayload(Model):
     message: str
 
 
+class Provider(Model):
+    """One model choice. The key is held in memory by the backend, never logged or saved."""
+    kind: ProviderKind
+    base_url: str | None = None  # OpenAI-compatible servers: https://api.openai.com/v1, http://localhost:11434/v1 (Ollama)...
+    api_key: str | None = None
+    model: str | None = None
+    voice: str | None = None  # Talk-back voice id
+
+
+class ProviderConfig(Model):
+    """Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Laya always runs on this Mac."""
+    writer: Provider
+    eyes: Provider
+    terms: list[str] | None = None  # Dictionary terms, so writing spells them right
+
+
+class TestProvider(Model):
+    """Settings › Test: reach the provider, list its models."""
+    provider: Provider
+    area: str
+
+
+class ProviderResult(Model):
+    ok: bool
+    message: str
+    models: list[str] | None = None
+    ms: float | None = None  # Round trip
+
+
+class Transcribe(Model):
+    """Speech to text for one utterance (engines that aren't Apple's)."""
+    path: str  # 16 kHz mono WAV, deleted by the backend afterwards
+    provider: Provider
+    terms: list[str] | None = None
+    language: str | None = None
+
+
+class Transcript(Model):
+    text: str
+    ms: float | None = None
+    error: str | None = None
+
+
+class Synthesize(Model):
+    """Talk back with a voice that isn't Apple's."""
+    text: str
+    provider: Provider
+    speed: float | None = None
+
+
+class AudioClip(Model):
+    path: str  # An audio file to play, deleted after a minute
+    ms: float | None = None
+    error: str | None = None
+
+
 class Envelope(Model):
     """Wire envelope: {v, id, reply_to, type, ts, payload}."""
     v: int = PROTOCOL_VERSION
@@ -435,11 +507,18 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "settings_action": SettingsAction,
     "widget_result": WidgetResult,
     "chat": Chat,
+    "provider_config": ProviderConfig,
+    "test_provider": TestProvider,
+    "provider_result": ProviderResult,
+    "transcribe": Transcribe,
+    "transcript": Transcript,
+    "synthesize": Synthesize,
+    "audio_clip": AudioClip,
     "error": ErrorPayload,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'error'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'error'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:
