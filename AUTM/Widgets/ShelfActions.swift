@@ -45,7 +45,21 @@ final class ShelfActions {
     private(set) var lastDone: String?
     @ObservationIgnored private var doneTask: Task<Void, Never>?
 
-    private func finished(_ message: String) {
+    private func fail(_ message: String) {
+        lastError = message
+        ActivityCenter.shared.show(ActivityBanner(symbol: "exclamationmark.triangle.fill", tint: .rose, title: message,
+                                                  subtitle: "Nothing was changed", seconds: 4))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            self?.lastError = nil
+        }
+    }
+
+    private func finished(_ message: String, file: URL? = nil, detail: String = "Saved next to the original") {
+        if let file {                                    // the closed notch says it, with Show in Finder
+            ActivityCenter.shared.show(ActivityBanner(symbol: "checkmark.circle.fill", tint: .blue, title: file.lastPathComponent,
+                                                      subtitle: detail, accessory: .reveal(file), seconds: 4))
+        }
         lastDone = message
         doneTask?.cancel()
         doneTask = Task { [weak self] in
@@ -98,7 +112,12 @@ final class ShelfActions {
             await MainActor.run {
                 guard let self, !Task.isCancelled else { return }
                 self.job = nil
-                if ok { self.shelf.addFile(out); self.finished("Saved \(out.lastPathComponent)") } else { self.lastError = "Couldn't make the zip" }
+                if ok {
+                    self.shelf.addFile(out)
+                    self.finished("Saved \(out.lastPathComponent)", file: out, detail: "Zipped · next to the original")
+                } else {
+                    self.fail("Couldn't make the zip")
+                }
             }
         }
     }
@@ -132,9 +151,10 @@ final class ShelfActions {
                 guard let self else { return }
                 self.job = nil
                 for url in made { self.shelf.addFile(url) }
-                if made.isEmpty && !Task.isCancelled { self.lastError = "Couldn't convert to \(format.rawValue)" }
-                if !made.isEmpty {
-                    self.finished(made.count == 1 ? "Saved \(made[0].lastPathComponent)" : "Saved \(made.count) \(format.rawValue) files")
+                if made.isEmpty && !Task.isCancelled { self.fail("Couldn't convert to \(format.rawValue)") }
+                if let first = made.first {
+                    self.finished(made.count == 1 ? "Saved \(first.lastPathComponent)" : "Saved \(made.count) \(format.rawValue) files",
+                                  file: first, detail: made.count == 1 ? "Converted to \(format.rawValue)" : "\(made.count) files converted to \(format.rawValue)")
                 }
             }
         }

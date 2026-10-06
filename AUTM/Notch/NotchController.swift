@@ -136,7 +136,10 @@ final class NotchController {
                           width: size.width, height: size.height + below)
             .insetBy(dx: -Theme.hoverTolerance, dy: -Theme.hoverTolerance)   // also covers the top pixel row
 
-        let inside = rect.contains(m)
+        var inside = rect.contains(m)
+        if state.hoverSuppressed {                         // after a drop: closed until the pointer leaves
+            if inside && !state.fileDrag { inside = false } else { state.hoverSuppressed = false }
+        }
         guard inside != state.hovering else { return }
         state.hovering = inside
         panel.ignoresMouseEvents = !inside   // a peek alone never eats clicks

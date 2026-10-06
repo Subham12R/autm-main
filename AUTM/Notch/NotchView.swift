@@ -105,6 +105,16 @@ struct NotchView: View {
                 } else if let task = state.task {
                     WorkGlyph(task: task)
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                } else if let job = hub.shelfActions.job {
+                    HStack(spacing: 4) {                                // zip / convert running: its progress
+                        JobRing(progress: job.progress).frame(width: 13, height: 13)
+                        if let p = job.progress {
+                            Text("\(Int(p * 100))%").font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Color(red: 0.4, green: 0.65, blue: 1.0))
+                        }
+                    }
+                    .fixedSize()
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 } else if ScreenRecorder.shared.isActive {
                     RecordingWing(recorder: ScreenRecorder.shared)         // a red dot and the time
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -135,7 +145,13 @@ struct NotchView: View {
     @ViewBuilder private var leadingWing: some View {
         let live = hub.settings.liveActivities && !state.learning && !state.isVoiceActive && state.task == nil
         ZStack {
-            if live, let call = ActivityCenter.shared.call {
+            if let job = hub.shelfActions.job {
+                Image(systemName: job.title.hasPrefix("Compress") ? "doc.zipper" : "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Color(red: 0.4, green: 0.65, blue: 1.0))
+                    .help("\(job.title) · \(job.detail)")
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            } else if live, let call = ActivityCenter.shared.call {
                 CallWing(since: call.since)
                     .transition(.opacity.combined(with: .scale(scale: 0.85)))
             } else if live, hub.music.playing, !NoticeWing.showing(hub.notices), let art = hub.music.artwork {
@@ -149,6 +165,7 @@ struct NotchView: View {
             }
         }
         .animation(Theme.textSwap, value: ActivityCenter.shared.call?.app)
+        .animation(Theme.textSwap, value: hub.shelfActions.job == nil)
         .animation(Theme.textSwap, value: hub.music.playing)
     }
 

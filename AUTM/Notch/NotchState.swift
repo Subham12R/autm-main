@@ -33,6 +33,16 @@ final class NotchState {
     /// Something from another app is being dragged over the notch: the Shelf shows its drop zones
     /// (and the notch stays open) until the mouse is let go.
     var fileDrag = false
+    /// Just dropped something: the notch closes and stays closed under the pointer until it leaves.
+    var hoverSuppressed = false
+
+    /// A drop landed on the Shelf's zones: close up and let the closed notch show how it goes.
+    func closeAfterDrop() {
+        fileDrag = false
+        hubShown = false
+        hoverSuppressed = true
+        hovering = false
+    }
     /// Editing Home's cards (stays open until ✕ or ✓).
     var editingHome = false
     /// Pin button in the hub header: stays open until unpinned.

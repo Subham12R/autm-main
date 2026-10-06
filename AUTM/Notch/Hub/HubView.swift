@@ -68,18 +68,19 @@ struct HubView: View {
                 .transition(.opacity)
             Spacer()
             if state.tab == .home && !state.editingHome {
-                HubIconButton(symbol: "square.and.pencil", size: 11.5) { state.editingHome = true }
+                HeaderButton(symbol: "slider.horizontal.3") { state.editingHome = true }
                     .help("Choose the cards on Home")
             }
-            HubIconButton(symbol: "gearshape", size: 11.5) { hub.openSettings?() }
+            HeaderButton(symbol: "gearshape") { hub.openSettings?() }
                 .help("Settings")
-            HubIconButton(symbol: state.hubPinned ? "pin.fill" : "pin", size: 11.5, filled: state.hubPinned) {
+            HeaderButton(symbol: state.hubPinned ? "pin.fill" : "pin", on: state.hubPinned) {
                 state.hubPinned.toggle()
             }
             .help(state.hubPinned ? "Unpin" : "Keep open")
         }
         .padding(.leading, Self.inset)
-        .padding(.trailing, Self.inset - 8)          // icon buttons carry their own padding
+        .padding(.trailing, Self.inset - 8)
+        .buttonStyle(.plain)          // icon buttons carry their own padding
     }
 
     @ViewBuilder private var widget: some View {
@@ -128,6 +129,32 @@ private struct LayaLine: View {
         .padding(.horizontal, 10)
         .frame(height: 26)
         .glassCard(radius: 9)
+    }
+}
+
+/// The header's round buttons: one size, one weight, centred on the same line, so different glyphs
+/// (sliders, gear, pin) sit level with each other.
+private struct HeaderButton: View {
+    let symbol: String
+    var on = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.semibold)
+                .frame(width: 14, height: 14)                     // every glyph fits the same box
+                .foregroundStyle(.white.opacity(hovering || on ? 0.95 : 0.55))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(.white.opacity(on ? 0.14 : hovering ? 0.08 : 0)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.15), value: hovering)
     }
 }
 

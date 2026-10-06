@@ -16,19 +16,18 @@ struct ShelfWidget: View {
     var body: some View {
         ZStack {
             if state.fileDrag, let actions {
-                DropZones(shelf: shelf, actions: actions) { state.fileDrag = false }
+                DropZones(shelf: shelf, actions: actions) { state.closeAfterDrop() }
                     .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else {
                 content
                     .transition(.opacity)
             }
-            if let job = actions?.job {
-                JobPill(job: job) { actions?.cancel() }
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
-            }
         }
         .overlay(alignment: .top) {
-            if let message = actions?.lastDone ?? actions?.lastError {
+            if let job = actions?.job {
+                JobChip(job: job) { actions?.cancel() }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let message = actions?.lastDone ?? actions?.lastError {
                 Label(message, systemImage: actions?.lastDone != nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
@@ -40,6 +39,7 @@ struct ShelfWidget: View {
             }
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.lastDone)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.job == nil)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.fileDrag)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.job)
         .onChange(of: shelf.items.map(\.id)) { _, ids in selected.formIntersection(ids) }
@@ -355,10 +355,21 @@ private struct DropZones: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Zone(symbol: "tray.and.arrow.down.fill", title: "Keep", detail: "On the shelf") { shelf.add($0); done() }
+            Zone(symbol: "tray.and.arrow.down.fill", title: "Keep", detail: "On the shelf") { providers in
+                shelf.add(providers)
+                done()
+                ActivityCenter.shared.show(ActivityBanner(symbol: "tray.and.arrow.down.fill", tint: .blue,
+                                                          title: providers.count == 1 ? "On the Shelf" : "\(providers.count) things on the Shelf",
+                                                          subtitle: "Drag it out whenever you need it", seconds: 2.5))
+            }
             Zone(symbol: "dot.radiowaves.left.and.right", title: "AirDrop", detail: "To a nearby device") { providers in
                 done()
-                Self.urls(providers) { ShelfStore.airDrop($0) }
+                Self.urls(providers) { urls in
+                    ActivityCenter.shared.show(ActivityBanner(symbol: "dot.radiowaves.left.and.right", tint: .blue,
+                                                              title: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files",
+                                                              subtitle: "AirDrop: pick a device", seconds: 2.5))
+                    ShelfStore.airDrop(urls)
+                }
             }
             Zone(symbol: "doc.zipper", title: "Zip", detail: "Next to the original") { providers in
                 done()
@@ -421,37 +432,46 @@ private struct DropZones: View {
     }
 }
 
-/// "Converting to JPEG · Lyre.png" with its progress ring and Cancel.
-private struct JobPill: View {
+/// "Converting to JPEG · Lyre.png" as a small chip: a progress ring, the words, and ✕ to cancel.
+private struct JobChip: View {
     let job: ShelfActions.Job
     let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            JobRing(progress: job.progress).frame(width: 16, height: 16)
+            Text(job.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            Text(job.detail).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted).lineLimit(1)
+            Button(action: cancel) {
+                Image(systemName: "xmark").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 18, height: 18).background(Circle().fill(.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .help("Cancel")
+        }
+        .padding(.leading, 10).padding(.trailing, 5)
+        .frame(height: 28)
+        .background(Capsule().fill(Color(white: 0.14)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+    }
+}
+
+/// A job's progress: a ring that fills, or spins while it can't tell.
+struct JobRing: View {
+    let progress: Double?
+    var tint = Color(red: 0.3, green: 0.6, blue: 1.0)
     @State private var spin = false
 
     var body: some View {
-        HStack(spacing: 16) {
-            ZStack {
-                Circle().stroke(.white.opacity(0.12), lineWidth: 5)
-                Circle().trim(from: 0, to: job.progress.map { max(0.04, $0) } ?? 0.3)
-                    .stroke(Color(red: 0.25, green: 0.55, blue: 1.0), style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .rotationEffect(.degrees(job.progress == nil ? (spin ? 270 : -90) : -90))
-                    .animation(job.progress == nil ? .linear(duration: 1).repeatForever(autoreverses: false) : .smooth, value: spin)
-            }
-            .frame(width: 52, height: 52)
-            .onAppear { spin = true }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(job.title).font(.system(size: 17, weight: .bold)).foregroundStyle(.white)
-                Text(job.detail).font(.system(size: 13, weight: .medium)).foregroundStyle(Glass.muted).lineLimit(1)
-            }
-            Spacer()
-            Button(action: cancel) {
-                Text("Cancel").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                    .padding(.horizontal, 18).frame(height: 36)
-                    .background(Capsule().fill(.white.opacity(0.12)))
-            }
-            .buttonStyle(PressableStyle())
+        ZStack {
+            Circle().stroke(.white.opacity(0.15), lineWidth: 2.5)
+            Circle().trim(from: 0, to: progress.map { max(0.05, $0) } ?? 0.3)
+                .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(progress == nil ? (spin ? 270 : -90) : -90))
+                .animation(progress == nil ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .smooth, value: spin)
+                .animation(.smooth, value: progress)
         }
-        .padding(.horizontal, 22)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black.opacity(0.88)))
+        .onAppear { spin = true }
     }
 }
