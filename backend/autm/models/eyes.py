@@ -49,6 +49,26 @@ class GemmaEyes:
         log.info("eyes answered in %.1fs", time.perf_counter() - t)
         return clean_reply(text)
 
+    async def see(self, image: str, system: str, prompt: str, max_tokens: int = 300) -> str:
+        """Any prompt about a screenshot (Autopilot's turns): `system` and `prompt` go in as one user turn."""
+        if not self.loaded:
+            await self.worker.run(self._load_sync)
+            if self._reaper is None or self._reaper.done():
+                self._reaper = asyncio.create_task(self._reap_when_idle())
+        self._last_used = time.monotonic()
+        text = await self.worker.run(self._see_sync, image, f"{system}\n\n{prompt}", max_tokens)
+        self._last_used = time.monotonic()
+        return text
+
+    def _see_sync(self, image: str, prompt: str, max_tokens: int) -> str:
+        from mlx_vlm import generate
+        from mlx_vlm.prompt_utils import apply_chat_template
+
+        rendered = apply_chat_template(self.processor, self.model.config, prompt, num_images=1)
+        out = generate(self.model, self.processor, rendered, [image], max_tokens=max_tokens, verbose=False,
+                       temperature=0.0)
+        return getattr(out, "text", str(out))
+
     def _load_sync(self) -> None:
         import warnings
 

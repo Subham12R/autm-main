@@ -177,6 +177,8 @@ final class BackendBridge {
             feed.peek(1.5)
         case .taskProgress(let p):
             feed.progress(activity: p.activity, bundleID: p.app?.bundleId)
+        case .taskSteps(let s):
+            feed.steps(s.steps)
         case .taskFinished(let f):
             state.pendingConfirm?.resolve(false)
             state.pendingAsk?.resolve("", .text)

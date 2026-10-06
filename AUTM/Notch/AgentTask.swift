@@ -12,6 +12,8 @@ struct AgentTask {
     var app: TargetApp?
     var activity: String?
     var phase: Phase = .working
+    /// Autopilot's checklist (multi-step tasks): what it did, what it's doing now.
+    var steps: [TaskStep] = []
 }
 
 /// One line in Ask Autm.

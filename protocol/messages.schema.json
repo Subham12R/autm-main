@@ -68,6 +68,11 @@
       "payload": "TaskFinished"
     },
     {
+      "type": "task_steps",
+      "from": "python",
+      "payload": "TaskSteps"
+    },
+    {
       "type": "get_tree",
       "from": "python",
       "payload": "GetTree"
@@ -299,6 +304,7 @@
       "enum": [
         "idle",
         "listening",
+        "speaking",
         "thinking",
         "wink",
         "happy",
@@ -381,7 +387,8 @@
         "prompter",
         "clipboard",
         "volume",
-        "brightness"
+        "brightness",
+        "notices"
       ]
     },
     "WidgetActionKind": {
@@ -797,6 +804,13 @@
         "path": {
           "type": "string",
           "description": "Temp PNG, deleted after the step"
+        },
+        "frame": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "What was captured, in global screen points (x, y, w, h; top-left origin), so image pixels map back to points"
         }
       }
     },
@@ -1139,7 +1153,10 @@
         "remove_gemma",
         "set_decision_log",
         "set_auto_practice",
-        "practice"
+        "practice",
+        "set_autopilot",
+        "set_autopilot_driver",
+        "install_skill"
       ]
     },
     "SettingsAction": {
@@ -1154,7 +1171,7 @@
         },
         "name": {
           "type": "string",
-          "description": "delete_skill: the skill's name"
+          "description": "delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp"
         },
         "value": {
           "type": "boolean",
@@ -1259,6 +1276,24 @@
         "auto_practice": {
           "type": "boolean",
           "description": "Practice (train) right after teaching a skill; off = only when you ask"
+        },
+        "store": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoreItem"
+          }
+        },
+        "autopilot": {
+          "type": "boolean",
+          "description": "Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility"
+        },
+        "autopilot_driver": {
+          "type": "string",
+          "description": "autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)"
+        },
+        "autopilot_mcp": {
+          "type": "string",
+          "description": "computer-use-mcp status: ready, or what's missing"
         }
       }
     },
@@ -1491,6 +1526,104 @@
         "app": {
           "type": "string",
           "description": "the app it goes into, for tone"
+        }
+      }
+    },
+    "TaskStepState": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "active",
+        "done",
+        "failed"
+      ]
+    },
+    "TaskStep": {
+      "type": "object",
+      "required": [
+        "text",
+        "state"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "One step, past tense once done, <= 60 chars"
+        },
+        "state": {
+          "$ref": "#/$defs/TaskStepState"
+        }
+      }
+    },
+    "TaskSteps": {
+      "type": "object",
+      "description": "Autopilot's checklist for a multi-step task (newest last); the notch shows it under the headline.",
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskStep"
+          }
+        },
+        "goal": {
+          "type": "string",
+          "description": "What it's working toward, short"
+        }
+      }
+    },
+    "StoreItem": {
+      "type": "object",
+      "description": "A ready-made workflow in the Skill Store.",
+      "required": [
+        "id",
+        "name",
+        "description",
+        "category",
+        "kind",
+        "triggers",
+        "installed"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "routine (spoken steps, run in order) | goal (Autopilot works toward it on screen)"
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "apps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Apps or sites it uses"
+        },
+        "symbol": {
+          "type": "string",
+          "description": "SF Symbol"
+        },
+        "author": {
+          "type": "string"
+        },
+        "installed": {
+          "type": "boolean"
         }
       }
     }

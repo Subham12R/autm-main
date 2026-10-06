@@ -5,11 +5,17 @@ import SwiftUI
 struct MusicWidget: View {
     let store: NowPlayingStore
     let settings: HubSettings
+    var output: AudioOutputStore? = nil
+    @State private var panel: Panel = .lyrics
+    /// The lyrics panel: on by default when the song has lyrics, or when you asked for it.
+    @State private var showLyrics = true
+
+    enum Panel { case lyrics, queue, output }
 
     var body: some View {
         if let t = store.track {
             let accent = settings.artworkTint ? store.accent : .white
-            HStack(alignment: .center, spacing: 26) {
+            HStack(alignment: .center, spacing: 22) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .center, spacing: 14) {
                         BadgedArtwork(store: store, size: 86)
@@ -30,33 +36,219 @@ struct MusicWidget: View {
                         }
                     }
                     Scrubber(store: store, duration: t.duration, tint: accent)
+                    // queue · favourite | back · play · forward | shuffle · repeat · output
                     HStack(spacing: 0) {
-                        Toggled(symbol: "shuffle", on: store.shuffle, tint: accent) { store.toggleShuffle() }
-                        Spacer()
+                        Toggled(symbol: "list.bullet", on: panel == .queue, tint: accent) { flip(.queue) }
+                            .help("Playing Next")
+                        Toggled(symbol: "quote.bubble", on: panel == .lyrics && showLyrics, tint: accent) {
+                            if panel == .lyrics && sidePanel { showLyrics = false; askedForLyrics = false }
+                            else { panel = .lyrics; showLyrics = true; askedForLyrics = true }
+                        }
+                        .help("Lyrics")
+                        if store.canFavorite {
+                            Toggled(symbol: store.favorited ? "star.fill" : "star", on: store.favorited, tint: accent) {
+                                store.toggleFavorite()
+                            }
+                            .help(store.favorited ? "Remove from Favourites" : "Favourite")
+                        }
+                        Spacer(minLength: 4)
                         HubIconButton(symbol: "backward.fill", size: 15, tint: .white) { store.previous() }
-                        Spacer()
+                        Spacer(minLength: 4)
                         PlayButton(store: store, size: 40, tint: accent)
-                        Spacer()
+                        Spacer(minLength: 4)
                         HubIconButton(symbol: "forward.fill", size: 15, tint: .white) { store.next() }
-                        Spacer()
+                        Spacer(minLength: 4)
+                        Toggled(symbol: "shuffle", on: store.shuffle, tint: accent) { store.toggleShuffle() }
                         Toggled(symbol: "repeat", on: store.looping, tint: accent) { store.toggleRepeat() }
+                        if output != nil {
+                            Toggled(symbol: "airplayaudio", on: panel == .output, tint: accent) { flip(.output) }
+                                .help("Play on…")
+                        }
                     }
                 }
-                .frame(width: 270)
-                Group {
-                    if !store.lyrics.isEmpty {
-                        LyricsPanel(store: store, tint: accent)
-                    } else {
-                        JumpIn()
+                .frame(maxWidth: sidePanel ? 300 : .infinity)
+                if sidePanel {
+                    Group {
+                        switch panel {
+                        case .queue: QueuePanel(store: store, tint: accent)
+                        case .output: if let output { OutputPanel(store: output, tint: accent) }
+                        case .lyrics:
+                            if !store.lyrics.isEmpty {
+                                LyricsPanel(store: store, tint: accent)
+                            } else {
+                                NoLyrics(store: store, tint: accent)
+                            }
+                        }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
+                    .id(panel)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             .frame(maxHeight: .infinity)
             .animation(.easeInOut(duration: 0.5), value: store.palette)
             .animation(Theme.textSwap, value: store.track)
+            .animation(.spring(response: 0.32, dampingFraction: 0.85), value: panel)
         } else {
             JumpIn(title: "Nothing playing")
+        }
+    }
+
+    /// Lyrics, Up Next or outputs beside the player; with none of them the player spreads out.
+    private var sidePanel: Bool {
+        panel != .lyrics || (showLyrics && (!store.lyrics.isEmpty || askedForLyrics))
+    }
+    /// You pressed Lyrics for a song that has none found: show why, and other versions.
+    @State private var askedForLyrics = false
+
+    private func flip(_ p: Panel) {
+        panel = panel == p ? .lyrics : p
+        if panel == .queue { store.loadQueue() }
+        if panel == .output { output?.refresh() }
+    }
+}
+
+/// No lyrics matched this song: say so, and offer other versions with the same title to pick from.
+private struct NoLyrics: View {
+    let store: NowPlayingStore
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("LYRICS").font(.system(size: 10, weight: .bold)).tracking(0.8).foregroundStyle(Glass.faint)
+            if store.lyricsLoading {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking for lyrics…") }
+                    .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Glass.muted)
+            } else {
+                Text("No lyrics for this version yet")
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                Text(store.lyricCandidates.isEmpty ? "LRCLIB doesn't have this recording." : "Same title, other versions. Pick one:")
+                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(store.lyricCandidates) { c in
+                            Button { store.useLyrics(c) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: c.synced ? "text.line.first.and.arrowtriangle.forward" : "text.alignleft")
+                                        .font(.system(size: 11, weight: .semibold)).foregroundStyle(tint).frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        Text(c.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                                        Text("\(c.artist) · \(Int(c.duration) / 60):\(String(format: "%02d", Int(c.duration) % 60))\(c.synced ? " · synced" : "")")
+                                            .font(.system(size: 10.5)).foregroundStyle(Glass.muted).lineLimit(1)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 8).frame(height: 34)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.06)))
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressableStyle())
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { if store.lyricCandidates.isEmpty { store.searchLyricVersions() } }
+    }
+}
+
+/// Playing Next: the rest of the playlist; click one to play it now.
+private struct QueuePanel: View {
+    let store: NowPlayingStore
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("PLAYING NEXT")
+                .font(.system(size: 10, weight: .bold)).tracking(0.8).foregroundStyle(Glass.faint)
+            if !store.hasQueue {
+                Text("Spotify doesn't share its queue with other apps. Music's Up Next shows here.")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Glass.muted)
+            } else if store.upNext.isEmpty {
+                Text("Nothing after this song").font(.system(size: 12, weight: .medium)).foregroundStyle(Glass.muted)
+            }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(store.upNext) { item in
+                        Button { store.play(item) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
+                                    .frame(width: 30, height: 30)
+                                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white.opacity(0.08)))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                                    Text(item.artist).font(.system(size: 11, weight: .medium)).foregroundStyle(Glass.muted).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                Image(systemName: "play.fill").font(.system(size: 9)).foregroundStyle(Glass.faint)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .help("Play now")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where the sound plays: this Mac's outputs, and Music's AirPlay speakers with their own volume.
+private struct OutputPanel: View {
+    let store: AudioOutputStore
+    let tint: Color
+
+    var body: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("PLAY ON")
+                    .font(.system(size: 10, weight: .bold)).tracking(0.8).foregroundStyle(Glass.faint)
+                ForEach(store.devices) { d in
+                    Button { store.select(d) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: d.symbol).font(.system(size: 13, weight: .semibold)).frame(width: 22)
+                            Text(d.name).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if d.id == store.current {
+                                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(tint)
+                            }
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).frame(height: 30)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(.white.opacity(d.id == store.current ? 0.12 : 0.05)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+                if !store.speakers.isEmpty {
+                    Text("AIRPLAY (MUSIC)")
+                        .font(.system(size: 10, weight: .bold)).tracking(0.8).foregroundStyle(Glass.faint)
+                        .padding(.top, 6)
+                    ForEach(store.speakers) { sp in
+                        HStack(spacing: 8) {
+                            Button { store.toggle(sp) } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: sp.selected ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(sp.selected ? tint : Glass.faint)
+                                    Text(sp.name).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            Spacer(minLength: 0)
+                            if sp.selected {
+                                CircleButton(symbol: "minus", size: 24) { store.nudge(sp, by: -10) }
+                                Text("\(sp.volume)").font(.system(size: 11, weight: .bold).monospacedDigit())
+                                    .foregroundStyle(Glass.muted).frame(width: 24)
+                                CircleButton(symbol: "plus", size: 24) { store.nudge(sp, by: 10) }
+                            }
+                        }
+                        .padding(.horizontal, 10).frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(.white.opacity(0.05)))
+                    }
+                }
+            }
         }
     }
 }

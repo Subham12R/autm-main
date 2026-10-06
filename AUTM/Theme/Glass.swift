@@ -3,8 +3,9 @@ import SwiftUI
 /// Shared dark-glass tokens (Settings and the notch hub): dark glass, spell.sh-style depth (vertical gradients,
 /// a lit 1px top edge, soft shadows, engraved text), tight tracking, no hard borders.
 enum Glass {
-    static let accent = Color(red: 0.063, green: 0.725, blue: 0.506)        // emerald-500
-    static let accentDeep = Color(red: 0.020, green: 0.588, blue: 0.412)    // emerald-600
+    /// The accent chosen in Settings › Appearance (emerald by default).
+    static var accent: Color { Appearance.shared.accent.color }
+    static var accentDeep: Color { Appearance.shared.accent.color.blend(.black, 0.2) }
     static let text = Color.white.opacity(0.92)
     static let muted = Color.white.opacity(0.52)
     static let faint = Color.white.opacity(0.32)

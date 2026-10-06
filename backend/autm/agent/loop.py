@@ -10,7 +10,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
+import signal
 from typing import Any
 
 from ..actor import intent as intents
@@ -27,7 +29,7 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
-from . import planner
+from . import autopilot, mcp_client, planner
 from .conversation import Conversation
 from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
@@ -36,6 +38,7 @@ from .apps import notch
 from ..tools import registry as tool_registry
 from ..tools import select as tool_select
 from ..tools.spec import ArgError, Tool
+from ..tools.domains import browser as browser_tools
 from ..tools.domains import page as page_tools
 from ..tools.domains import web as web_tools
 from .policy import Verdict
@@ -107,7 +110,7 @@ WHOLE_FLOW_TOOLS = {"sheets.create", "sheets.fill", "docs.write", "gmail.draft",
 
 # a long voice request that asks something of Autm ("so maybe you can remove the event…") is a request
 _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i want you to|i need you to|for me|"
-                        r"maybe you can|you can|help me|let'?s)\b|^(?:write|open|turn|set|add|remove|delete|play|"
+                        r"maybe you can|you can|help me|let'?s)\b|^(?:(?:in|on) (?:the |my )?[\w ]{1,25}?,?\s+)?(?:write|open|turn|set|add|remove|delete|play|"
                         r"show|find|start|stop|move|make|create|search|send|message|close|put|take)\b", re.I)
 
 
@@ -117,6 +120,15 @@ _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i wan
 # Browser keys (back, close tab...) only make sense with a browser in front: _in_browser picks them.
 LAYA_TOOLS = [t for t in tool_registry.TOOLS
               if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer", "browser")]
+
+
+async def _app_processes(name: str) -> list[int]:
+    """Processes running from inside /Applications/<name>.app (helpers left behind after the app closes)."""
+    proc = await asyncio.create_subprocess_exec("/usr/bin/pgrep", "-if", f"/{re.escape(name)}[^/]*\\.app/",
+                                                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await proc.communicate()
+    own = os.getpid()
+    return [int(p) for p in out.split() if p.isdigit() and int(p) != own]
 
 
 class AgentFailure(Exception):
@@ -147,6 +159,7 @@ class AgentLoop:
         self.spoken = False                       # the summary is an answer to read aloud
         self.notch_ref: str | None = None         # decision-log id of this task's notch pick
         self.denied = False                       # you said no to an approval in this task
+        self._budget: Any = None                  # the task's time limit (Autopilot extends it)
 
     def actor(self) -> Actor:
         return Actor(self.control, self.laya, self.text, decisions=self.decisions, ask=self._ask,
@@ -185,9 +198,12 @@ class AgentLoop:
                 summary = await handler(args, prefetch)
             else:
                 try:
-                    summary = await asyncio.wait_for(handler(args, prefetch), policy.TASK_TIMEOUT)
+                    async with asyncio.timeout(policy.TASK_TIMEOUT) as self._budget:
+                        summary = await handler(args, prefetch)
                 except TimeoutError:
                     raise AgentFailure("That took too long, so I stopped")
+                finally:
+                    self._budget = None
             ok = True
         except asyncio.CancelledError:
             summary = "Stopped"
@@ -225,8 +241,12 @@ class AgentLoop:
             return "train", {}
         if teach.is_rollback(self.task):
             return "rollback", {}
+        if (r := teach.routine(self.task)) is not None:    # "when I say start dev, open Cursor and …"
+            return "routine", {"trigger": r[0], "steps": r[1]}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
+        if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
+            return "autopilot", {"goal": autopilot.wants(self.task)}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
             return "chain", {"parts": parts}
         self._prefetch = prefetch
@@ -234,8 +254,13 @@ class AgentLoop:
             return "tool", self._tool_args(pick)
         if pick := tool_select.by_rule(self.task):          # a tool's exact phrase ("show my calendar")
             return "tool", self._tool_args(pick)
+        scoped, where = browser_tools.scoped(self.task)      # "in YouTube, play a video of C Bum"
+        if where and (pick := tool_select.by_rule(scoped)) and pick.tool.domain in ("youtube", "web", "browser", "tabs", "page", "media"):
+            return "tool", self._tool_args(pick)
         if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
             return "look", {}
+        if (goal := autopilot.wants(self.task)) and self._autopilot_on():   # "book an uber to …", "order … on amazon"
+            return "autopilot", {"goal": goal}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
             return m.skill, m.args
         if pick := await self._adapter_for(prefetch):        # the app's own scripting beats clicking
@@ -306,8 +331,12 @@ class AgentLoop:
 
     async def _in_browser(self) -> tool_select.Pick | None:
         """With a browser in front, short requests about the page act on it: a result ("play the first
-        song", "play it"), a browser key (back, reload, close tab, scroll), or a search in that browser."""
-        t = self.task
+        song", "play it"), a browser key (back, reload, close tab, scroll), or a search in that browser.
+        Saying where ("in YouTube, play the second video", "in the tab you opened in Dia") brings that
+        browser to the front first."""
+        t, named = browser_tools.scoped(self.task)
+        if not named and re.search(r"\b(?:youtube|shorts|shots|videos?)\b", t, re.I) and page_tools.PAGE_REF.search(t):
+            named = True                                      # "play the first YouTube shorts"
         words = len(t.split())
         cmd = page_tools.browser_command(t) if words <= 6 else None
         ref = words <= 10 and (page_tools.PAGE_REF.search(t) or page_tools.PLAY_IT.match(t))
@@ -328,7 +357,11 @@ class AgentLoop:
             except Exception:
                 return None
         if front not in web_tools.BROWSERS:
-            return None
+            if not named or here or not (bid := await browser_tools.running_browser()):
+                return None
+            await osa.run(f"tell application id {osa.quote(bid)} to activate")
+            await asyncio.sleep(0.35)
+            self._prefetch = None                             # the tree we fetched was the other app's
         if cmd:
             return tool_select.Pick(tool_registry.BY_NAME[cmd[0]], None, "rule", 1.0)
         if ref:
@@ -397,6 +430,10 @@ class AgentLoop:
                 try:
                     done.append(await getattr(self, f"_do_{skill}")(sub, prefetch))
                 except (AgentFailure, ActorFailure) as e:
+                    if self._can_autopilot(e):              # a step didn't work: Autopilot picks it up from here
+                        log.info("chain step %r failed (%s); Autopilot takes over", self.task, e)
+                        self.task = whole
+                        return await self._autopilot(whole, done=[d for d in done if d])
                     raise AgentFailure(". ".join([*done, f"Then: {e}"])[:240] if done else str(e))
         finally:
             self.task = whole
@@ -595,6 +632,9 @@ class AgentLoop:
                 cmd, why = await self.gemma.command(self.task)
         if not cmd:
             raise AgentFailure(why or "That's not something I can do from the terminal")
+        # ending processes only when you said to: "mute the browser" once became `killall -9 Safari`
+        if re.search(r"\b(?:killall|pkill|kill)\b", cmd) and not re.search(r"\b(?:kill|quit|close|stop|end|force)\b", self.task, re.I):
+            raise AgentFailure("That would have closed an app, which isn't what you asked, so I didn't run it")
         check = policy.check_command(cmd)
         log.info("command %r -> %s (%s)", cmd, check.verdict, check.reason)
         if check.verdict is Verdict.BLOCK:
@@ -708,8 +748,45 @@ class AgentLoop:
         name = await jobs.rollback(self.laya)
         return "Back to my original skills" if name == "base" else f"Back to {name}"
 
+    async def _do_routine(self, args: dict, _prefetch) -> str:
+        """Save a spoken routine: its steps are requests, run in order like a chain when you say it."""
+        trigger, said = args["trigger"], args["steps"]
+        parts = [p for p in tool_select.clauses(said) if p.strip()] or \
+            [p for p in re.split(r",\s*(?:and\s+)?|\s+and then\s+|\s+then\s+", said) if p.strip()]
+        # "open Cursor, my terminal and Spotify": a list after one verb is one step per item
+        steps: list[str] = []
+        for p in parts:
+            p = re.sub(r"^(?:you\s+(?:will|should|can)\s+|and\s+|then\s+)", "", p.strip(), flags=re.I)
+            m = re.match(r"^(open|launch|start|close|quit)\s+(.+)$", p, re.I)
+            items = re.split(r",\s*|\s+and\s+", m.group(2)) if m else []
+            if m and len(items) > 1 and all(self.apps.find(i) for i in items):
+                steps += [f"{m.group(1)} {i.strip()}" for i in items]
+            elif steps and not tool_select.instruction(rules.clean(p) or p) and self.apps.find(p):
+                steps.append(f"{steps[-1].split()[0]} {p}")      # "open Cursor, my terminal": the verb carries over
+            else:
+                steps.append(p)
+        if not steps:
+            raise AgentFailure("What should happen when you say it?")
+        wf = workflows.Workflow(name=trigger, description=f"When you say “{trigger}”: {said}"[:200], triggers=[trigger],
+                                steps=[workflows.WStep(kind="request", app="", say=s) for s in steps])
+        self.skills.save(wf)
+        return f"Saved “{trigger}”: {len(steps)} step{'s' if len(steps) != 1 else ''}. Say “{trigger}” to run it"
+
     async def _do_workflow(self, args: dict, _prefetch) -> str:
         wf: workflows.Workflow = args["workflow"]
+        params = dict(args.get("params") or {})
+        fill = lambda text: re.sub(r"\{(\w+)\}", lambda m: params.get(m.group(1), m.group(0)), text)   # noqa: E731
+        if wf.steps and all(s.kind == "goal" for s in wf.steps):      # a Skill Store goal: Autopilot does it
+            for name, what in wf.params.items():
+                if not params.get(name):
+                    answer = await self._ask(f"{what[:1].upper()}{what[1:]}?"[:80])
+                    if not answer:
+                        raise AgentFailure("Okay, never mind")
+                    params[name] = answer
+            await self._progress(f"Running {wf.name}"[:40])
+            return await self._autopilot(" Then: ".join(fill(s.say) for s in wf.steps), title=wf.name)
+        if wf.steps and all(s.kind == "request" for s in wf.steps):   # a spoken routine: each step is a request
+            return await self._do_chain({"parts": [fill(s.say) for s in wf.steps]}, _prefetch)
         await self._progress(f"Running {wf.name}"[:40], wf.app)
         return await workflows.run(wf, dict(args.get("params") or {}), self.actor(), self.task,
                                    control=self.control, ask=self._ask)
@@ -730,9 +807,33 @@ class AgentLoop:
             await osa.run('tell application id "com.apple.finder" to close every window')
             return "Closed Finder's windows"
         if await osa.run(f"application id {osa.quote(bid)} is running") != "true":
-            return f"{name} isn't open"
+            # no window, but its helper may still run (Steam, Docker): only when you said so ("close the
+            # process", "it's running in the background"), end what runs from inside the app
+            if not re.search(r"\b(?:process(?:es)?|background|helper)\b", self.task, re.I):
+                return f"{name} isn't open"
+            pids = await _app_processes(name)
+            if not pids:
+                return f"{name} isn't open"
+            for pid in pids:
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+            return f"Closed {name}'s background process" + ("es" if len(pids) > 1 else "")
         await self._progress(f"Closing {name}", bid)
-        await osa.run(f"tell application id {osa.quote(bid)} to quit", timeout=15)   # the app asks to save, if it needs to
+        try:
+            await osa.run(f"tell application id {osa.quote(bid)} to quit", timeout=15)   # the app asks to save, if it needs to
+        except osa.OsaError as e:
+            if "-128" not in str(e):                        # -128: the app answered "cancelled"
+                raise
+            # Dia (and browsers set to warn before quitting) refuse an Apple Event quit; a browser keeps
+            # its tabs for next time, so ending it the way the Dock's Quit does is safe. Others may hold
+            # unsaved work: leave those to you.
+            if bid.lower() not in web_tools.BROWSERS:
+                raise AgentFailure(f"{name} asked to confirm quitting, so I left it open")
+            pid = await osa.run('tell application "System Events" to get unix id of first process '
+                                f"whose bundle identifier is {osa.quote(bid)}")
+            os.kill(int(pid), signal.SIGTERM)
         return f"Closed {name}"
 
     async def _do_hide_app(self, args: dict, prefetch) -> str:
@@ -777,7 +878,17 @@ class AgentLoop:
         adapter, intent = args.get("adapter"), args.get("intent")
         self.routed = (skill, getattr(adapter, "name", None), getattr(intent, "key", None))
 
-    async def _do_ui_action(self, _args: dict, prefetch) -> str:
+    async def _do_ui_action(self, args: dict, prefetch) -> str:
+        """Laya's clicks; a longer request they can't finish goes to Autopilot (vision + accessibility)."""
+        try:
+            return await self._ui_action(args, prefetch)
+        except (AgentFailure, ActorFailure) as e:
+            if len(self.task.split()) > 4 and self._can_autopilot(e):
+                log.info("ui_action failed (%s); Autopilot takes over", e)
+                return await self._autopilot(self.task)
+            raise
+
+    async def _ui_action(self, _args: dict, prefetch) -> str:
         """Laya-first: rules split the request into steps; each is matched, decided and verified."""
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         steps = intents.parse(self.task).steps
@@ -843,6 +954,55 @@ class AgentLoop:
             raise AgentFailure(f"I couldn't work out how to do that in {name}")
         ok = [d for d in done if not d.startswith("could not")]
         return ("Done: " + "; ".join(ok))[:120] if ok else f"I couldn't do that in {name}"
+
+    # MARK: Autopilot (multi-step goals on screen: vision + accessibility)
+
+    async def _do_autopilot(self, args: dict, _prefetch) -> str:
+        return await self._autopilot(str(args.get("goal") or self.task))
+
+    def _autopilot_on(self) -> bool:
+        from ..settings import load_prefs
+        return bool(load_prefs().get("autopilot", True)) and self.eyes is not None
+
+    def _can_autopilot(self, e: Exception) -> bool:
+        """Hand a failure to Autopilot only when nothing was refused and it wasn't a permission problem."""
+        text = str(e)
+        return (self._autopilot_on() and not self.denied and not text.startswith(("Okay", "Allow", "Stopped"))
+                and "never mind" not in text)
+
+    async def _autopilot(self, goal: str, done: list[str] | None = None, title: str | None = None) -> str:
+        from ..settings import load_prefs
+        prefs = load_prefs()
+        if self._budget is not None:              # more time than a normal task: it works page by page
+            self._budget.reschedule(asyncio.get_running_loop().time() + autopilot.MAX_SECONDS + 130)
+
+        async def confirm(prompt: str, detail: str | None) -> bool:
+            ok = await self._confirm(prompt, detail, ConfirmRisk.WRITE)
+            self.denied = self.denied or not ok
+            return ok
+
+        hooks = autopilot.Hooks(
+            progress=lambda activity: self._progress(activity[:40]),
+            confirm=confirm,
+            ask=lambda q: self._ask(q),
+            steps=lambda steps: self.s.send("task_steps", steps),
+            find_app=self.apps.find,
+            app_name=self._app_name)
+        pilot = autopilot.Autopilot(self.control, self.eyes, self.gemma, hooks,
+                                    driver=str(prefs.get("autopilot_driver", "autm")),
+                                    max_actions=int(prefs.get("autopilot_steps", autopilot.MAX_ACTIONS)))
+        await self._progress(f"Autopilot: {(title or goal)[:28]}")
+        try:
+            summary = await pilot.run(goal, done)
+        except autopilot.Finished as f:
+            raise AgentFailure(f.summary)
+        except mcp_client.McpError as e:
+            raise AgentFailure(str(e)[:120])
+        finally:
+            if hasattr(self, "trace"):
+                self.trace["autopilot"] = {"goal": goal[:120], "driver": pilot.driver,
+                                           "turns": [t.did[:100] for t in pilot.turns]}
+        return summary
 
     # MARK: helpers
 

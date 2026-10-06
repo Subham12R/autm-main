@@ -5,6 +5,34 @@ import SwiftUI
 /// an offscreen window, for design review without capturing the screen. To-dos and timers get sample
 /// data in a scratch store; everything else is live.
 enum HubSnapshot {
+    /// The orb sheet only (`-AUTMOrbSnapshot <dir>`), for tuning the shader.
+    static func renderOrbs(to dir: URL) async {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? await BlobView.precompile()
+        // the orb: every state, every palette, at notch and hero sizes (ImageRenderer draws Metal shaders;
+        // a window's cached display doesn't)
+        let sheet = VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                ForEach(BlobState.allCases) { s in
+                    VStack(spacing: 4) {
+                        BlobView(size: 72, state: s, paused: true, level: s == .listening ? 0.7 : 0, followsPointer: false)
+                        Text(s.rawValue).font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
+                    }
+                }
+            }
+            HStack(spacing: 14) {
+                ForEach(AgentStyle.all) { st in BlobView(style: st, size: 56, paused: true, followsPointer: false) }
+                BlobView(size: 20, paused: true, followsPointer: false)
+                BlobView(size: 16, state: .thinking, paused: true, followsPointer: false)
+            }
+        }.padding(20).background(Color.black)
+        let renderer = ImageRenderer(content: sheet)
+        renderer.scale = 2
+        if let img = renderer.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("orbs.png"))
+        }
+    }
+
     static func render(to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let state = NotchState()
@@ -52,6 +80,8 @@ enum HubSnapshot {
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
         }
 
+        await renderOrbs(to: dir)
+
         await save("closed")
         // live notifications: a delivery and a ride in progress, plus an ordinary one
         let center = NoticeCenter.shared
@@ -61,7 +91,30 @@ enum HubSnapshot {
         await save("closed-delivery")
         state.task = AgentTask(label: "what's on my screen", activity: "Looking at your screen")
         await save("closed-working")
+        // Autopilot mid-task: the agent row with its checklist
+        var pilot = AgentTask(label: "order a usb c hub on amazon", activity: "Add to Cart")
+        pilot.steps = [TaskStep(text: "Opened amazon.in search for “usb c hub”", state: .done),
+                       TaskStep(text: "Skipped the sponsored results", state: .done),
+                       TaskStep(text: "Opened Anker 7-in-1 USB-C Hub", state: .done),
+                       TaskStep(text: "Add to Cart", state: .active)]
+        state.task = pilot
+        state.pinned = true
+        await save("agent-autopilot")
+        state.pinned = false
         state.task = nil
+        // the lock screen: the player card and the notch over a stand-in wallpaper
+        let lockHost = NSHostingView(rootView: LockScreen.snapshot(hub: hub, state: state))
+        lockHost.frame = CGRect(x: 0, y: 0, width: 900, height: 560)
+        window.setContentSize(lockHost.frame.size)
+        window.contentView = lockHost
+        try? await Task.sleep(for: .seconds(1.2))
+        lockHost.layoutSubtreeIfNeeded()
+        if let rep = lockHost.bitmapImageRepForCachingDisplay(in: lockHost.bounds) {
+            lockHost.cacheDisplay(in: lockHost.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("lock-screen.png"))
+        }
+        window.setContentSize(Theme.panelSize)
+        window.contentView = host
         state.level = .init(kind: .volume, value: 0.69, micMuted: false)
         await save("closed-volume")
         state.level = .init(kind: .brightness, value: 0.31)
@@ -73,6 +126,12 @@ enum HubSnapshot {
             hub.activate(tab)
             await save("hub-\(tab.rawValue)")
         }
+        // a file dragged over the notch: the Shelf's drop zones
+        state.tab = .shelf
+        hub.activate(.shelf)
+        state.fileDrag = true
+        await save("hub-shelf-drop")
+        state.fileDrag = false
         // the teleprompter mid-read: paused (controls showing), then running (no tab bar)
         state.tab = .prompter
         hub.prompter.preview("""

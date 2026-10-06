@@ -305,11 +305,15 @@ class Backend:
             log.info("listening on 127.0.0.1:%d", port)
             if self.load_models:
                 asyncio.create_task(self.start_models())
-            if parent_pid:
-                await watch_parent(parent_pid)   # exit when the app goes away
-                server.close()
-            else:
-                await server.serve_forever()
+            try:
+                if parent_pid:
+                    await watch_parent(parent_pid)   # exit when the app goes away
+                    server.close()
+                else:
+                    await server.serve_forever()
+            finally:
+                from .agent import mcp_client
+                await mcp_client.shutdown()          # computer-use-mcp, if Autopilot started it
 
 
 async def watch_parent(pid: int, interval: float = 1.0) -> None:

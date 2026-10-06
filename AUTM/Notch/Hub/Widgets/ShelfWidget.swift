@@ -1,119 +1,219 @@
 import AppKit
+import QuickLookThumbnailing
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Shelf: drop anything on the notch to keep it here, drag it back out into any app. Beside it,
-/// what you copied lately (click to copy again, or drag it out).
+/// Shelf: drop anything on the notch to keep it here, drag it back out into any app. While a file is
+/// being dragged over the notch, the shelf turns into four drop zones: Keep, AirDrop, Zip, Convert.
+/// Select files to zip, convert, share or remove them together.
 struct ShelfWidget: View {
     let shelf: ShelfStore
-    let clipboard: ClipboardStore
-    @State private var targeted = false
+    let state: NotchState
+    var actions: ShelfActions? = nil
+    @State private var selecting = false
+    @State private var selected = Set<ShelfStore.Item.ID>()
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                header("Shelf", count: shelf.items.count) { shelf.clear() }
-                if shelf.items.isEmpty {
-                    dropHint
-                } else {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(shelf.items) { ShelfTile(item: $0, shelf: shelf) }
-                        }
-                        .padding(.vertical, 2)
-                    }
-                }
+        ZStack {
+            if state.fileDrag, let actions {
+                DropZones(shelf: shelf, actions: actions) { state.closeAfterDrop() }
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else {
+                content
+                    .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(10)
-            .glassCard(radius: 14)
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Glass.accent, lineWidth: targeted ? 2 : 0))
-            .onDrop(of: [.fileURL, .url, .image, .plainText], isTargeted: $targeted) { providers in
-                shelf.add(providers)
-                return true
-            }
-
-            VStack(alignment: .leading, spacing: 6) {
-                header("Copied", count: clipboard.items.count, clear: nil)
-                if clipboard.items.isEmpty {
-                    Text("What you copy shows up here. Passwords never do.")
-                        .font(.system(size: 11.5)).foregroundStyle(Glass.faint)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                } else {
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 4) {
-                            ForEach(Array(clipboard.items.prefix(12).enumerated()), id: \.element.id) { i, item in
-                                ClipRow(text: item.text, copied: item.copied) { _ = clipboard.restore(i + 1) }
-                                    .onDrag { NSItemProvider(object: item.text as NSString) }
-                            }
-                        }
-                    }
-                }
-            }
-            .frame(width: 250)
-            .padding(10)
-            .glassCard(radius: 14)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) {
+            if let job = actions?.job {
+                JobChip(job: job) { actions?.cancel() }
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            } else if let message = actions?.lastDone ?? actions?.lastError {
+                Label(message, systemImage: actions?.lastDone != nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(Capsule().fill(Color(white: 0.14)))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.lastDone)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.job == nil)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.fileDrag)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.job)
+        .onChange(of: shelf.items.map(\.id)) { _, ids in selected.formIntersection(ids) }
     }
 
-    private var dropHint: some View {
-        VStack(spacing: 6) {
-            Image(systemName: "tray.and.arrow.down")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(targeted ? Glass.accent : Glass.muted)
-            Text("Drop files, images, links or text here, or onto the notch")
+    // MARK: Content
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if shelf.items.isEmpty {
+                emptyState
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(shelf.items) { item in
+                            ShelfTile(item: item, shelf: shelf, selecting: selecting, selected: selected.contains(item.id)) {
+                                toggle(item)
+                            }
+                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                    .padding(.vertical, 4)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.8), value: shelf.items.map(\.id))
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .bottom) {
+                    if selecting && !selected.isEmpty, let actions {
+                        ActionBar(urls: chosen.compactMap(\.url), count: selected.count, actions: actions) {
+                            for id in selected { shelf.remove(id) }
+                            selected = []
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(response: 0.3, dampingFraction: 0.85), value: selected.isEmpty)
+            }
+        }
+        // a drop on the shelf itself keeps it (drags from other apps are handled by the zones)
+        .onDrop(of: [.fileURL, .url, .image, .plainText], isTargeted: nil) { shelf.add($0); return true }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text(shelf.items.isEmpty ? "Nothing here yet" : "\(shelf.items.count) item\(shelf.items.count == 1 ? "" : "s")")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Glass.muted)
+            Spacer()
+            if !shelf.items.isEmpty {
+                if selecting {
+                    Pill(title: selected.count == shelf.items.count ? "None" : "All") {
+                        selected = selected.count == shelf.items.count ? [] : Set(shelf.items.map(\.id))
+                    }
+                }
+                Pill(title: selecting ? "Done" : "Select", filled: selecting) {
+                    selecting.toggle()
+                    if !selecting { selected = [] }
+                }
+                Pill(title: "Clear") { shelf.clear(); selected = [] }
+            }
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "tray.and.arrow.down.fill")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(.white.opacity(0.5))
+            Text("Drop files here")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white.opacity(0.85))
+            Text("Or drag anything onto the notch. Jiggle a drag anywhere for the Basket.")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Glass.muted)
-                .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .strokeBorder(.white.opacity(0.14), style: StrokeStyle(lineWidth: 1.5, dash: [7, 6])))
     }
 
-    private func header(_ title: String, count: Int, clear: (() -> Void)?) -> some View {
-        HStack {
-            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Glass.text)
-            if count > 0 { Text("\(count)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.faint) }
-            Spacer()
-            if let clear, count > 0 {
-                Button("Clear", action: clear).buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(Glass.muted)
-            }
-        }
+    private var chosen: [ShelfStore.Item] { shelf.items.filter { selected.contains($0.id) } }
+
+    private func toggle(_ item: ShelfStore.Item) {
+        if selected.contains(item.id) { selected.remove(item.id) } else { selected.insert(item.id) }
     }
 }
 
+private struct Pill: View {
+    let title: String
+    var filled = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(filled ? .black : .white.opacity(0.85))
+                .padding(.horizontal, 11).frame(height: 24)
+                .background(Capsule().fill(filled ? Color.white : .white.opacity(0.1)))
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+// MARK: Tile
+
+/// One thing on the shelf: a real preview (Quick Look), its name and size. Drag it out to use it.
 private struct ShelfTile: View {
     let item: ShelfStore.Item
     let shelf: ShelfStore
+    let selecting: Bool
+    let selected: Bool
+    let toggle: () -> Void
     @State private var hovering = false
+    @State private var thumb: NSImage?
+
+    private static let blue = Color(red: 0.2, green: 0.5, blue: 1.0)
 
     var body: some View {
-        VStack(spacing: 5) {
-            icon.frame(width: 44, height: 44)
-            Text(item.title)
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(Glass.text.opacity(0.9))
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(width: 76)
-        }
-        .padding(6)
-        .background(RoundedRectangle(cornerRadius: 10).fill(.white.opacity(hovering ? 0.1 : 0)))
-        .overlay(alignment: .topTrailing) {
-            if hovering {
-                Button { shelf.remove(item.id) } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(.white.opacity(0.8))
+        VStack(spacing: 6) {
+            preview
+                .frame(width: 78, height: 78)
+                .overlay(alignment: .bottomTrailing) {
+                    if selecting {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white, selected ? Self.blue : .black.opacity(0.35))
+                            .shadow(color: .black.opacity(0.4), radius: 2)
+                            .offset(x: 4, y: 4)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
-                .buttonStyle(.plain)
+            Text(item.title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.9))
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(width: 92)
+            Text(detail)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(Glass.faint)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 6).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(.white.opacity(selected ? 0.14 : hovering ? 0.08 : 0.0)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(selected ? Self.blue.opacity(0.9) : .clear, lineWidth: 1.5))
+        .overlay(alignment: .topTrailing) {
+            if hovering && !selecting {
+                Button { shelf.remove(item.id) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Color(white: 0.25)))
+                        .overlay(Circle().strokeBorder(.white.opacity(0.2), lineWidth: 0.5))
+                }
+                .buttonStyle(PressableStyle())
+                .offset(x: 3, y: -3)
                 .help("Remove from the shelf")
+                .transition(.scale.combined(with: .opacity))
             }
         }
+        .scaleEffect(hovering && !selecting ? 1.04 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: selected)
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(count: 2) { shelf.open(item) }
+        .onTapGesture { if selecting { toggle() } }
         .onDrag { shelf.provider(for: item) }
-        .help(item.kind == .text ? item.value : item.value)
+        .help(item.kind == .file ? "Drag it into any app; double-click to open" : item.value)
         .contextMenu {
             Button("Open") { shelf.open(item) }
             Button("Copy") { shelf.copy(item) }
@@ -122,62 +222,256 @@ private struct ShelfTile: View {
             Divider()
             Button("Remove", role: .destructive) { shelf.remove(item.id) }
         }
+        .task(id: item.id) { thumb = await Self.thumbnail(item) }
     }
 
-    @ViewBuilder private var icon: some View {
+    @ViewBuilder private var preview: some View {
         switch item.kind {
         case .file:
-            Image(nsImage: Self.thumbnail(item.value)).resizable().scaledToFit()
+            if let thumb {
+                Image(nsImage: thumb).resizable().scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+            } else {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: item.value)).resizable().scaledToFit()
+            }
         case .link:
-            Image(systemName: "link").font(.system(size: 20, weight: .semibold)).foregroundStyle(Glass.text)
-                .frame(width: 40, height: 40).background(RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.1)))
+            symbolTile("link", tint: Color(red: 0.35, green: 0.6, blue: 1.0))
         case .text:
-            Image(systemName: "text.alignleft").font(.system(size: 18, weight: .semibold)).foregroundStyle(Glass.text)
-                .frame(width: 40, height: 40).background(RoundedRectangle(cornerRadius: 9).fill(.white.opacity(0.1)))
+            Text(item.value)
+                .font(.system(size: 8, weight: .medium))
+                .foregroundStyle(.black.opacity(0.75))
+                .lineLimit(7)
+                .padding(7)
+                .frame(width: 62, height: 74, alignment: .topLeading)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(white: 0.95)))
+                .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
         }
     }
 
-    /// Images show themselves (small); everything else its Finder icon.
-    private static func thumbnail(_ path: String) -> NSImage {
-        let ext = (path as NSString).pathExtension.lowercased()
-        if ["png", "jpg", "jpeg", "heic", "gif", "webp", "tiff"].contains(ext),
-           let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-           (attrs[.size] as? Int ?? .max) < 20_000_000, let img = NSImage(contentsOfFile: path) {
-            return img
+    private func symbolTile(_ symbol: String, tint: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 24, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 64, height: 64)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LinearGradient(colors: [tint, tint.blend(.black, 0.35)], startPoint: .top, endPoint: .bottom)))
+    }
+
+    private var detail: String {
+        switch item.kind {
+        case .link: return "Link"
+        case .text: return "Text"
+        case .file:
+            let url = URL(fileURLWithPath: item.value)
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map {
+                ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file)
+            }
+            let kind = url.pathExtension.uppercased()
+            return [kind.isEmpty ? nil : kind, size].compactMap { $0 }.joined(separator: " · ")
         }
-        return NSWorkspace.shared.icon(forFile: path)
+    }
+
+    /// Quick Look's own preview of the file (the first page of a PDF, a frame of a video), else nil.
+    private static func thumbnail(_ item: ShelfStore.Item) async -> NSImage? {
+        guard item.kind == .file else { return nil }
+        let req = QLThumbnailGenerator.Request(fileAt: URL(fileURLWithPath: item.value), size: CGSize(width: 156, height: 156),
+                                               scale: 2, representationTypes: .thumbnail)
+        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req).nsImage
     }
 }
 
-private struct ClipRow: View {
-    let text: String
-    let copied: Date
-    let copy: () -> Void
-    @State private var hovering = false
-    @State private var done = false
+// MARK: Selection actions
+
+/// What to do with the selected files, floating over the bottom of the shelf.
+private struct ActionBar: View {
+    let urls: [URL]
+    let count: Int
+    let actions: ShelfActions
+    let remove: () -> Void
 
     var body: some View {
-        Button {
-            copy()
-            done = true
-            Task { try? await Task.sleep(for: .seconds(1)); done = false }
-        } label: {
-            HStack(spacing: 6) {
-                Text(text.replacingOccurrences(of: "\n", with: " "))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(Glass.text.opacity(0.9))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(done ? "Copied" : copied.formatted(.relative(presentation: .numeric, unitsStyle: .narrow)))
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(done ? Glass.accent : Glass.faint)
+        let formats = ShelfActions.formats(for: urls)
+        HStack(spacing: 4) {
+            Text("\(count) selected")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
+                .padding(.horizontal, 8)
+            divider
+            button("doc.zipper", "Zip") { actions.zip(urls) }.disabled(urls.isEmpty)
+            if !formats.isEmpty {
+                Menu {
+                    ForEach(formats) { f in Button("To \(f.rawValue)") { actions.convert(urls, to: f) } }
+                } label: {
+                    Label("Convert", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 11.5, weight: .semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .padding(.horizontal, 8)
             }
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 7).fill(.white.opacity(hovering ? 0.1 : 0.04)))
+            button("dot.radiowaves.left.and.right", "AirDrop") {
+                ShelfStore.airDrop(urls)
+            }
+            .disabled(urls.isEmpty)
+            button("folder", "Show") { NSWorkspace.shared.activateFileViewerSelecting(urls) }.disabled(urls.isEmpty)
+            divider
+            button("trash", "", tint: Glass.rose, action: remove).help("Remove from the shelf")
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Click to copy again; drag it into any app")
+        .padding(.horizontal, 6)
+        .frame(height: 36)
+        .background(Capsule().fill(Color(white: 0.12)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.45), radius: 12, y: 5)
+        .padding(.bottom, 2)
+    }
+
+    private var divider: some View { Rectangle().fill(.white.opacity(0.12)).frame(width: 1, height: 16) }
+
+    private func button(_ symbol: String, _ title: String, tint: Color = .white, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 11.5, weight: .semibold))
+                if !title.isEmpty { Text(title).font(.system(size: 11.5, weight: .semibold)) }
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8).frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressableStyle())
+    }
+}
+
+// MARK: Drop zones
+
+/// While a file is dragged over the notch: Keep, AirDrop, Zip, Convert. The one under the pointer
+/// lights up; letting go there does it.
+private struct DropZones: View {
+    let shelf: ShelfStore
+    let actions: ShelfActions
+    /// A drop landed: put the zones away (the drag is over).
+    let done: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Zone(symbol: "tray.and.arrow.down.fill", title: "Keep", detail: "On the shelf") { providers in
+                shelf.add(providers)
+                done()
+                ActivityCenter.shared.show(ActivityBanner(symbol: "tray.and.arrow.down.fill", tint: .blue,
+                                                          title: providers.count == 1 ? "On the Shelf" : "\(providers.count) things on the Shelf",
+                                                          subtitle: "Drag it out whenever you need it", seconds: 2.5))
+            }
+            Zone(symbol: "dot.radiowaves.left.and.right", title: "AirDrop", detail: "To a nearby device") { providers in
+                done()
+                Self.urls(providers) { urls in
+                    ActivityCenter.shared.show(ActivityBanner(symbol: "dot.radiowaves.left.and.right", tint: .blue,
+                                                              title: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files",
+                                                              subtitle: "AirDrop: pick a device", seconds: 2.5))
+                    ShelfStore.airDrop(urls)
+                }
+            }
+            Zone(symbol: "doc.zipper", title: "Zip", detail: "Next to the original") { providers in
+                done()
+                Self.urls(providers) { actions.zip($0) }
+            }
+            Zone(symbol: "arrow.triangle.2.circlepath", title: "Convert", detail: "Images to JPEG, video to MP4") { providers in
+                done()
+                Self.urls(providers) { urls in
+                    if let f = ShelfActions.formats(for: urls).first { actions.convert(urls, to: f) } else { shelf.add(providers) }
+                }
+            }
+        }
+    }
+
+    /// The file URLs in a drop, delivered on the main actor.
+    static func urls(_ providers: [NSItemProvider], then: @escaping @MainActor ([URL]) -> Void) {
+        var found: [URL] = []
+        let group = DispatchGroup()
+        for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            group.enter()
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                DispatchQueue.main.async {
+                    if let url { found.append(url) }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) { MainActor.assumeIsolated { if !found.isEmpty { then(found) } } }
+    }
+
+    private struct Zone: View {
+        let symbol: String
+        let title: String
+        let detail: String
+        let drop: ([NSItemProvider]) -> Void
+        @State private var over = false
+
+        var body: some View {
+            VStack(spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 24, weight: .semibold))
+                    .symbolEffect(.bounce, value: over)
+                Text(title).font(.system(size: 14, weight: .bold))
+                Text(detail).font(.system(size: 10, weight: .medium)).foregroundStyle(.white.opacity(0.5))
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(.white.opacity(over ? 1 : 0.8))
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(over ? 0.17 : 0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(.white.opacity(over ? 0.45 : 0.1), lineWidth: over ? 1.5 : 1))
+            .scaleEffect(over ? 1.04 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: over)
+            .onDrop(of: [.fileURL, .url, .image, .plainText], isTargeted: $over) { providers in
+                drop(providers)
+                return true
+            }
+        }
+    }
+}
+
+/// "Converting to JPEG · Lyre.png" as a small chip: a progress ring, the words, and ✕ to cancel.
+private struct JobChip: View {
+    let job: ShelfActions.Job
+    let cancel: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            JobRing(progress: job.progress).frame(width: 16, height: 16)
+            Text(job.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            Text(job.detail).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted).lineLimit(1)
+            Button(action: cancel) {
+                Image(systemName: "xmark").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(.white.opacity(0.8))
+                    .frame(width: 18, height: 18).background(Circle().fill(.white.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .help("Cancel")
+        }
+        .padding(.leading, 10).padding(.trailing, 5)
+        .frame(height: 28)
+        .background(Capsule().fill(Color(white: 0.14)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.4), radius: 8, y: 3)
+    }
+}
+
+/// A job's progress: a ring that fills, or spins while it can't tell.
+struct JobRing: View {
+    let progress: Double?
+    var tint = Color(red: 0.3, green: 0.6, blue: 1.0)
+    @State private var spin = false
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(.white.opacity(0.15), lineWidth: 2.5)
+            Circle().trim(from: 0, to: progress.map { max(0.05, $0) } ?? 0.3)
+                .stroke(tint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                .rotationEffect(.degrees(progress == nil ? (spin ? 270 : -90) : -90))
+                .animation(progress == nil ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .smooth, value: spin)
+                .animation(.smooth, value: progress)
+        }
+        .onAppear { spin = true }
     }
 }

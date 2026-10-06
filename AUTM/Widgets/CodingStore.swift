@@ -13,6 +13,8 @@ nonisolated struct CodingSession: Identifiable, Equatable, Sendable {
     var surface: String               // "CLI", "VS Code", "Desktop"...
     var title: String                 // what the session is about
     var activity: String?             // "Editing CheckoutViewModel.swift"
+    /// The last few steps, oldest first ("Read MediaPlayerView.swift"); the last one may be in progress.
+    var steps: [String] = []
     var started: Date
     var updated: Date
     var messages = 0
@@ -151,16 +153,29 @@ nonisolated enum CodingScan {
         return model
     }
 
+    /// "Reading X" -> "Read X" (a step that's finished).
+    private static func done(_ activity: String) -> String {
+        for (now, past) in [("Reading", "Read"), ("Editing", "Edited"), ("Running", "Ran"), ("Searching", "Searched"),
+                            ("Looking", "Looked")] where activity.hasPrefix(now) {
+            return past + activity.dropFirst(now.count)
+        }
+        return activity
+    }
+
     private static func activity(tool: String, input: [String: Any]) -> String {
         let file = (input["file_path"] as? String ?? input["path"] as? String).map { ($0 as NSString).lastPathComponent }
         switch tool {
         case "Edit", "MultiEdit", "Write", "NotebookEdit": return "Editing \(file ?? "a file")"
         case "Read": return "Reading \(file ?? "a file")"
         case "Bash":
+            // Claude Code says what each command is for; that reads better than the command
+            if let d = (input["description"] as? String)?.trimmingCharacters(in: .whitespaces), !d.isEmpty {
+                return String(d.prefix(60))
+            }
             let cmd = (input["command"] as? String ?? "a command")
                 .replacingOccurrences(of: #"^cd\s+\S+\s*&&\s*"#, with: "", options: .regularExpression)
             return "Running " + String(cmd.prefix(44))
-        case "Grep", "Glob": return "Searching the code"
+        case "Grep", "Glob": return "Searching for " + String((input["pattern"] as? String ?? "code").prefix(30))
         case "WebFetch", "WebSearch": return "Looking it up on the web"
         case "Task", "Agent": return "Running a sub-agent"
         default: return tool
@@ -205,7 +220,12 @@ nonisolated enum CodingScan {
                         s.tokens += (u["input_tokens"] as? Int ?? 0) + (u["output_tokens"] as? Int ?? 0)
                             + (u["cache_creation_input_tokens"] as? Int ?? 0)
                     }
-                    if let use = (m["content"] as? [[String: Any]])?.last(where: { $0["type"] as? String == "tool_use" }) {
+                    let uses = (m["content"] as? [[String: Any]])?.filter { $0["type"] as? String == "tool_use" } ?? []
+                    for use in uses {
+                        s.steps.append(done(activity(tool: use["name"] as? String ?? "", input: use["input"] as? [String: Any] ?? [:])))
+                    }
+                    if s.steps.count > 5 { s.steps.removeFirst(s.steps.count - 5) }
+                    if let use = uses.last {
                         s.activity = activity(tool: use["name"] as? String ?? "", input: use["input"] as? [String: Any] ?? [:])
                     } else if stop == "end_turn" {
                         s.activity = nil

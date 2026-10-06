@@ -314,7 +314,7 @@ nonisolated final class Recorder: @unchecked Sendable {
     }
 
     private static func screenshot() async -> String? {
-        guard let path = try? await ScreenCapture.capture(target: .window, scale: 0.5) else { return nil }
+        guard let path = try? await ScreenCapture.capture(target: .window, scale: 0.5).path else { return nil }
         // ScreenCapture prunes its own folder after a minute; keep ours until learning finishes
         let fm = FileManager.default
         try? fm.createDirectory(at: folder, withIntermediateDirectories: true)

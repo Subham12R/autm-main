@@ -154,11 +154,15 @@ async def _now_playing() -> str:
 async def _play_row(ctx: Ctx, row_id: str, title: str) -> bool:
     """Double-click the row near its left edge (its middle is the album link), then check that
     Spotify really is playing that title; one fallback: select it and press Return."""
+    before = await _now_playing()
     await ctx.control.click(row_id, count=2, anchor="leading")
     for attempt in range(2):
         for _ in range(8):
             await asyncio.sleep(0.35)
-            if _squash(title)[:12] and _squash(title)[:12] in _squash(await _now_playing()):
+            now = await _now_playing()
+            if _squash(title)[:12] and _squash(title)[:12] in _squash(now):
+                return True
+            if now and now != before:              # a playlist or album row starts its first song, not "title"
                 return True
         if attempt == 0:
             await ctx.control.click(row_id)
@@ -210,7 +214,7 @@ SPOTIFY = AppAdapter(
     name="Spotify",
     bundle_ids=("com.spotify.client",),
     # "play <a song>" means Spotify unless another app is named or in front
-    claims=(r"^play\s+(?!(?:the\s+)?(?:video|movie|game|it|this|that)\b)\S.{2,}$",),
+    claims=(r"^play\s+(?!(?:the\s+)?(?:video|movie|game|it|this|that)\b)(?!.*\b(?:youtube|videos?|shorts|shots|tab|browser)\b)\S.{2,}$",),
     intents=[
         Intent("liked", "play my liked songs", liked, [r"\b(liked|saved|favou?rite) songs\b", r"\bmy likes\b"]),
         Intent("pause", "pause the music", pause, [r"^(pause|stop)( (the )?(music|song|spotify|playback))?$"]),
@@ -221,7 +225,7 @@ SPOTIFY = AppAdapter(
         Intent("play_result", "play the song in the search results", play_result,
                [r"\bplay the (?:top|first) (?:search )?result\b"]),
         Intent("search", "play a particular song, artist, album or playlist", search_and_play,
-               [r"\bplay (?P<query>(?!my liked|liked|music\b|spotify\b|a song\b|songs?\b|some(?:thing| music)\b"
+               [r"\bplay (?P<query>(?!.*\b(?:youtube|videos?|shorts|shots|browser|tab)\b)(?!my liked|liked|music\b|spotify\b|a song\b|songs?\b|some(?:thing| music)\b"
                 r"|it$|this$|that$|the (?:song|track|music)$|(?:this|that) (?:song|track)$).+?)(?: on spotify)?$",
                 # "put on arijit singh (in spotify)": same as play, never "put on dark mode" (needs a name after it)
                 r"^put on (?!(?:dark|light|do not|dnd|focus|a timer|the timer|my |the )\b)(?P<query>[\w'&.-]+(?: [\w'&.-]+){0,6}?)"

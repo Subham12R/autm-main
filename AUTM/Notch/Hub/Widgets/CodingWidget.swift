@@ -4,39 +4,122 @@ import SwiftUI
 /// working ones first, with what each is doing right now.
 struct CodingWidget: View {
     let store: CodingStore
+    var usage: UsageStore? = nil
+    @State private var view: View_ = .progress
+
+    enum View_: String, CaseIterable { case progress = "Progress", usage = "Usage", sessions = "Sessions" }
+
+    /// The session to follow: the one working now, else the latest.
+    private var focus: CodingSession? { store.active.first ?? store.sessions.max { $0.updated < $1.updated } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Circle().fill(store.active.isEmpty ? Glass.faint : Glass.accent).frame(width: 7, height: 7)
-                    .shadow(color: store.active.isEmpty ? .clear : Glass.accent.opacity(0.8), radius: 4)
-                Text(store.active.isEmpty ? "Nothing running" : "\(store.active.count) active")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(store.active.isEmpty ? Glass.muted : Glass.accent)
-                Spacer()
-                HubIconButton(symbol: "arrow.clockwise", size: 10.5) { Task { await store.refresh() } }
-                    .help("Refresh")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                if view == .progress, let s = focus {
+                    BrandMark(id: s.agent)
+                        .frame(width: 16, height: 16)
+                        .frame(width: 28, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(UsageRingsCard.color(s.agent).opacity(0.16)))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(UsageRingsCard.color(s.agent).opacity(0.35), lineWidth: 1))
+                    Text(s.agent == "codex" ? "Codex" : "Claude").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                    if s.status != .idle {
+                        Circle().fill(UsageRingsCard.color(s.agent)).frame(width: 6, height: 6)
+                    }
+                    Text(s.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(UsageRingsCard.color(s.agent))
+                        .lineLimit(1)
+                } else {
+                    Label(view.rawValue, systemImage: view == .usage ? "gauge.with.needle" : "apple.terminal")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                }
+                Spacer(minLength: 8)
+                GlassSegments(options: View_.allCases, title: \.rawValue, selection: $view)
             }
-            if store.sessions.isEmpty {
-                HubEmpty(symbol: "apple.terminal", text: "No Claude Code or Codex sessions today")
-            } else {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(store.active) { SessionRow(s: $0) }
-                        if !store.recent.isEmpty {
-                            Text("Recent")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(Glass.faint)
-                                .padding(.top, store.active.isEmpty ? 0 : 6)
-                                .padding(.bottom, 2)
-                            ForEach(store.recent.prefix(6)) { SessionRow(s: $0) }
+            switch view {
+            case .progress: progress
+            case .usage:
+                if let usage { UsageRingsCard(store: usage) } else { HubEmpty(symbol: "gauge", text: "No usage yet") }
+            case .sessions: sessions
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: view)
+        .onAppear { store.watch() }
+        .onDisappear { store.unwatch() }
+    }
+
+    /// The last steps (done ✓, the current one ▶), and a card for what it's doing right now.
+    @ViewBuilder private var progress: some View {
+        if let s = focus {
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 7) {
+                    let steps = Array(s.steps.suffix(4))
+                    if steps.isEmpty {
+                        Text("No steps yet").font(.system(size: 13)).foregroundStyle(Glass.muted)
+                    }
+                    ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                        let current = i == steps.count - 1 && s.status == .running
+                        HStack(spacing: 9) {
+                            Image(systemName: current ? "play.fill" : "checkmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(UsageRingsCard.color(s.agent))
+                                .frame(width: 14)
+                            Text(step).font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(current ? .white : .white.opacity(0.75)).lineLimit(1)
                         }
+                    }
+                    Spacer(minLength: 0)
+                    Text("\(s.project)\(s.branch.map { " · \($0)" } ?? "") · \(s.model ?? s.surface)")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Glass.faint).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(spacing: 6) {
+                    Image(systemName: Self.symbol(s.activity))
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(UsageRingsCard.color(s.agent))
+                    Text(s.activity ?? (s.status == .waiting ? "Waiting for you" : "Done"))
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .lineLimit(2).multilineTextAlignment(.center)
+                    Text(s.status == .running ? "Working" : s.status == .waiting ? "Your turn" : "Idle")
+                        .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Glass.muted)
+                }
+                .padding(12)
+                .frame(width: 210)
+                .frame(maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white.opacity(0.06)))
+            }
+        } else {
+            HubEmpty(symbol: "apple.terminal", text: "No Claude Code or Codex sessions today")
+        }
+    }
+
+    private static func symbol(_ activity: String?) -> String {
+        guard let a = activity else { return "checkmark.circle" }
+        if a.hasPrefix("Search") { return "magnifyingglass" }
+        if a.hasPrefix("Edit") { return "pencil" }
+        if a.hasPrefix("Read") { return "doc.text" }
+        if a.hasPrefix("Running") { return "terminal" }
+        if a.hasPrefix("Looking") { return "globe" }
+        return "sparkles"
+    }
+
+    @ViewBuilder private var sessions: some View {
+        if store.sessions.isEmpty {
+            HubEmpty(symbol: "apple.terminal", text: "No Claude Code or Codex sessions today")
+        } else {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(store.active) { SessionRow(s: $0) }
+                    if !store.recent.isEmpty {
+                        Text("Recent")
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(Glass.faint)
+                            .padding(.top, store.active.isEmpty ? 0 : 6)
+                            .padding(.bottom, 2)
+                        ForEach(store.recent.prefix(6)) { SessionRow(s: $0) }
                     }
                 }
             }
         }
-        .onAppear { store.watch() }
-        .onDisappear { store.unwatch() }
     }
 }
 

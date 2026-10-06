@@ -85,6 +85,7 @@ class AppIndex:
         key = re.sub(r"\s+(?:app|application)$", "", key).strip(" .!?")
         if not key:
             return None
+        key = APP_ALIASES.get(key, key)                       # "gallery" is Photos
         if key in ("browser", "web browser", "internet", "default browser"):     # "open my browser"
             bid = default_browser()
             name = next((n for n, b in self.apps.items() if b == bid), "browser")
@@ -132,10 +133,15 @@ class AppIndex:
         return sorted(self.apps)
 
 
-_FILLER = re.compile(r"^(?:(?:hey|hi)\s+autm[,.!]?\s+)?(?:(?:ok(?:ay)?|so|um+|uh+|well|alright|right|hey|now|and)[,.!]?\s+)*"
-                     r"(?:(?:please|can you|could you|would you|will you|can u|i want you to|i'd like you to|"
-                     r"go ahead and|just)\s+)*", re.I)
+_FILLER = re.compile(r"^(?:(?:hey|hi)\s+autm[,.!]?\s+)?(?:(?:ok(?:ay)?|so|um+|uh+|well|alright|right|hey|now|and|"
+                     r"please|can you|could you|would you|will you|can u|i want you to|i'd like you to|"
+                     r"go ahead and|just|i(?:'m| am) saying|i mean)[,.!]?\s+)*", re.I)
 _TRAILING = re.compile(r"[,\s]+(?:for me|please|now|right now|thanks|thank you)[.!?]*$", re.I)
+# what people call an app that isn't its name
+APP_ALIASES = {"gallery": "photos", "photo gallery": "photos", "pictures": "photos", "camera roll": "photos",
+               "settings": "system settings", "system preferences": "system settings", "app store": "app store",
+               "file manager": "finder", "files": "finder", "recycle bin": "finder", "trash": "finder",
+               "clock code": "claude", "claude code": "claude", "calculator app": "calculator"}
 GENERIC_APP_WORDS = {"app", "application", "window", "terminal", "browser", "the app", "this app", "client", "editor"}
 _FILLER_WORDS = {"a", "an", "the", "my", "new", "up"}
 _OPEN = re.compile(r"^(?:open|launch|start|switch to|go to|bring up|pull up|fire up|open up|show)\s+(?:up\s+)?(?:the\s+|a\s+|an\s+|my\s+)?"
@@ -145,6 +151,8 @@ _QUIT = re.compile(r"^(?:close|quit|exit|kill|shut down|force quit)\s+(?:up\s+)?
                    r"(?P<app>[\w .&'+-]{2,40}?)(?:\s+app(?:lication)?)?[.!]?$", re.I)
 _QUIT_FRONT = re.compile(r"^(?:close|quit|exit|kill)\s+(?:the|this|that|current)\s+app(?:lication)?"
                          r"(?:[, ]+(?P<app>[\w .&'+-]{2,40}))?$", re.I)
+_QUIT_RUNNING = re.compile(r"^(?P<app>[\w .&'+-]{2,30}?) is (?:still )?(?:running|open)(?: in the background)?[.,]?\s+"
+                           r"(?:close|quit|kill|end|stop) (?:it|that|the (?:process|app)|its process)$", re.I)
 _HIDE = re.compile(r"^(?:hide|minimi[sz]e)\s+(?:the\s+|my\s+)?(?P<app>[\w .&'+-]{2,40}?)(?:\s+app)?$", re.I)
 _WINDOW_KEYS = [
     (re.compile(r"^(?:close|shut)\s+(?:this|the|that|current)\s+(?:window)$", re.I), "cmd+w"),
@@ -188,6 +196,7 @@ def clean(text: str) -> str:
     """Drop wake words, fillers and politeness so rules see the command itself:
     'Okay, so can you open a ghostie terminal for me' -> 'open a ghostie terminal'."""
     t = _FILLER.sub("", text.strip()).strip()
+    t = re.sub(r"(?<=\s)(?:uh+|um+|erm)[,.]?\s+", "", t, flags=re.I)   # "open uh, incognito mode"
     t = re.sub(r"\byt\b", "YouTube", t, flags=re.I)             # people say "YT"
     t = _TRAILING.sub("", t).strip()
     t = _TODO_SPOKEN.sub(lambda m: m.group(1) + " to-do", t)       # dictation writes "to do"
@@ -233,6 +242,10 @@ def match(text: str, apps: AppIndex) -> RuleMatch | None:
     for pattern, combo in _WINDOW_KEYS:
         if pattern.match(t):
             return RuleMatch("key", {"combo": combo})
+    if m := _QUIT_RUNNING.match(t):
+        if found := apps.find(m["app"]):
+            name, bid = found
+            return RuleMatch("quit_app", {"bundle_id": bid, "name": name})
     if m := _QUIT_FRONT.match(t):
         found = apps.find(m["app"]) if m["app"] else None
         return RuleMatch("quit_app", {"bundle_id": found[1], "name": found[0]} if found else {})

@@ -45,7 +45,7 @@ class Value:
 
 @dataclass
 class WStep:
-    kind: str                          # click | type | key | menu
+    kind: str                          # click | type | key | menu; request (a routine); goal (Autopilot)
     app: str                           # bundle id
     say: str = ""                      # the step in words ("click Archive in the toolbar")
     element: dict = field(default_factory=dict)    # {kind, label, context, identifier, role}
@@ -68,6 +68,7 @@ class Workflow:
     params: dict[str, str] = field(default_factory=dict)       # name -> what it is
     created: float = field(default_factory=time.time)
     version: int = 1
+    origin: str = ""                   # "store:<id>" for one installed from the Skill Store
 
     @property
     def app(self) -> str | None:
@@ -92,7 +93,7 @@ class Workflow:
                                combo=s.get("combo"), path=s.get("path")))
         return cls(name=d["name"], description=d.get("description", ""), triggers=list(d.get("triggers", [])),
                    steps=steps, params=dict(d.get("params") or {}), created=d.get("created", time.time()),
-                   version=d.get("version", 1))
+                   version=d.get("version", 1), origin=d.get("origin", ""))
 
     def match(self, text: str) -> dict[str, str] | None:
         """Params if `text` is one of the trigger phrases (with {param} slots), else None."""

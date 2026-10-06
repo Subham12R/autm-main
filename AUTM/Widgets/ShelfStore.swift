@@ -166,8 +166,16 @@ final class ShelfStore {
     }
 
     func airDrop(_ item: Item) {
-        guard let service = NSSharingService(named: .sendViaAirDrop) else { return }
-        service.perform(withItems: [item.url ?? item.value])
+        Self.airDrop([item.url ?? item.value])
+    }
+
+    /// AirDrop's window only shows for an app in front: Autm (a menu-bar app) steps forward first.
+    static func airDrop(_ items: [Any]) {
+        guard !items.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            if service.canPerform(withItems: items) { service.perform(withItems: items) } else { NSSound.beep() }
+        }
     }
 
     // MARK: Helpers

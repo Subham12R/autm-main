@@ -17,7 +17,11 @@ final class HubModel {
     let coding = CodingStore()
     let prompter = PrompterStore()
     let clipboard = ClipboardStore()
-    let shelf = ShelfStore()
+    let shelf: ShelfStore
+    let shelfActions: ShelfActions
+    let home = HomeLayout()
+    let output = AudioOutputStore()
+    let mixer = AppVolumeStore()
     let notices = NoticeCenter.shared
     @ObservationIgnored private lazy var prompterListener = PrompterListener(store: prompter)
     /// The mic is the teleprompter's while it follows your voice (the wake word pauses).
@@ -45,6 +49,9 @@ final class HubModel {
         self.state = state
         self.settings = settings
         self.todos = todos
+        let shelf = ShelfStore()
+        self.shelf = shelf
+        shelfActions = ShelfActions(shelf: shelf)
         weather = WeatherStore(settings: settings)
         usage = UsageStore(settings: settings)
     }
@@ -56,6 +63,8 @@ final class HubModel {
         system.startBattery()
         screenTime.start()
         system.onPlugIn = { [weak self] b in self?.flashCharging(b) }
+        ActivityCenter.shared.start()
+        ScreenRecorder.shared.onSaved = { [shelf] url in shelf.addFile(url) }
         prompter.onListening = { [weak self] on in self?.prompterMic(on) }
         clipboard.start()
         notices.start()
@@ -81,7 +90,8 @@ final class HubModel {
         case .coding: Task { await coding.refresh() }
         case .batteries: system.refreshDevices()
         case .skills: refreshSkills()
-        case .ask, .timers, .screentime, .prompter, .shelf, .mirror: break
+        case .mixer: mixer.refresh()
+        case .ask, .timers, .screentime, .prompter, .shelf, .mirror, .grid, .clipboard: break
         case .notices: notices.recheckHistory()
         }
     }
@@ -170,7 +180,7 @@ final class HubModel {
             system.refreshDevices()
             try? await Task.sleep(for: .milliseconds(600))
             return batterySummary
-        case .home, .ask:
+        case .home, .ask, .grid, .clipboard, .mixer:
             activate(tab)
             return "Here you go"
         }
@@ -441,6 +451,15 @@ final class HubModel {
 
     private func flashCharging(_ b: BatteryInfo) {
         guard settings.liveActivities else { return }
+        if Appearance.shared.banners {                     // the two-line banner, Droppy style
+            let full = b.percent >= 100
+            ActivityCenter.shared.show(ActivityBanner(
+                symbol: full ? "battery.100percent.bolt" : "bolt.fill", tint: .green,
+                title: full ? "Full Battery" : "Charging",
+                subtitle: full ? "Your Mac is fully charged" : "Plugged in",
+                accessory: .value("\(b.percent)%", tint: .green), seconds: 4))
+            return
+        }
         flashTask?.cancel()
         chargingFlash = b
         flashTask = Task { [weak self] in

@@ -62,13 +62,20 @@ async def play(ctx: Ctx) -> str:
 
 
 async def pause(ctx: Ctx) -> str:
-    app = await _player(ctx.task, want_playing=True)
+    from .browser import pause_browser_media
+    in_browser = bool(re.search(r"\b(?:youtube|video|browser|tab|dia|safari|chrome)\b", ctx.task, re.I))
+    app = None if in_browser else await _player(ctx.task, want_playing=True)
     if app is not None:
         await osa.run(f'tell application "{app}" to pause')
         return f"Paused {app}"
+    if await pause_browser_media():                         # a video or song in any tab, in front or not
+        return "Paused the video" if in_browser else "Paused the browser"
     if await _front_youtube() and ctx.control is not None:
         await ctx.control.key("k")                          # YouTube's play / pause
         return "Paused the video"
+    if in_browser and (app := await _player(ctx.task, want_playing=True)):
+        await osa.run(f'tell application "{app}" to pause')
+        return f"Paused {app}"
     raise WidgetFailure("Nothing is playing")
 
 

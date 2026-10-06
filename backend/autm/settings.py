@@ -16,7 +16,8 @@ from typing import TYPE_CHECKING
 
 from . import guard
 from .actor.log import data_dir
-from .learn import jobs
+from .agent import mcp_client
+from .learn import jobs, store
 from .learn.adapters import BASE, Adapters
 from .learn.workflow import slug
 from .models import gemma as gemma_mod
@@ -85,6 +86,10 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         ],
         decision_log=backend.decisions.enabled,
         auto_practice=bool(load_prefs().get("auto_practice", False)),
+        store=store.items(backend.skills),
+        autopilot=bool(load_prefs().get("autopilot", True)),
+        autopilot_driver=str(load_prefs().get("autopilot_driver", "autm")),
+        autopilot_mcp=await asyncio.to_thread(mcp_client.status),
         decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
         data_dir=str(data_dir()),
         message=message,
@@ -137,6 +142,24 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
         case SettingsActionKind.PRACTICE:
             backend.tasks.submit("practice", "text")        # the same as saying "practice"
             return "Practicing in the background. Autm stays usable"
+
+        case SettingsActionKind.INSTALL_SKILL:
+            if not action.name:
+                return "Which one?"
+            return store.install(backend.skills, action.name)
+
+        case SettingsActionKind.SET_AUTOPILOT:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"autopilot": on})
+            return "Autopilot takes multi-step tasks" if on else "Autopilot off: multi-step tasks use Laya's plans only"
+
+        case SettingsActionKind.SET_AUTOPILOT_DRIVER:
+            driver = "mcp" if action.name == "mcp" else "autm"
+            save_prefs(load_prefs() | {"autopilot_driver": driver})
+            if driver == "autm":
+                await mcp_client.shutdown()
+                return "Autopilot clicks through Autm (every action passes Autm's safety gate)"
+            return "Autopilot drives through computer-use-mcp" + ("" if mcp_client.find_npx() else ". It needs Node.js first")
 
         case SettingsActionKind.SET_DECISION_LOG:
             on = bool(action.value)

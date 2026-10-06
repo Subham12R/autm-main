@@ -8,14 +8,22 @@ struct NotchView: View {
         let e = state.expanded
         let shown = state.revealed
         let size = e ? state.expandedSize : (shown ? state.restingSize : state.hiddenSize)
-        let r = e ? (state.showsHub ? Theme.hubRadii : Theme.expandedRadii) : Theme.collapsedRadii
-        let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom)
+        let activity = ActivityCenter.shared
+        let r = e ? (state.showsHub ? Theme.hubRadii : Theme.expandedRadii)
+            : state.showsBanner ? Theme.expandedRadii : Theme.collapsedRadii
+        let shape = NotchShape(topRadius: r.top, bottomRadius: r.bottom, floating: state.floating)
 
         ZStack(alignment: .top) {
-            shape.fill(Theme.notchBlack)
+            NotchSurface(shape: shape, open: e)
             Group {
                 if let level = state.level {
                     LevelBar(level: level, state: state).transition(.opacity.combined(with: .offset(y: -6)))
+                } else if state.showsBanner, let banner = activity.banner {
+                    ActivityBannerView(banner: banner, center: activity)
+                        .frame(height: NotchState.bannerRow)
+                        .padding(.top, state.bannerTop)
+                        .id(banner.id)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
                 } else {
                     collapsedContent.transition(.opacity)
                 }
@@ -51,11 +59,29 @@ struct NotchView: View {
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(shape)
+        // the tab capsule floats under the open hub, outside the notch's own shape
+        .overlay(alignment: .bottom) {
+            if state.showsCapsule {
+                FloatingTabBar(state: state, hub: hub)
+                    .offset(y: Theme.capsuleGap + Theme.capsuleHeight)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -14)).combined(with: .scale(scale: 0.92, anchor: .top))
+                                                .animation(Theme.open.delay(0.06)),
+                                            removal: .opacity.animation(.easeIn(duration: 0.12))))
+            }
+        }
         // reveal: grow out of the hardware notch, or slide down from the top edge without one
-        .offset(y: shown || state.hasHardwareNotch ? 0 : -size.height - 2)
+        .offset(y: shown || (state.hasHardwareNotch && !state.floating) ? state.topInset : -size.height - 2)
         .animation(Theme.reveal, value: shown)
         .animation(e ? Theme.open : Theme.close, value: e)
         .animation(.spring(duration: 0.28, bounce: 0.2), value: state.level == nil)
+        .animation(Theme.open, value: state.showsBanner)
+        .animation(Theme.open, value: state.hubHeight)
+        // satellites: small round activities beside the closed notch
+        .overlay(alignment: .top) {
+            if !e && shown && !state.showsBanner && state.level == nil && Appearance.shared.satellites {
+                satellites(width: size.width, height: size.height)
+            }
+        }
         // fixed window size; only the content above animates
         .frame(width: Theme.panelSize.width, height: Theme.panelSize.height, alignment: .top)
     }
@@ -66,7 +92,7 @@ struct NotchView: View {
         let notchWidth = state.collapsedSize.width - 2 * Theme.wing
         return HStack(spacing: 0) {
             // the mascot on the left; what's happening on the right
-            BlobView(size: 20, state: state.blob, paused: state.expanded)
+            leadingWing
                 .frame(width: Theme.wing)
             Spacer().frame(width: notchWidth)
             ZStack {
@@ -79,6 +105,22 @@ struct NotchView: View {
                 } else if let task = state.task {
                     WorkGlyph(task: task)
                         .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                } else if let job = hub.shelfActions.job {
+                    HStack(spacing: 4) {                                // zip / convert running: its progress
+                        JobRing(progress: job.progress).frame(width: 13, height: 13)
+                        if let p = job.progress {
+                            Text("\(Int(p * 100))%").font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(Color(red: 0.4, green: 0.65, blue: 1.0))
+                        }
+                    }
+                    .fixedSize()
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                } else if ScreenRecorder.shared.isActive {
+                    RecordingWing(recorder: ScreenRecorder.shared)         // a red dot and the time
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                } else if hub.settings.liveActivities, ActivityCenter.shared.call != nil {
+                    CallWaveform()                                     // a call: its sound, in green
+                        .transition(.opacity)
                 } else if hub.settings.liveActivities, NoticeWing.showing(hub.notices) {
                     NoticeWing(center: hub.notices)                    // a delivery / ride, or who just notified
                         .transition(.opacity.combined(with: .scale(scale: 0.85)))
@@ -99,9 +141,93 @@ struct NotchView: View {
         .frame(width: state.collapsedSize.width, height: state.collapsedSize.height)
     }
 
+    /// The left wing: what's happening, when it has a face (a call, the song's art), else the orb.
+    @ViewBuilder private var leadingWing: some View {
+        let live = hub.settings.liveActivities && !state.learning && !state.isVoiceActive && state.task == nil
+        ZStack {
+            if let job = hub.shelfActions.job {
+                Image(systemName: job.title.hasPrefix("Compress") ? "doc.zipper" : "arrow.triangle.2.circlepath")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(Color(red: 0.4, green: 0.65, blue: 1.0))
+                    .help("\(job.title) · \(job.detail)")
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            } else if live, let call = ActivityCenter.shared.call {
+                CallWing(since: call.since)
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            } else if live, hub.music.playing, !NoticeWing.showing(hub.notices), let art = hub.music.artwork {
+                Image(nsImage: art).resizable().scaledToFill()
+                    .frame(width: 20, height: 20)
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .transition(.opacity.combined(with: .scale(scale: 0.85)))
+            } else {
+                BlobView(size: 20, state: state.blob, paused: state.expanded, level: state.micLevel)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Theme.textSwap, value: ActivityCenter.shared.call?.app)
+        .animation(Theme.textSwap, value: hub.shelfActions.job == nil)
+        .animation(Theme.textSwap, value: hub.music.playing)
+    }
+
+    /// Keep-awake on the left of the closed notch, a running timer on the right (when the right wing is
+    /// busy with something else).
+    private func satellites(width: CGFloat, height: CGFloat) -> some View {
+        let awake = KeepAwake.shared.isOn
+        let timer = hub.timers.soonest ?? hub.timers.timers.first
+        let rightBusy = hub.music.playing || ActivityCenter.shared.call != nil || NoticeWing.showing(hub.notices)
+        return HStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if FocusToggle.shared.isOn {
+                    Satellite(tint: Color(red: 0.55, green: 0.45, blue: 1.0)) {
+                        Image(systemName: "moon.fill").font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color(red: 0.62, green: 0.52, blue: 1.0))
+                    }
+                    .help("\(FocusToggle.shared.name) is on")
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+                if awake {
+                    Satellite(tint: Glass.amber) {
+                        Image(systemName: "cup.and.saucer.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(Glass.amber)
+                    }
+                    .onTapGesture { KeepAwake.shared.stop() }
+                    .help("High Alert is on. Click to let your Mac sleep")
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
+            .frame(width: 76, alignment: .trailing)
+            Spacer().frame(width: width + 12)
+            Group {
+                if let timer, rightBusy {
+                    Satellite(tint: Glass.amber) { TimerRing(timer: timer) }
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
+            }
+            .frame(width: 76, alignment: .leading)
+        }
+        .frame(height: height, alignment: .center)
+        .offset(y: state.topInset)
+        .animation(.spring(response: 0.4, dampingFraction: 0.65), value: awake)
+        .animation(.spring(response: 0.4, dampingFraction: 0.65), value: FocusToggle.shared.isOn)
+        .animation(.spring(response: 0.4, dampingFraction: 0.65), value: timer?.id)
+    }
+
     // Expanded: one row below the hardware notch, everything on one center line:
     // [glass app icon]  what's happening / task label  ...  [blob]
     private var expandedContent: some View {
+        VStack(spacing: 0) {
+            agentRow
+            if state.stepRows > 0, let task = state.task {
+                StepList(steps: Array(task.steps.suffix(Theme.maxStepRows)))
+                    .padding(.horizontal, 28)
+                    .padding(.top, 2)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .frame(width: state.expandedSize.width, height: state.expandedSize.height, alignment: .top)
+        .animation(Theme.textSwap, value: state.stepRows)
+    }
+
+    private var agentRow: some View {
         HStack(alignment: .center, spacing: 14) {
             if state.isVoiceActive {
                 GlassTile(size: Theme.iconTile) {
@@ -156,16 +282,62 @@ struct NotchView: View {
                     .help("Stop recording and learn it (or say “done”)")
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             } else {
-                BlobView(size: 44, state: state.blob, paused: !state.expanded)
+                BlobView(size: 44, state: state.blob, paused: !state.expanded, level: state.micLevel)
             }
         }
         .animation(Theme.textSwap, value: state.task?.app?.bundleID)
         .animation(Theme.textSwap, value: state.isVoiceActive)
         .padding(.horizontal, 28)
         .padding(.top, state.collapsedSize.height)
-        .frame(width: Theme.expandedSize.width,
+        .frame(width: state.stepRows > 0 ? Theme.stepsWidth : Theme.expandedSize.width,
                height: Theme.expandedSize.height,
                alignment: .center)
+    }
+}
+
+/// Autopilot's checklist, Droppy-style: done steps with a check, the one in hand with a moving arrow,
+/// a failed one with a cross. Newest at the bottom.
+struct StepList: View {
+    let steps: [TaskStep]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                HStack(spacing: 8) {
+                    mark(step.state)
+                        .frame(width: 14)
+                    Text(step.text)
+                        .font(.system(size: 12.5, weight: step.state == .active ? .semibold : .medium))
+                        .tracking(-0.1)
+                        .foregroundStyle(step.state == .active ? Theme.textPrimary
+                                         : step.state == .failed ? Glass.rose : Theme.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: Theme.stepRow)
+                .transition(.opacity.combined(with: .offset(y: 6)))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: steps.map(\.text))
+    }
+
+    @ViewBuilder private func mark(_ state: TaskStepState) -> some View {
+        switch state {
+        case .done:
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(Glass.accent)
+        case .failed:
+            Image(systemName: "xmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(Glass.rose)
+        case .active:
+            TimelineView(.animation(minimumInterval: 1 / 20)) { ctx in
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Glass.amber)
+                    .offset(x: 1.5 * sin(ctx.date.timeIntervalSinceReferenceDate * 5))
+            }
+        case .pending:
+            Circle().stroke(.white.opacity(0.3), lineWidth: 1.2).frame(width: 7, height: 7)
+        }
     }
 }
 

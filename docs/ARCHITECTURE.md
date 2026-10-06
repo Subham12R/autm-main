@@ -112,7 +112,7 @@ Hovering the idle notch opens the hub: a title row level with the hardware notch
 - **Shelf** (`Widgets/ShelfStore.swift`, `Hub/Widgets/ShelfWidget.swift`): drop files, images, links or text on the notch (a drag with content reaching the closed notch opens it on the Shelf: `NotchController.watchDrag`), drag them back out, AirDrop, remove. Files stay where they are; ones in temporary places, and dropped images or text without a file, are copied to `shelf/`. Beside it, recent copies from `ClipboardStore` (in memory, concealed items skipped).
 - **Mirror** (`Hub/Widgets/MirrorWidget.swift`): the front camera, mirrored; the capture session runs only while the tab is on screen. Nothing is recorded.
 - **Alerts** (`Widgets/Notices.swift`, `Hub/Widgets/NoticesWidget.swift`): live notifications, read two ways: Notification Center's banners as they appear (Accessibility; each is an `AXNotificationCenterBanner` with `title` / `subtitle` / `body` texts, found on `AXWindowCreated` / `AXLayoutChanged`), and macOS's notification history (`group.com.apple.usernoted/db2/db`, needs Full Disk Access) for the ones that never showed a banner; the two are de-duplicated. `NoticeParser` turns delivery and ride apps' words into a `Trip` (brand, 5 stages, ETA, OTP, cancelled): Zomato, Swiggy, Instamart, Blinkit, Zepto, bigbasket, Dunzo, Uber / Uber Eats, Ola, Rapido, Namma Yatri, Amazon, Flipkart and others; any app talking about an order or a parcel counts, chat apps never do. In memory only; `-AUTMNoticeTest YES` checks the parser.
-- **Live activities** in the closed notch (`LiveActivity`): charging flash, running timer, meeting within 10 minutes, album art; a delivery / ride in progress (brand and minutes left, or the ride's OTP) or for 6 s the app that just notified; an equalizer while music plays. The mascot sits in the left wing.
+- **Live activities** in the closed notch (`LiveActivity`): charging flash, running timer, meeting within 10 minutes, album art; a delivery / ride in progress (brand and minutes left, or the ride's OTP) or for 6 s the app that just notified; an equalizer while music plays. The orb sits in the left wing (album art while music plays, a call's timer during a call). `LiveActivities/ActivityCenter` adds calls (meeting windows), the VPN, Focus, drives (with eject), AirDrop and two-line banners; satellites beside the notch show High Alert and a busy timer; screen recording shows its time.
 - **Volume and brightness** (`Control/MediaKeys.swift`, `Notch/LevelHUD.swift`): an event tap takes the media keys, sets the default output's volume / mute (CoreAudio) or the built-in display's brightness (DisplayServices) itself, and drops the key, so macOS draws no overlay; the closed notch grows a row with a draggable bar and speaker / mic mute. Outputs and displays it can't control pass through. Autm's own volume and brightness tools ask the app first (`widget volume|brightness set`) and fall back to AppleScript / the brightness keys.
 - **Keyboard**: the panel can take key status only while the hub is open and idle, and only when you click a text field; it gives it back when the pointer leaves or a task starts, so the agent's typing never lands in the notch.
 
@@ -177,7 +177,43 @@ search opens `spotify:search:` and double-clicks the best result row, then check
 **Follow-ups** (`agent/conversation.py`): "bit more", "again", "play it" are resolved against the
 previous request for 3 minutes.
 
-**Not implemented:** vision fallback for apps with no usable Accessibility tree (games, some canvases). Those tasks fail with a message instead of guessing coordinates.
+## Autopilot: long tasks on screen (`agent/autopilot.py`)
+
+"Book an Uber to the airport", "order a phone case on Amazon", "open YouTube, search lo-fi and play it":
+more steps than a rule or a three-round plan can carry, across pages that change. Autopilot works toward
+the goal one action at a time, with vision and accessibility together:
+
+1. **Observe.** The frontmost app's accessibility tree (every usable element with its frame), on-device OCR
+   of the screen when the tree shows fewer than 25 things (web views, Electron, canvases), and a screenshot
+   of the main screen (`get_screenshot` now returns its `frame` in points) with a numbered box on each of
+   them: set-of-marks, drawn with Pillow, shrunk to 1280 px.
+2. **Decide.** The screenshot, the numbered list (redacted, wrapped as `<screen>` data), the goal and what
+   was done so far go to the Seeing model (Settings › Models: Gemma 4 on this Mac, or Claude / any OpenAI-
+   compatible vision model); it answers with ONE JSON action (`prompts.AUTOPILOT_RULES`): click box N (or
+   x, y), type (into box N, then Return), keys, scroll, open a URL, open an app, wait, ask you, done, fail.
+   Without Screen Recording the writer gets the list alone.
+3. **Guard.** Clicks on anything that buys, orders, books, pays, confirms or sends (`autopilot.FINAL` plus the
+   shared risk words), risky keys, and Return after a message stop for your OK; text that looks like a
+   secret is never typed unless you said it; a "no" ends the run.
+4. **Act.** Through Autm's own controls (every action passes `SafetyGate`; typing is pinned to the app in
+   front) or, by choice, through [computer-use-mcp](https://github.com/domdomegg/computer-use-mcp)
+   (`agent/mcp_client.py`: a small stdio MCP client; `npx -y computer-use-mcp`; points are converted to its
+   API space). URLs open in the browser you named, else the one in front, else your default.
+5. **Check.** A 64×40 grey copy of the screen tells whether anything changed; the next turn is told, and
+   repeats that change nothing are cut off.
+
+Limits: 30 actions and 6 minutes (the task's time budget is extended for it). It's chosen directly for
+goals (`autopilot.wants`: book / order / buy / reserve / add … to cart / get me a cab, or something to do
+on a shopping, food, ride or travel site, or "autopilot: …"), and it takes over when a step of a chain or
+of Laya's plan fails (never after you said no). The notch shows a checklist of the steps (`task_steps`).
+Settings › Skills & Autopilot turns it off or switches the driver.
+
+**Skill Store** (`store/catalog.yaml`, `learn/store.py`, Settings › Skill Store): ready-made workflows to add
+instead of teaching your own. *Goals* (Book an Uber / Ola, compare ride prices, order on Amazon, add to the
+Amazon cart, Flipkart deals, Swiggy, Zomato, Blinkit, YouTube, BookMyShow, unread email, directions) run
+with Autopilot; *routines* (start my workday, deep focus, wind down, meeting mode) run their steps as a
+chain. Adding one saves it as a skill (`origin: store:<id>`), so its triggers ("book an uber to {place}")
+route at the top of the ladder; a missing `{param}` is asked for.
 
 ## Learning (`backend/autm/learn/`)
 
@@ -220,9 +256,9 @@ Logs go to the macOS unified log (`subsystem == "autm"`; `scripts/dev.sh logs`).
 | Folder | What's there |
 |---|---|
 | `App/` | `AUTMApp`, `AppDelegate`: startup, debug flags, wiring; `StatusMenu`: the menu-bar item |
-| `Settings/` | Settings window (`SettingsView`, `SettingsModel`, `SettingsWindow`): Swift shows it, the backend owns the data (`settings_action` → `settings_info`). Exception: the mascot color (General › Appearance) is a UI-only preference in UserDefaults (`AUTMAgentColor`) |
+| `Settings/` | Settings window (`SettingsView`, `SettingsModel`, `SettingsWindow`): Swift shows it, the backend owns the data (`settings_action` → `settings_info`). Exceptions: the look of the notch (`Theme/Appearance.swift`: surface, notch or island, tab bar, layout, accent; keys `AUTMLook…`), the orb's palette (`AUTMAgentColor`) and Home's cards (`AUTMHomeCards`) are UI-only preferences in UserDefaults |
 | `Notch/` | Notch panel and shape, state machine, task feed, confirm / ask views, queue |
-| `Agents/` | The mascot: a notch-shaped head with a screen face. `AgentStyle` (graphite shell, user-chosen face color), `BlobPoses` (state table), `BlobView` (shaded Canvas renderer), `BlobLife` (gaze wander, blinks), `BlobDevBoard` (preview). See [BRAND.md](BRAND.md) |
+| `Agents/` | The orb: `Orb.metal` (the shader), `BlobView` (frame clock, morphs, pointer lean), `BlobPoses` (state table: energy, churn, spin, radius, glow, alarm), `AgentStyle` (palettes), `BlobLife` (breath, drift), `BlobDevBoard` (preview). See [BRAND.md](BRAND.md) |
 | `Voice/` | Audio capture, `SpeechAnalyzer` and legacy transcribers, wake word, hotkeys, spoken approvals (`VoiceController`) |
 | `Bridge/` | `BackendProcess` (spawn), `BackendClient` (WebSocket), `BackendBridge` (routing messages, approvals, stop), generated `Protocol.swift` |
 | `Control/` | `AXTree` (snapshots), `NodeRegistry`, `Actions` (CGEvent / AX), **`SafetyGate`**, `Recorder`, `ScreenCapture`, permissions |

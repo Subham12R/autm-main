@@ -57,6 +57,13 @@ final class TaskFeed {
         state.task = task
     }
 
+    /// Autopilot's checklist; the notch grows a few rows for it (no peek: it would cover what Autopilot clicks).
+    func steps(_ steps: [TaskStep]) {
+        guard var task = state.task else { return }
+        task.steps = steps
+        state.task = task
+    }
+
     func finished(ok: Bool, summary: String? = nil) {
         guard var task = state.task else { return }
         clearOverride()

@@ -15,6 +15,8 @@ struct NotchTimer: Identifiable, Equatable {
     var pausedRemaining: TimeInterval?
 
     var isPaused: Bool { pausedRemaining != nil }
+    /// "Pasta", "Focus"; a timer nobody named is just "Timer" (its label is its length, "5:00").
+    var name: String { label == TimerStore.format(duration) ? "Timer" : label }
 
     func remaining(at now: Date = .now) -> TimeInterval {
         pausedRemaining ?? max(0, ends.timeIntervalSince(now))
@@ -62,11 +64,20 @@ final class TimerStore {
         tick()
     }
 
+    /// Cancelling a Pomodoro phase ends the whole session, so it doesn't sit half-alive with no timer.
     func cancel(_ id: UUID) {
+        if timers.first(where: { $0.id == id })?.isPomodoro == true { stopPomodoro(); return }
         timers.removeAll { $0.id == id }
     }
 
-    func cancelAll() { timers.removeAll() }
+    func cancelAll() {
+        timers.removeAll()
+        session = nil
+    }
+
+    /// The timer a single big display shows, whoever started it (you, Laya or a Pomodoro): the running
+    /// one that ends first, else a paused one.
+    var featured: NotchTimer? { soonest ?? timers.first }
 
     /// The timer whose label matches what was said, else the one ending first (Laya: "pause the pasta timer").
     func find(_ label: String?) -> NotchTimer? {
@@ -186,7 +197,7 @@ final class TimerStore {
                 if !done.isEmpty {
                     self.timers.removeAll { t in done.contains { $0.id == t.id } }
                     for t in done {
-                        NSSound(named: "Glass")?.play()
+                        if UserDefaults.standard.object(forKey: "AUTMTimerSound") as? Bool ?? true { NSSound(named: "Glass")?.play() }
                         self.onFinish?(t)
                         if t.isPomodoro { self.advancePomodoro() }
                         else if let rest = t.breakAfter { self.start(seconds: rest, label: "Break") }

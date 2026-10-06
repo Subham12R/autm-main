@@ -10,15 +10,48 @@ final class NotchState {
     /// Open while hovered, peeking, talking to it, waiting for your approval, or showing a widget.
     var expanded: Bool {
         // hovering the volume / brightness bar keeps it a bar instead of opening the notch
-        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown)
+        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown || editingHome || fileDrag)
     }
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
     var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
-    var expandedSize: CGSize { hasPrompt ? Theme.confirmSize : showsHub ? Theme.hubSize : Theme.expandedSize }
+    var expandedSize: CGSize {
+        hasPrompt ? Theme.confirmSize : showsHub ? CGSize(width: Theme.hubSize.width, height: hubHeight)
+            : stepRows > 0 ? CGSize(width: Theme.stepsWidth, height: Theme.expandedSize.height + CGFloat(stepRows) * Theme.stepRow + 14)
+            : Theme.expandedSize
+    }
+    /// Rows of Autopilot's checklist under the agent row (the last few steps).
+    var stepRows: Int {
+        guard !isVoiceActive, !learning, let steps = task?.steps else { return 0 }
+        return min(steps.count, Theme.maxStepRows)
+    }
+    /// The hub's own height: the floating capsule sits below it, so the widget keeps the bar's room.
+    var hubHeight: CGFloat {
+        if tab == .home && !editingHome && Appearance.shared.tabBar == .floating { return Theme.homeHeight }
+        return Theme.hubSize.height - (Appearance.shared.tabBar == .floating ? 6 : 0)
+    }
+    /// The floating tab capsule shows under the open hub.
+    var showsCapsule: Bool { expanded && showsHub && Appearance.shared.tabBar == .floating && !capsuleHidden }
+    /// The teleprompter reading: everything goes to the script, no tabs.
+    var capsuleHidden = false
 
     // hub (widgets)
     var tab: WidgetID = .home
+    /// Something from another app is being dragged over the notch: the Shelf shows its drop zones
+    /// (and the notch stays open) until the mouse is let go.
+    var fileDrag = false
+    /// Just dropped something: the notch closes and stays closed under the pointer until it leaves.
+    var hoverSuppressed = false
+
+    /// A drop landed on the Shelf's zones: close up and let the closed notch show how it goes.
+    func closeAfterDrop() {
+        fileDrag = false
+        hubShown = false
+        hoverSuppressed = true
+        hovering = false
+    }
+    /// Editing Home's cards (stays open until ✕ or ✓).
+    var editingHome = false
     /// Pin button in the hub header: stays open until unpinned.
     var hubPinned = false
     /// Laya opened a widget ("what's the weather"); closes on its own.
@@ -52,21 +85,36 @@ final class NotchState {
     static let hudRow: CGFloat = 38            // and a row taller, for the bar and its buttons
     /// The closed notch's size right now: a little bigger while the volume / brightness bar shows.
     var restingSize: CGSize {
-        level == nil ? collapsedSize
-            : CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height + Self.hudRow)
+        if level != nil {
+            return CGSize(width: collapsedSize.width + 2 * Self.hudExtra, height: collapsedSize.height + Self.hudRow)
+        }
+        if showsBanner {                                   // a two-line moment: VPN, a drive, the battery
+            return CGSize(width: max(collapsedSize.width + 150, 420), height: bannerTop + Self.bannerRow)
+        }
+        return collapsedSize
     }
+    static let bannerRow: CGFloat = 58
+    /// A banner shows in the closed notch (never over the volume bar or the open notch).
+    var showsBanner: Bool { ActivityCenter.shared.banner != nil && level == nil && !expanded && revealed }
+    /// Where a banner's row starts: under the hardware notch, or at the island's top.
+    var bannerTop: CGFloat { floating ? 0 : collapsedSize.height }
     var hasHardwareNotch = false
+    /// A free-standing island below the menu bar (Settings › Appearance) instead of the notch itself.
+    var floating = false
+    /// How far below the screen's top edge the notch starts (the menu bar and a gap, when floating).
+    var topInset: CGFloat = 0
 
     /// Before the reveal: exactly the hardware notch (invisible), or the pill itself on
     /// screens without one (it's slid up out of view instead).
     var hiddenSize: CGSize {
-        hasHardwareNotch
+        hasHardwareNotch && !floating
             ? CGSize(width: collapsedSize.width - 2 * Theme.wing, height: collapsedSize.height)
             : collapsedSize
     }
     var task: AgentTask?
     var backendConnected = false                         // false -> mascot sleeps
     var blobOverride: BlobState?                         // set by `ui_state`
+    var speaking = false                                  // Autm's own voice is talking (the orb pulses)
     var statusLabel: String?                             // `ui_state.label`, shown when there's no task
 
     // voice (push-to-talk)
@@ -95,6 +143,7 @@ final class NotchState {
     /// `ui_state`, then the task phase.
     var blob: BlobState {
         if voice == .listening { return .listening }
+        if speaking { return .speaking }
         if !backendConnected { return .sleep }
         if let blobOverride { return blobOverride }
         switch task?.phase {

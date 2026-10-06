@@ -53,8 +53,14 @@ final class UsageStore {
         loading = true
         defer { loading = false }
         let cloud = settings.cloudUsage
-        var found = await Task.detached(priority: .utility) { UsageScan.local() }.value
+        var found = await Task.detached(priority: .utility) {
+            UsageScan.local() + [UsageScan.cursorLocal(), UsageScan.antigravityLocal()].compactMap { $0 }
+        }.value
         if cloud {
+            if let i = found.firstIndex(where: { $0.id == "cursor" }), let limit = await UsageScan.cursorCloud() {
+                found[i].limits = [limit]
+                found[i].note = nil
+            }
             if let i = found.firstIndex(where: { $0.id == "claude" }), let limits = await UsageScan.claudeCloud() {
                 found[i].limits = limits.limits
                 found[i].plan = limits.plan ?? found[i].plan
@@ -288,6 +294,66 @@ nonisolated enum UsageScan {
 
     /// Claude plan limits (5-hour, weekly) with Claude Code's own sign-in from the keychain.
     /// macOS asks you once to let Autm read it.
+    // MARK: Cursor and Antigravity (VS Code forks: their state lives in a SQLite key-value table)
+
+    private static func vscdb(_ app: String, _ key: String) -> String? {
+        let db = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/\(app)/User/globalStorage/state.vscdb")
+        guard FileManager.default.fileExists(atPath: db.path) else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        p.arguments = ["-readonly", db.path, "select value from ItemTable where key = '\(key)'"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        p.waitUntilExit()
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return out.isEmpty ? nil : out
+    }
+
+    /// Cursor on this Mac: its plan, from its own state (no network).
+    static func cursorLocal() -> ProviderUsage? {
+        guard let plan = vscdb("Cursor", "cursorAuth/stripeMembershipType") else { return nil }
+        var u = ProviderUsage(id: "cursor", name: "Cursor")
+        u.plan = plan.capitalized
+        u.note = "Plan from Cursor on this Mac; turn on cloud limits for requests used"
+        return u
+    }
+
+    /// Cursor's monthly request limit, asked of cursor.com with Cursor's own saved sign-in.
+    static func cursorCloud() async -> UsageLimit? {
+        guard let token = vscdb("Cursor", "cursorAuth/accessToken") else { return nil }
+        let parts = token.split(separator: ".")
+        guard parts.count >= 2 else { return nil }
+        var b64 = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let payload = Data(base64Encoded: b64),
+              let claims = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let sub = claims["sub"] as? String, let user = sub.split(separator: "|").last.map(String.init) else { return nil }
+        var req = URLRequest(url: URL(string: "https://cursor.com/api/usage?user=\(user)")!)
+        req.setValue("WorkosCursorSessionToken=\(user)%3A%3A\(token)", forHTTPHeaderField: "Cookie")
+        req.timeoutInterval = 8
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let models = json.values.compactMap { $0 as? [String: Any] }
+        guard let main = models.first(where: { ($0["maxRequestUsage"] as? Int ?? 0) > 0 }),
+              let used = main["numRequests"] as? Int, let max = main["maxRequestUsage"] as? Int else { return nil }
+        let start = (json["startOfMonth"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+        return UsageLimit(name: "Requests", used: min(1, Double(used) / Double(max)),
+                          resets: start.flatMap { Calendar.current.date(byAdding: .month, value: 1, to: $0) }, asOf: .now)
+    }
+
+    /// Antigravity on this Mac (shown when installed; it keeps its quota to itself).
+    static func antigravityLocal() -> ProviderUsage? {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Antigravity")
+        guard FileManager.default.fileExists(atPath: dir.path) else { return nil }
+        var u = ProviderUsage(id: "antigravity", name: "Antigravity")
+        u.note = "Antigravity doesn't share its quota with other apps yet"
+        return u
+    }
+
     static func claudeCloud() async -> (limits: [UsageLimit], plan: String?)? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: "Claude Code-credentials",

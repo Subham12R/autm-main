@@ -239,6 +239,9 @@ nonisolated enum Actions {
             }
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
                 .post(tap: .cghidEventTap)
+        } else if let x = args["x"]?.number, let y = args["y"]?.number {      // Autopilot: scroll that part of the screen
+            CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)?
+                .post(tap: .cghidEventTap)
         }
         CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
                 wheel1: Int32(-dy), wheel2: Int32(-dx), wheel3: 0)?

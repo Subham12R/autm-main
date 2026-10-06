@@ -23,6 +23,7 @@ class Model(BaseModel):
 class BlobState(StrEnum):
     IDLE = "idle"
     LISTENING = "listening"
+    SPEAKING = "speaking"
     THINKING = "thinking"
     WINK = "wink"
     HAPPY = "happy"
@@ -91,6 +92,7 @@ class WidgetKind(StrEnum):
     CLIPBOARD = "clipboard"
     VOLUME = "volume"
     BRIGHTNESS = "brightness"
+    NOTICES = "notices"
 
 
 class WidgetActionKind(StrEnum):
@@ -132,6 +134,9 @@ class SettingsActionKind(StrEnum):
     SET_DECISION_LOG = "set_decision_log"
     SET_AUTO_PRACTICE = "set_auto_practice"
     PRACTICE = "practice"
+    SET_AUTOPILOT = "set_autopilot"
+    SET_AUTOPILOT_DRIVER = "set_autopilot_driver"
+    INSTALL_SKILL = "install_skill"
 
 
 class ProviderKind(StrEnum):
@@ -148,6 +153,13 @@ class ProviderKind(StrEnum):
     WHISPER = "whisper"
     KOKORO = "kokoro"
     PIPER = "piper"
+
+
+class TaskStepState(StrEnum):
+    PENDING = "pending"
+    ACTIVE = "active"
+    DONE = "done"
+    FAILED = "failed"
 
 
 class AppRef(Model):
@@ -266,6 +278,7 @@ class Tree(Model):
 
 class Screenshot(Model):
     path: str  # Temp PNG, deleted after the step
+    frame: list[float] | None = None  # What was captured, in global screen points (x, y, w, h; top-left origin), so image pixels map back to points
 
 
 class ActResult(Model):
@@ -377,7 +390,7 @@ class TaskQueued(Model):
 class SettingsAction(Model):
     """From the Settings window. The backend answers with settings_info (also for refresh)."""
     action: SettingsActionKind
-    name: str | None = None  # delete_skill: the skill's name
+    name: str | None = None  # delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp
     value: bool | None = None  # set_decision_log: on/off
 
 
@@ -405,6 +418,10 @@ class SettingsInfo(Model):
     data_dir: str
     message: str | None = None  # Result of the last action, shown once
     auto_practice: bool | None = None  # Practice (train) right after teaching a skill; off = only when you ask
+    store: list[StoreItem] | None = None
+    autopilot: bool | None = None  # Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
+    autopilot_driver: str | None = None  # autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)
+    autopilot_mcp: str | None = None  # computer-use-mcp status: ready, or what's missing
 
 
 class ErrorPayload(Model):
@@ -475,6 +492,31 @@ class Polish(Model):
     app: str | None = None  # the app it goes into, for tone
 
 
+class TaskStep(Model):
+    text: str  # One step, past tense once done, <= 60 chars
+    state: TaskStepState
+
+
+class TaskSteps(Model):
+    """Autopilot's checklist for a multi-step task (newest last); the notch shows it under the headline."""
+    steps: list[TaskStep]
+    goal: str | None = None  # What it's working toward, short
+
+
+class StoreItem(Model):
+    """A ready-made workflow in the Skill Store."""
+    id: str
+    name: str
+    description: str
+    category: str
+    kind: str  # routine (spoken steps, run in order) | goal (Autopilot works toward it on screen)
+    triggers: list[str]
+    apps: list[str] | None = None  # Apps or sites it uses
+    symbol: str | None = None  # SF Symbol
+    author: str | None = None
+    installed: bool
+
+
 class Envelope(Model):
     """Wire envelope: {v, id, reply_to, type, ts, payload}."""
     v: int = PROTOCOL_VERSION
@@ -491,6 +533,7 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "task_started": TaskStarted,
     "task_progress": TaskProgress,
     "task_finished": TaskFinished,
+    "task_steps": TaskSteps,
     "get_tree": GetTree,
     "get_screen_text": GetScreenText,
     "get_screenshot": GetScreenshot,
@@ -531,7 +574,7 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "polished": Transcript,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error', 'polished'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'task_steps', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error', 'polished'})
 FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error', 'polish'})
 
 

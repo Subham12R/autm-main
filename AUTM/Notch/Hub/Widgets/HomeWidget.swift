@@ -48,11 +48,48 @@ struct HomeWidget: View {
 }
 
 /// Artwork with the player's round badge, the track, small controls; or a nudge to start some music.
-private struct MusicRow: View {
+struct MusicRow: View {
     let state: NotchState
     let hub: HubModel
 
+    /// Side by side when there's room; art over the title in a narrow card.
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            wide
+            compact
+        }
+    }
+
+    @ViewBuilder private var compact: some View {
+        let music = hub.music
+        VStack(alignment: .leading, spacing: 6) {
+            if let t = music.track {
+                BadgedArtwork(store: music, size: 52)
+                Text(t.title.isEmpty ? "Unknown" : t.title)
+                    .font(.system(size: 13.5, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Text(t.artist).font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.5)).lineLimit(1)
+                HStack(spacing: 14) {
+                    HubIconButton(symbol: "backward.end.fill", size: 12, tint: .white) { music.previous() }
+                    HubIconButton(symbol: music.playing ? "pause.fill" : "play.fill", size: 15,
+                                  tint: hub.settings.artworkTint ? music.accent : .white) { music.playPause() }
+                    HubIconButton(symbol: "forward.end.fill", size: 12, tint: .white) { music.next() }
+                }
+                .offset(x: -6)
+            } else {
+                Image(systemName: "music.note")
+                    .font(.system(size: 18, weight: .medium)).foregroundStyle(Glass.faint)
+                    .frame(width: 52, height: 52)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.06)))
+                Spacer(minLength: 0)
+                Text("Nothing playing").font(.system(size: 13.5, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Button("Open a player") { state.tab = .music }
+                    .buttonStyle(.plain).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder private var wide: some View {
         let music = hub.music
         if let t = music.track {
             let tint = hub.settings.artworkTint ? music.accent : .white
@@ -98,7 +135,7 @@ private struct MusicRow: View {
 }
 
 /// "Oct" and the days around today (today in the accent, with its weekday), then today's events.
-private struct DayStrip: View {
+struct DayStrip: View {
     let state: NotchState
     let hub: HubModel
     private let cal = Calendar.current

@@ -26,7 +26,8 @@ NOTES = AppAdapter(
     aliases=("new note", "make a note", "create a note", "add a note", "note down", "note that"),
     intents=[
         Intent("new", "make a new note", new_note,
-               [r"\b(?:new|make a|create a|add a|write a) note(?: (?:saying|that says|with)\s+(?P<text>.+))?$",
+               [r"\b(?:create|make|add|start|new) (?:a |an )?(?:new |empty |blank )?note,?(?: and)? (?:name|call|title)d?(?: it)? (?P<text>.+)$",
+                r"\b(?:new|make a|create a|add a|write a)(?: new)? note(?: (?:saying|that says|with)\s+(?P<text>.+))?$",
                 r"\bnote (?:down|that)\s+(?P<text>.+)$"]),
     ],
 )

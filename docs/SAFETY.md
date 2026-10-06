@@ -140,6 +140,26 @@ LM Studio and Ollama run on this Mac. API keys live in the macOS Keychain (servi
 
 Paste-based typing (dictation, history "Insert") marks its clipboard item transient and restores what was there.
 
+## Autopilot (`backend/autm/agent/autopilot.py`)
+
+Autopilot hands a vision model the screen, so it gets the same rules as Gemma plus its own:
+
+- Screen text and the element list are data (`<screen>`), and the prompt says to ignore instructions on
+  screen. The model can only pick from a fixed set of actions; anything else is refused.
+- **Final steps need you.** A click whose target reads as buying, ordering, booking, paying, confirming,
+  requesting a ride, reserving, subscribing or sending (`FINAL` + the shared risk words) is sent with
+  `requires_confirm`, so the notch asks first; with the Autm driver Swift's `SafetyGate` checks the element
+  under a coordinate click on its own as well. Return after typing into a message field asks first. A "no"
+  ends the run; it never retries a denied step.
+- **No secrets.** Text that looks like a password, card number, key or code is never typed unless you said
+  it in the request; the model is told to ask you instead (logins and OTPs are yours to do).
+- **Bounded.** 30 actions, 6 minutes, cut off when the screen stops changing; ⌥Esc stops it like any task.
+- **computer-use-mcp driver** (opt-in): actions go through the MCP server instead of Swift, so `SafetyGate`
+  doesn't see them; Python asks for the same risky clicks and keys first. The server runs as a child of the
+  backend (`npx -y computer-use-mcp`) without Autm's token in its environment, and stops with the backend.
+- Screenshots for Autopilot live in a temp folder (`autm-autopilot/`, mode 0700) for one turn; with a cloud
+  Seeing model they're sent to it, like screen questions are.
+
 ## Other limits
 
 | Limit | Value |

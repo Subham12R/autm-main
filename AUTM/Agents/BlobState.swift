@@ -1,9 +1,9 @@
 import Foundation
 
-/// What the mascot is expressing. Poses live in `BlobPoses`.
+/// What the orb is expressing. Poses live in `BlobPoses`.
 /// Raw values are the protocol's `BlobState` (protocol/messages.schema.json).
 nonisolated enum BlobState: String, CaseIterable, Identifiable, Codable, Sendable {
-    case idle, listening, thinking, wink, happy, done, alert, sleep
+    case idle, listening, speaking, thinking, wink, happy, done, alert, sleep
 
     var id: String { rawValue }
 
@@ -33,15 +33,15 @@ nonisolated enum BlobState: String, CaseIterable, Identifiable, Codable, Sendabl
         switch self {
         case .sleep: 0.15
         case .thinking, .alert: 0
-        case .listening: 0.4
+        case .listening, .speaking: 0.4
         default: 1
         }
     }
 
-    /// Whether the eyes follow the mouse pointer (not while thinking, alarmed or asleep).
+    /// Whether the highlight leans toward the mouse pointer (not while thinking, alarmed or asleep).
     var followsCursor: Bool {
         switch self {
-        case .idle, .listening, .wink, .happy, .done: true
+        case .idle, .listening, .speaking, .wink, .happy, .done: true
         case .thinking, .alert, .sleep: false
         }
     }

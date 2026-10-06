@@ -42,6 +42,27 @@ _ROLLBACK = re.compile(r"^(?:undo (?:the )?(?:last )?(?:training|learning)|roll 
                        r"forget what you (?:just )?learned)[.!]?$", re.I)
 
 
+# "create a workflow that when I say start dev, you open Cursor, my terminal and Spotify and play music"
+_ROUTINE = re.compile(
+    r"^(?:(?:create|make|set up|add|save|build)(?: me)? (?:a |an )?(?:new )?(?:workflow|routine|shortcut|macro|voice command|command)"
+    r"(?: (?:called|named) [\"“]?(?P<name>[^,\"”]+?)[\"”]?)?,?(?: (?:that|which|so that|where|for))?,? )?"
+    r"when(?:ever)? i say [\"“']?(?P<trigger>[^,\"”']+?)(?:[\"”']\s*,?|,|\s+(?=(?:you|autm|then|it)\b))\s*"
+    r"(?:(?:uh+|um+|so|okay)[,.]?\s+)*"
+    r"(?:(?:you|autm) (?:will|should|can|must|need to|have to) |(?:you )?(?:then |please |just )|(?:it|that) (?:should|will) )?"
+    r"(?P<steps>.+)$", re.I)
+
+
+def routine(text: str) -> tuple[str, str] | None:
+    """(trigger phrase, the steps as said) for a spoken routine, else None."""
+    m = _ROUTINE.match(text.strip())
+    if not m:
+        return None
+    trigger = re.sub(r"\s+", " ", m["trigger"]).strip(" .,'\"").lower()
+    if len(trigger.split()) > 6 or not trigger:
+        return None
+    return trigger, m["steps"].strip(" .")
+
+
 def is_teach(text: str) -> str | None:
     """'' for a plain "learn this", the skill's name for "learn how to X", None otherwise."""
     m = _TEACH.match(text.strip())

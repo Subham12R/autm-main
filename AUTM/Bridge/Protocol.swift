@@ -62,6 +62,7 @@ nonisolated enum WidgetKind: String, Codable, Sendable, CaseIterable {
     case clipboard
     case volume
     case brightness
+    case notices
 }
 
 nonisolated enum WidgetActionKind: String, Codable, Sendable, CaseIterable {
@@ -103,6 +104,9 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case setDecisionLog = "set_decision_log"
     case setAutoPractice = "set_auto_practice"
     case practice
+    case setAutopilot = "set_autopilot"
+    case setAutopilotDriver = "set_autopilot_driver"
+    case installSkill = "install_skill"
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -119,6 +123,13 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case whisper
     case kokoro
     case piper
+}
+
+nonisolated enum TaskStepState: String, Codable, Sendable, CaseIterable {
+    case pending
+    case active
+    case done
+    case failed
 }
 
 nonisolated struct AppRef: Codable, Sendable, Equatable {
@@ -308,6 +319,8 @@ nonisolated struct Tree: Codable, Sendable, Equatable {
 nonisolated struct Screenshot: Codable, Sendable, Equatable {
     /// Temp PNG, deleted after the step
     var path: String
+    /// What was captured, in global screen points (x, y, w, h; top-left origin), so image pixels map back to points
+    var frame: [Double]?
 }
 
 nonisolated struct ActResult: Codable, Sendable, Equatable {
@@ -442,7 +455,7 @@ nonisolated struct TaskQueued: Codable, Sendable, Equatable {
 /// From the Settings window. The backend answers with settings_info (also for refresh).
 nonisolated struct SettingsAction: Codable, Sendable, Equatable {
     var action: SettingsActionKind
-    /// delete_skill: the skill's name
+    /// delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp
     var name: String?
     /// set_decision_log: on/off
     var value: Bool?
@@ -485,6 +498,13 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var message: String?
     /// Practice (train) right after teaching a skill; off = only when you ask
     var autoPractice: Bool?
+    var store: [StoreItem]?
+    /// Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
+    var autopilot: Bool?
+    /// autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)
+    var autopilotDriver: String?
+    /// computer-use-mcp status: ready, or what's missing
+    var autopilotMcp: String?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -496,6 +516,10 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case dataDir = "data_dir"
         case message
         case autoPractice = "auto_practice"
+        case store
+        case autopilot
+        case autopilotDriver = "autopilot_driver"
+        case autopilotMcp = "autopilot_mcp"
     }
 }
 
@@ -582,6 +606,36 @@ nonisolated struct Polish: Codable, Sendable, Equatable {
     var app: String?
 }
 
+nonisolated struct TaskStep: Codable, Sendable, Equatable {
+    /// One step, past tense once done, <= 60 chars
+    var text: String
+    var state: TaskStepState
+}
+
+/// Autopilot's checklist for a multi-step task (newest last); the notch shows it under the headline.
+nonisolated struct TaskSteps: Codable, Sendable, Equatable {
+    var steps: [TaskStep]
+    /// What it's working toward, short
+    var goal: String?
+}
+
+/// A ready-made workflow in the Skill Store.
+nonisolated struct StoreItem: Codable, Sendable, Equatable {
+    var id: String
+    var name: String
+    var description: String
+    var category: String
+    /// routine (spoken steps, run in order) | goal (Autopilot works toward it on screen)
+    var kind: String
+    var triggers: [String]
+    /// Apps or sites it uses
+    var apps: [String]?
+    /// SF Symbol
+    var symbol: String?
+    var author: String?
+    var installed: Bool
+}
+
 /// Every message, keyed by its wire `type`. Unknown types decode to `.unknown`.
 nonisolated enum Message: Sendable, Equatable {
     case helloAck(HelloAck)
@@ -589,6 +643,7 @@ nonisolated enum Message: Sendable, Equatable {
     case taskStarted(TaskStarted)
     case taskProgress(TaskProgress)
     case taskFinished(TaskFinished)
+    case taskSteps(TaskSteps)
     case getTree(GetTree)
     case getScreenText(GetScreenText)
     case getScreenshot(GetScreenshot)
@@ -636,6 +691,7 @@ nonisolated enum Message: Sendable, Equatable {
         case .taskStarted: "task_started"
         case .taskProgress: "task_progress"
         case .taskFinished: "task_finished"
+        case .taskSteps: "task_steps"
         case .getTree: "get_tree"
         case .getScreenText: "get_screen_text"
         case .getScreenshot: "get_screenshot"
@@ -716,6 +772,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case "task_started": message = .taskStarted(try c.decode(TaskStarted.self, forKey: .payload))
         case "task_progress": message = .taskProgress(try c.decode(TaskProgress.self, forKey: .payload))
         case "task_finished": message = .taskFinished(try c.decode(TaskFinished.self, forKey: .payload))
+        case "task_steps": message = .taskSteps(try c.decode(TaskSteps.self, forKey: .payload))
         case "get_tree": message = .getTree(try c.decode(GetTree.self, forKey: .payload))
         case "get_screen_text": message = .getScreenText(try c.decode(GetScreenText.self, forKey: .payload))
         case "get_screenshot": message = .getScreenshot(try c.decode(GetScreenshot.self, forKey: .payload))
@@ -771,6 +828,7 @@ nonisolated struct Envelope: Codable, Sendable {
         case .taskStarted(let payload): try c.encode(payload, forKey: .payload)
         case .taskProgress(let payload): try c.encode(payload, forKey: .payload)
         case .taskFinished(let payload): try c.encode(payload, forKey: .payload)
+        case .taskSteps(let payload): try c.encode(payload, forKey: .payload)
         case .getTree(let payload): try c.encode(payload, forKey: .payload)
         case .getScreenText(let payload): try c.encode(payload, forKey: .payload)
         case .getScreenshot(let payload): try c.encode(payload, forKey: .payload)

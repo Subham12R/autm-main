@@ -87,11 +87,11 @@ BROWSER_KEYS: list[tuple[str, str, str, str]] = [   # (pattern, tool name, key c
     (r"^(?:go )?forward(?: a page)?$|^next page$", "browser.forward", "cmd+]", "Forward"),
     (r"^(?:reload|refresh)(?: the| this)?(?: page| tab)?$", "browser.reload", "cmd+r", "Reloaded"),
     (r"^(?:open |make )?(?:a )?new tab$", "browser.new_tab", "cmd+t", "New tab"),
-    (r"^close (?:the |this |that )?(?:current |duplicate |extra |second |other )?(?:\w+ )?tab$", "browser.close_tab", "cmd+w", "Closed the tab"),
+    (r"^close (?:the |this |that )?(?:current |duplicate |extra |second |other |active )?tab$", "browser.close_tab", "cmd+w", "Closed the tab"),
     (r"^(?:go to |switch to )?(?:the )?next tab$", "browser.next_tab", "ctrl+tab", "Next tab"),
     (r"^(?:go to |switch to )?(?:the )?previous tab$", "browser.previous_tab", "ctrl+shift+tab", "Previous tab"),
-    (r"^scroll(?: the page)? down(?: a bit| more)?$|^page down$", "browser.scroll_down", "space", "Scrolled down"),
-    (r"^scroll(?: the page)? up(?: a bit| more)?$|^page up$", "browser.scroll_up", "shift+space", "Scrolled up"),
+    (r"^scroll(?: the page)? down(?: a bit| more)?$|^page down$", "browser.scroll_down", "pagedown", "Scrolled down"),
+    (r"^scroll(?: the page)? up(?: a bit| more)?$|^page up$", "browser.scroll_up", "pageup", "Scrolled up"),
 ]
 PLAY_IT = re.compile(r"^(?:play|open|click|start|watch)(?: on)? (?:it|that|this|that one|this one)(?: please)?$", re.I)
 SEARCH_HERE = re.compile(r"^(?:search|look up|find)(?: for)? (?P<query>.+?)(?: (?:here|in (?:this|the) browser))?$", re.I)

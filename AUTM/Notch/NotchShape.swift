@@ -3,6 +3,8 @@ import SwiftUI
 struct NotchShape: Shape {
     var topRadius: CGFloat
     var bottomRadius: CGFloat
+    /// A free-standing island (below the menu bar): every corner rounded, no flare into the top edge.
+    var floating = false
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { .init(topRadius, bottomRadius) }
@@ -10,6 +12,10 @@ struct NotchShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
+        if floating {
+            let r = min(rect.height / 2, bottomRadius + topRadius * 0.6)
+            return RoundedRectangle(cornerRadius: r, style: .continuous).path(in: rect)
+        }
         var p = Path()
         let t = topRadius, b = bottomRadius
 

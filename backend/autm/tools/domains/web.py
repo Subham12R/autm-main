@@ -82,6 +82,37 @@ async def youtube_search(ctx: Ctx) -> str:
     return f"Looking for {query} on YouTube"
 
 
+async def _github_user() -> str | None:
+    for cmd in (["/usr/bin/git", "config", "--global", "github.user"], ["/opt/homebrew/bin/gh", "api", "user", "-q", ".login"]):
+        try:
+            p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            out, _ = await asyncio.wait_for(p.communicate(), 5)
+        except (OSError, TimeoutError):
+            continue
+        if p.returncode == 0 and (user := out.decode().strip()):
+            return user
+    return None
+
+
+async def github(ctx: Ctx) -> str:
+    """Your repositories, pull requests (yours, or waiting on your review), issues or notifications."""
+    t = ctx.task.lower()
+    if re.search(r"\b(?:review|reviewed|reviewing)\b", t):
+        url, said = "https://github.com/pulls/review-requested", "Pull requests waiting for your review"
+    elif re.search(r"\b(?:prs?|pull|push requests?)\b", t):
+        url, said = "https://github.com/pulls", "Your pull requests"
+    elif re.search(r"\bissues?\b", t):
+        url, said = "https://github.com/issues", "Your issues"
+    elif re.search(r"\bnotifications?\b", t):
+        url, said = "https://github.com/notifications", "Your GitHub notifications"
+    else:
+        user = await _github_user()
+        url = f"https://github.com/{user}?tab=repositories" if user else "https://github.com/dashboard"
+        said = "Your repositories"
+    await _open(url, await _browser(ctx.args.get("browser")))
+    return said
+
+
 # MARK: Mac
 
 async def _wifi_device() -> str:
@@ -148,11 +179,25 @@ TOOLS = [
                    r"1st|2nd|3rd|top|last|next|it|this|that)\b)(?P<query>.+?) (?:on|in) youtube"
                    r"(?: that i have (?:open|opened).*| in (?:my |the )?\w+)?$",
                    r"^(?:search|look up|find|show me)(?: for)? (?:the |a |some )?(?!.*\b(?:and then|then)\b)(?P<query>.+?\bvideos?)$",
-                   r"^(?:search|look up) youtube for (?P<query>.+)$"],
+                   r"^(?:search|look up) youtube for (?P<query>.+)$",
+                   r"^(?:play|find|show|put on|watch)(?: me)? (?:a |an |some |the )?(?:youtube )?(?:video|videos|shorts?|shots) "
+                   r"(?:of|for|about|on|by|from) (?P<query>.+?)(?: (?:on|in) youtube)?$",
+                   r"^(?:play|find|show|put on|watch)(?: me)? (?:a |an |some )(?P<query>(?!.*\b(?:first|second|third|1st|2nd|3rd|next|last)\b)"
+                   r"[\w' -]+? (?:video|videos|shorts)(?: (?:of|by|for|from|about|on) [\w' .,-]+?)?)(?: (?:on|in) youtube)?$"],
          examples=(["find me good music on youtube", "search youtube for lo-fi beats", "play arijit singh on youtube",
                     "find a cooking video on youtube", "look up swift tutorials on youtube", "show me cat videos on youtube",
                     "find music in youtube that I have open in safari", "search youtube for the new trailer"],
                    ["put on some youtube music for me"]), spoken=True),
+    Tool("web.github", "open my GitHub repositories, pull requests, issues or notifications", github, risk="read",
+         needs=r"\b(?:github|gitub|git hub|repos?|repose|repositories|prs?|pull requests?|issues)\b",
+         triggers=[r"^(?:check|open|show|see|go to)(?: me)? (?:my |the )?(?:github |gitub |git hub )?(?:repos?|repose|repositories)(?: on github)?$",
+                   r"^(?:open|check) (?:my )?(?:github|gitub|git hub|get up)(?: and| then|,)? (?:check|see|show|open)(?: me)? (?:my |the )?"
+                   r"(?:prs?|pull requests?|repos?|repositories|issues|notifications)\b.*$",
+                   r"^(?:check|show|open)(?: me)? (?:my |the )?(?:github )?(?:prs?|pull requests?|issues)(?: (?:on|in) github)?(?: that need(?:s)? (?:a )?review(?:ing)?)?$",
+                   r"^(?:open|show|check)(?: me)? (?:the )?(?:pull|push) requests? (?:that|which) (?:need|needs) (?:to be )?review(?:ed)?\b.*$"],
+         examples=(["check my repos", "open my github and check the PRs", "show my pull requests", "check my repositories",
+                    "open the pull requests that need review", "show my github issues", "check my PRs", "open my github repos"],
+                   ["anything waiting for my review on github"])),
     Tool("mac.wifi", "turn Wi-Fi on or off", wifi, [Param("on", "boolean", "true for on, false for off")], risk="local",
          needs=r"\b(?:wi-?fi|wireless|internet)",
          triggers=[r"^(?:turn|switch) (?:on|off) (?:the |my )?wi-?fi$", r"^(?:turn|switch) (?:the |my )?wi-?fi (?:on|off)$",

@@ -12,6 +12,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private let settings: VoiceSettings
     private var finished: (() -> Void)?
     private(set) var lastSpoke = Date.distantPast
+    /// true while a sentence is being said, false when it ends (the orb pulses with it).
+    var onSpeaking: ((Bool) -> Void)?
 
     init(settings: VoiceSettings) {
         self.settings = settings
@@ -43,6 +45,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { then?(); return }
         stop()
+        onSpeaking?(true)
         if ModelSettings.shared.voiceEngine != .apple, let synthesize = Self.synthesize {
             generation += 1
             let mine = generation
@@ -56,6 +59,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
                     p.delegate = self
                     player = p
                     p.play()
+                    onSpeaking?(true)
                 } else {
                     finished = then
                     speakApple(text, style: style, then: then)        // the engine failed: Apple's voice says it
@@ -99,6 +103,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     nonisolated private func done() {
         Task { @MainActor in
             lastSpoke = .now
+            if !(synth.isSpeaking || player?.isPlaying == true) { onSpeaking?(false) }   // not a stop() before the next sentence
             let f = finished
             finished = nil
             f?()
