@@ -201,13 +201,20 @@ final class ActivityCenter {
         }
     }
 
+    /// AirDropped files already announced (by name), so a rename or a second look doesn't repeat it.
+    @ObservationIgnored private var announced = Set<String>()
+
     // MARK: AirDrop
 
     /// AirDrop saves into Downloads; a new file there whose quarantine names AirDrop's sharing daemon
     /// is something that just arrived.
     private func watchDownloads() {
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-        seenDownloads = Set((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [])
+        do {
+            seenDownloads = Set(try FileManager.default.contentsOfDirectory(atPath: dir.path))
+        } catch {   // Files & Folders › Downloads not allowed: AirDrop arrivals can't be seen
+            FileLog.write("airdrop", "can't read Downloads (\((error as NSError).code)): allow it in Privacy & Security › Files & Folders")
+        }
         let fd = open(dir.path, O_EVTONLY)
         guard fd >= 0 else { return }
         let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: .write, queue: .main)
@@ -225,9 +232,19 @@ final class ActivityCenter {
         seenDownloads = now
         for name in added where !name.hasPrefix(".") && !name.hasSuffix(".download") && !name.hasSuffix(".crdownload") {
             let url = dir.appendingPathComponent(name)
-            if Self.quarantine(url).localizedCaseInsensitiveContains("sharingd") {
-                show(ActivityBanner(symbol: "dot.radiowaves.left.and.right", tint: .blue, title: name,
-                                    subtitle: "Received with AirDrop", accessory: .reveal(url), seconds: 5))
+            // sharingd tags the file a moment after it appears: look again before deciding it isn't AirDrop's
+            Task { @MainActor [weak self] in
+                for delay in [0.0, 0.6, 2.0, 5.0] {
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard let self, !self.announced.contains(name) else { return }
+                    if Self.quarantine(url).localizedCaseInsensitiveContains("sharingd") {
+                        self.announced.insert(name)
+                        FileLog.write("airdrop", "received a file")
+                        self.show(ActivityBanner(symbol: "dot.radiowaves.left.and.right", tint: .blue, title: name,
+                                                 subtitle: "Received with AirDrop", accessory: .reveal(url), seconds: 5))
+                        return
+                    }
+                }
             }
         }
     }

@@ -103,7 +103,23 @@ enum HubSnapshot {
             NoticeCenter.shared.ingest(NoticeSamples.notice("Zomato", "Your order is out for delivery",
                 "Ravi is on the way with your order from Paradise Biryani. Arriving in 12 mins"))
             await save("\(tag)-delivery")
+            NoticeCenter.shared.clear()
+            hub.shelfActions.external(ShelfActions.Job(title: "AirDrop", detail: "Lyre.png", progress: nil))
+            await save("\(tag)-airdrop-sending")
+            hub.shelfActions.external(nil)
         }
+        // dropped on Convert: the format picker in the open notch
+        let sample = FileManager.default.temporaryDirectory.appendingPathComponent("Lyre.png")
+        if let tiff = NSImage(systemSymbolName: "music.note", accessibilityDescription: nil)?.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) { try? png.write(to: sample) }
+        state.floating = false
+        state.collapsedSize = CGSize(width: 185 + 2 * Theme.wing, height: 32)
+        host.frame = CGRect(origin: .zero, size: Theme.panelSize)
+        window.setContentSize(Theme.panelSize)
+        state.tab = .shelf
+        hub.shelfActions.choosing = [sample]
+        state.choosingFormat = true
+        await save("open-convert-picker")
         NSApp.terminate(nil)
     }
 

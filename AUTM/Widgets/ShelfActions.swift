@@ -11,13 +11,16 @@ import UniformTypeIdentifiers
 @Observable
 final class ShelfActions {
     enum Format: String, CaseIterable, Identifiable {
-        case jpeg = "JPEG", png = "PNG", heic = "HEIC", tiff = "TIFF", pdf = "PDF", mp4 = "MP4"
+        case jpeg = "JPEG", png = "PNG", webp = "WebP", heic = "HEIC", avif = "AVIF", gif = "GIF", tiff = "TIFF",
+             pdf = "PDF", mp4 = "MP4", mov = "MOV"
         var id: String { rawValue }
         var ext: String { rawValue.lowercased().replacingOccurrences(of: "jpeg", with: "jpg") }
         var symbol: String {
             switch self {
             case .pdf: "doc.richtext"
-            case .mp4: "film"
+            case .mp4, .mov: "film"
+            case .gif: "photo.stack"
+            case .webp, .avif: "globe"
             default: "photo"
             }
         }
@@ -25,13 +28,37 @@ final class ShelfActions {
             switch self {
             case .jpeg: .jpeg
             case .png: .png
+            case .webp: .webP
             case .heic: .heic
+            case .avif: UTType("public.avif")
+            case .gif: .gif
             case .tiff: .tiff
             case .pdf: .pdf
             case .mp4: .mpeg4Movie
+            case .mov: .quickTimeMovie
             }
         }
+        /// What it's good for, under the button.
+        var hint: String {
+            switch self {
+            case .jpeg: "Photos, small"
+            case .png: "Lossless"
+            case .webp: "For the web"
+            case .heic: "Apple, smallest"
+            case .avif: "Modern web"
+            case .gif: "Everywhere"
+            case .tiff: "Print"
+            case .pdf: "A document"
+            case .mp4: "Plays anywhere"
+            case .mov: "QuickTime"
+            }
+        }
+        /// WebP is written by `cwebp` (ImageIO can read WebP but not write it): `brew install webp`.
+        var available: Bool { self != .webp || ShelfActions.cwebp != nil }
     }
+
+    static let cwebp: String? = ["/opt/homebrew/bin/cwebp", "/usr/local/bin/cwebp"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) }
 
     struct Job: Equatable {
         var title: String          // "Converting to JPEG"
@@ -40,6 +67,8 @@ final class ShelfActions {
     }
 
     private(set) var job: Job?
+    /// Dropped on Convert: these wait for you to pick a format (the Shelf shows the picker).
+    var choosing: [URL]?
     private(set) var lastError: String?
     /// What just finished ("Saved Lyre.jpg next to the original"), shown for a moment.
     private(set) var lastDone: String?
@@ -79,10 +108,17 @@ final class ShelfActions {
         let types = urls.compactMap { UTType(filenameExtension: $0.pathExtension) }
         guard !types.isEmpty else { return [] }
         if types.allSatisfy({ $0.conforms(to: .image) }) {
-            return [.jpeg, .png, .heic, .tiff, .pdf].filter { f in !types.allSatisfy { $0 == f.uti } }
+            return [.jpeg, .png, .webp, .heic, .avif, .gif, .tiff, .pdf].filter { f in !types.allSatisfy { $0 == f.uti } }
         }
-        if types.allSatisfy({ $0.conforms(to: .movie) || $0.conforms(to: .audiovisualContent) }) { return [.mp4] }
+        if types.allSatisfy({ $0.conforms(to: .movie) || $0.conforms(to: .audiovisualContent) }) {
+            return [.mp4, .mov].filter { f in !types.allSatisfy { $0 == f.uti } }
+        }
         return []
+    }
+
+    /// A job that isn't the Shelf's own (AirDrop sending): shown the same way, nil when it's over.
+    func external(_ job: Job?) {
+        self.job = job
     }
 
     func cancel() {
@@ -139,8 +175,9 @@ final class ShelfActions {
                     let out = Self.free(url.deletingPathExtension().appendingPathExtension(format.ext))
                     let ok: Bool
                     switch format {
-                    case .mp4: ok = await self?.video(url, to: out, index: i, of: urls.count) ?? false
+                    case .mp4, .mov: ok = await self?.video(url, to: out, as: format == .mov ? .mov : .mp4, index: i, of: urls.count) ?? false
                     case .pdf: ok = Self.pdf([url], to: out)
+                    case .webp: ok = await Self.webp(url, to: out)
                     default: ok = Self.image(url, to: out, as: format)
                     }
                     if ok { made.append(out) }
@@ -177,11 +214,26 @@ final class ShelfActions {
         return doc.pageCount > 0 && doc.write(to: out)
     }
 
-    private func video(_ src: URL, to out: URL, index: Int, of count: Int) async -> Bool {
+    /// WebP through cwebp, which reads PNG, JPEG and TIFF: anything else goes through a PNG first.
+    private static func webp(_ src: URL, to out: URL) async -> Bool {
+        guard let cwebp else { return false }
+        var input = src
+        var temp: URL?
+        if !["png", "jpg", "jpeg", "tif", "tiff"].contains(src.pathExtension.lowercased()) {
+            let t = FileManager.default.temporaryDirectory.appendingPathComponent("autm-\(UUID().uuidString).png")
+            guard image(src, to: t, as: .png) else { return false }
+            input = t
+            temp = t
+        }
+        defer { if let temp { try? FileManager.default.removeItem(at: temp) } }
+        return await run(cwebp, ["-quiet", "-q", "88", "-metadata", "icc", input.path, "-o", out.path])
+    }
+
+    private func video(_ src: URL, to out: URL, as type: AVFileType, index: Int, of count: Int) async -> Bool {
         let asset = AVURLAsset(url: src)
         guard let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else { return false }
         session.outputURL = out
-        session.outputFileType = .mp4
+        session.outputFileType = type
         await MainActor.run { export = session }
         let poll = Task { [weak self] in
             while !Task.isCancelled {

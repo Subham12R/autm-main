@@ -10,7 +10,7 @@ final class NotchState {
     /// Open while hovered, peeking, talking to it, waiting for your approval, or showing a widget.
     var expanded: Bool {
         // hovering the volume / brightness bar keeps it a bar instead of opening the notch
-        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown || editingHome || fileDrag)
+        revealed && ((hovering && level == nil) || pinned || isVoiceActive || hasPrompt || hubPinned || hubShown || editingHome || fileDrag || choosingFormat)
     }
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
@@ -50,6 +50,8 @@ final class NotchState {
         hoverSuppressed = true
         hovering = false
     }
+    /// Files dropped on Convert: the notch stays open on the format picker until you pick or close it.
+    var choosingFormat = false
     /// Editing Home's cards (stays open until ✕ or ✓).
     var editingHome = false
     /// Pin button in the hub header: stays open until unpinned.
