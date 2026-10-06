@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Autm (no hotkeys, media-key tap, notch panel or indicator) while the real one is running.
     private static var snapshotting: Bool {
         let d = UserDefaults.standard
-        return d.string(forKey: "AUTMHubSnapshot") != nil || d.string(forKey: "AUTMSettingsSnapshot") != nil
+        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot"].contains { d.string(forKey: $0) != nil }
     }
 
     private static var uiOnlyDemo: Bool {
@@ -232,6 +232,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let dir = UserDefaults.standard.string(forKey: "AUTMOrbSnapshot") {
             Task {
                 await HubSnapshot.renderOrbs(to: URL(fileURLWithPath: dir))
+                NSApp.terminate(nil)
+            }
+        }
+        if let dir = UserDefaults.standard.string(forKey: "AUTMActivitySnapshot") {
+            Task { await HubSnapshot.renderActivities(to: URL(fileURLWithPath: dir)) }
+        }
+        if let dir = UserDefaults.standard.string(forKey: "AUTMBrandSnapshot") {
+            Task {
+                await HubSnapshot.renderBrand(to: URL(fileURLWithPath: dir))
                 NSApp.terminate(nil)
             }
         }
