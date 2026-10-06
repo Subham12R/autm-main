@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import re
+import time
 from dataclasses import dataclass
 from urllib.parse import quote as urlquote
 
@@ -170,10 +171,31 @@ async def _play_row(ctx: Ctx, row_id: str, title: str) -> bool:
     return False
 
 
+# the last search, so "play it" right after picks from the same results (or searches again); 3 minutes, like
+# the other follow-ups
+_last_query = ""
+_last_at = 0.0
+
+
+def search_text(query: str) -> str:
+    """What goes in Spotify's search box: "4 khapeetar by gargi" -> "4 khapeetar gargi". Spotify matches words,
+    and a literal "by" can leave the Songs section empty; scoring still splits title and artist on " by "."""
+    return re.sub(r"\s+by\s+", " ", query, flags=re.I).strip()
+
+
+async def _search(query: str) -> None:
+    await osa.open_url(f"spotify:search:{urlquote(search_text(query))}")
+
+
 async def _play_best(ctx: Ctx, query: str) -> str:
     rows = await _results(ctx)
+    title = query.lower().partition(" by ")[0].strip()
+    if not rows and query and title and title != search_text(query).lower():
+        await _search(title)                                # the song's name alone, then pick by artist
+        rows = await _results(ctx)
     if not rows:
-        return f"Searched Spotify for {query}, but no songs showed up"
+        return f"Searched Spotify for {query}, but no songs showed up" if query else \
+            "I don't see any songs on Spotify's search page. Say “play” and the song's name"
     # Spotify ranks its best match first: a small penalty per position breaks near-ties its way
     best = max(rows[:8], key=lambda r: _score(query, r) - 0.03 * rows.index(r)) if query else \
         next((r for r in rows if not r.episode), rows[0])
@@ -192,7 +214,9 @@ async def search_and_play(ctx: Ctx) -> str:
         if not raw:
             return "Okay, nothing then"
     query, loud = clean_query(raw)
-    await osa.open_url(f"spotify:search:{urlquote(query)}")
+    global _last_query, _last_at
+    _last_query, _last_at = query, time.monotonic()
+    await _search(query)
     if ctx.control is None:
         return f"Searching Spotify for {query}"
     await ctx.progress(f"Finding {query}"[:40])
@@ -207,6 +231,11 @@ async def play_result(ctx: Ctx) -> str:
     """'play it' / 'play the song' after a search: the top song on the search page."""
     if ctx.control is None:
         return await play(ctx)
+    if _last_query and time.monotonic() - _last_at < 180:   # the search you just made: same query, fresh look
+        rows = await _results(ctx, wait=1.5)
+        if not rows:
+            await _search(_last_query)
+        return await _play_best(ctx, _last_query)
     return await _play_best(ctx, "")
 
 

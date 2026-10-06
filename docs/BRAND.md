@@ -15,10 +15,10 @@ blue-violet rim), Aurora, Ember, Rose, Violet, Solar, Ice, Mono. The menu-bar ic
 
 ## App icon, logo and banner
 
-<img src="brand/autm-app-icon.png" width="220" alt="Autm app icon: the orb under a notch on a night-blue tile"> <img src="brand/autm-logo.png" width="220" alt="Autm logo">
+<img src="brand/autm-app-icon.png" width="220" alt="Autm app icon: the orb centered on a night-blue tile"> <img src="brand/autm-logo.png" width="220" alt="Autm logo">
 
-- **App icon** (`AUTM/Assets.xcassets/AppIcon.appiconset`): the Nebula orb, happy and bright, under a small black notch,
-  on a night-blue squircle (navy glowing behind the orb, near black at the edges; the 824/1024 grid) with a hairline
+- **App icon** (`AUTM/Assets.xcassets/AppIcon.appiconset`): the Nebula orb, happy and bright, centered on a night-blue
+  squircle (navy glowing behind the orb, near black at the edges; the 824/1024 grid) with a hairline
   of light on its edge and a soft drop shadow. It reads at 16 px as a glowing ball.
 - **Logo** (`docs/brand/autm-logo.png`): the same art on a rounded square, without the shadow.
 - **Banner** (`docs/brand/banner.png`): the notch at the top with an equalizer in one wing and the orb in the other,

@@ -359,3 +359,44 @@ async def test_nested_action_from_a_small_model():
     pilot._open_url = types.MethodType(fake_open, pilot)
     assert await pilot.run("order a usb hub") == "ok"
     assert opened == ["https://amazon.in/s?k=usb+hub"]
+
+
+# MARK: round 5 test session fixes
+
+async def test_eyes_that_wont_load_fall_back_to_the_list():
+    class Broken:
+        loaded = False
+
+        async def see(self, *a, **k):
+            raise ValueError("Cannot load imports from non-existent stub 'librosa/__init__.pyi'")
+
+    class Writer:
+        async def generate(self, skill, user, max_tokens=160):
+            from autm.models.gemma import Generation
+            return Generation('{"action": "done", "summary": "ok without eyes"}', 1.0, 3, 0.0)
+
+    h, _ = hooks()
+    pilot = autopilot.Autopilot(FakeControl(), Broken(), Writer(), h)
+    assert await pilot.run("book me a uber ride to newtown") == "ok without eyes"
+    assert pilot.vision_ok is False
+
+
+@pytest.mark.parametrize("task", ["find me a cab to newtown kolkata", "book me a Uber ride to Newtown", "call a cab"])
+def test_ride_phrasings(task):
+    assert autopilot.wants(task)
+
+
+def test_store_goal_takes_its_value_from_the_sentence(tmp_path):
+    lib = Library(tmp_path)
+    store.install(lib, "ola-ride")
+    wf = lib.all()[0]
+    assert wf.guess("find me a cab to newtown kolkata") == {"place": "newtown kolkata"}
+    assert wf.guess("book a ride") == {}
+
+
+def test_playlist_with_songs_is_a_goal():
+    from autm.tools.domains.media import playlist_goal
+    assert "“DHH”" in playlist_goal("create me a spotify playlist of dhh tracks")
+    assert "add 10 popular" in playlist_goal("make me a playlist with lofi songs on spotify")
+    assert "Stop with done once it has that name" in playlist_goal("make a playlist called gym")
+    assert playlist_goal("create a playlist") is None

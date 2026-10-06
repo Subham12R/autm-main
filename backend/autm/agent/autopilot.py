@@ -58,7 +58,7 @@ FINAL = re.compile(
 
 # Goals Autopilot takes on directly (before the rest of the ladder): many steps on a website or in an app.
 _GOAL_VERB = (r"(?:book|order|buy|purchase|reserve|rent|shop for|add .{1,60}? to (?:my |the )?(?:\w+ )?(?:cart|basket|bag|wishlist)"
-              r"|get me (?:a |an )?(?:cab|ride|taxi|uber|ola|rapido|auto)|call (?:me )?(?:a |an )?(?:cab|uber|ola|taxi|rapido|auto))")
+              r"|(?:get|find|book|call) me (?:a |an )?(?:\w+ )?(?:cab|ride|taxi|uber|ola|rapido|auto|lyft)\b|call (?:a |an )?(?:cab|uber|ola|taxi|rapido|auto))")
 _SITES = (r"amazon|flipkart|myntra|meesho|ajio|nykaa|uber|ola|rapido|swiggy|zomato|blinkit|zepto|instamart|bigbasket|"
           r"bookmyshow|makemytrip|goibibo|irctc|redbus|airbnb|booking\.com|cleartrip|ixigo|dominos|domino's|pizza hut|"
           r"zara|h&m|decathlon|croma|apple store|ebay|walmart|target|doordash|ubereats|uber eats|instacart|lyft|opentable")
@@ -374,10 +374,14 @@ class Autopilot:
         raise Finished(False, "I couldn't work out the next step")
 
     async def _ask_model(self, view: View, text: str) -> str:
-        if view.image and self.seer is not None and hasattr(self.seer, "see"):
+        if view.image and self.seer is not None and hasattr(self.seer, "see") and self.vision_ok:
             if not getattr(self.seer, "loaded", True):
                 await self.hooks.progress("Getting my eyes ready…")
-            return await self.seer.see(view.image, prompts.AUTOPILOT_RULES, text, max_tokens=320)
+            try:
+                return await self.seer.see(view.image, prompts.AUTOPILOT_RULES, text, max_tokens=320)
+            except Exception as e:                       # the vision model won't load: carry on with the list
+                log.warning("eyes failed (%s: %s); Autopilot goes on without them", type(e).__name__, str(e)[:120])
+                self.vision_ok = False
         g = await self.writer.generate("autopilot", f"{prompts.AUTOPILOT_RULES}\n\n{text}", 320)
         return g.text
 

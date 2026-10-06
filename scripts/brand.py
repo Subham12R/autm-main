@@ -397,11 +397,10 @@ def notch_bar(img, cx, top, w, h, r):
 
 
 def orb_tile(S):
-    """Square art for the icon and the logo: the hero orb under a notch, on the night sky."""
-    art = night((S, S), (S / 2, S * 0.56), S * 0.5)
-    notch_bar(art, S / 2, 0.1 * S, 0.34 * S, 0.075 * S, 0.035 * S)
-    o = orb('hero', int(0.72 * S))
-    art.alpha_composite(o, (int(S / 2 - o.width / 2), int(S * 0.57 - o.height / 2)))
+    """Square art for the icon and the logo: the hero orb, centered, glowing on the night sky."""
+    art = night((S, S), (S / 2, S / 2), S * 0.5)
+    o = orb('hero', int(0.74 * S))
+    art.alpha_composite(o, (int(S / 2 - o.width / 2), int(S / 2 - o.height / 2)))
     return art
 
 

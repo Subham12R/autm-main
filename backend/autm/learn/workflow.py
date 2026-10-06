@@ -109,6 +109,20 @@ class Workflow:
         return None
 
 
+    def guess(self, text: str) -> dict[str, str]:
+        """Params from a request that only means a trigger ("find me a cab to newtown" for "get me an ola to
+        {place}"): a slot that ends a trigger takes what follows the same word in the request ("to …")."""
+        out: dict[str, str] = {}
+        t = _norm(text)
+        for trig in self.triggers:
+            m = re.search(r"(\w+)\s+\{(\w+)\}\s*$", trig)
+            if not m or m.group(2) in out:
+                continue
+            if found := re.search(rf"\b{re.escape(m.group(1))}\s+(?:the\s+)?(.{{2,60}}?)\s*$", t, re.I):
+                out[m.group(2)] = found.group(1).strip()
+        return out
+
+
 def _norm(s: str) -> str:
     s = re.sub(r"^(?:(?:hey|ok|okay)\s+\w+[,.]?\s+)?(?:please\s+|can you\s+|could you\s+)*", "", s.strip(), flags=re.I)
     return re.sub(r"\s+", " ", re.sub(r"[.!?]+$", "", s)).strip()       # case kept: params keep theirs
