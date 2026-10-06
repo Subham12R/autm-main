@@ -18,6 +18,8 @@ extension ActivityTint {
 struct ActivityBannerView: View {
     let banner: ActivityBanner
     let center: ActivityCenter
+    /// Room on each side for the notch's flared top and rounded bottom corners.
+    var inset: CGFloat = 20
 
     var body: some View {
         HStack(spacing: 12) {
@@ -39,8 +41,9 @@ struct ActivityBannerView: View {
             }
             Spacer(minLength: 8)
             accessory
+                .fixedSize()
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, inset)
         .contentShape(Rectangle())
         .onTapGesture { center.dismissBanner() }
     }
@@ -81,9 +84,10 @@ struct CallWing: View {
         }
     }
 
+    /// "4:05", then "1h02" past an hour (fits the wing).
     static func elapsed(_ s: TimeInterval) -> String {
         let t = Int(max(0, s))
-        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, (t % 3600) / 60, t % 60)
+        return t >= 3600 ? String(format: "%dh%02d", t / 3600, (t % 3600) / 60)
             : String(format: "%d:%02d", t / 60, t % 60)
     }
 }

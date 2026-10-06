@@ -19,8 +19,11 @@ struct NotchView: View {
                 if let level = state.level {
                     LevelBar(level: level, state: state).transition(.opacity.combined(with: .offset(y: -6)))
                 } else if state.showsBanner, let banner = activity.banner {
-                    ActivityBannerView(banner: banner, center: activity)
-                        .frame(height: NotchState.bannerRow)
+                    // its own width: the stack is as wide as the (hidden) open notch, and a banner that filled
+                    // that got centred in the smaller shape with both ends cut off
+                    ActivityBannerView(banner: banner, center: activity,
+                                       inset: state.floating ? 22 : Theme.expandedRadii.top + 16)
+                        .frame(width: size.width, height: NotchState.bannerRow)
                         .padding(.top, state.bannerTop)
                         .id(banner.id)
                         .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))

@@ -15,7 +15,7 @@ struct LiveActivity: View {
                     }
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 } else if let t = hub.timers.soonest {
-                    Text(TimerStore.format(t.remaining(at: ctx.date)))
+                    Text(TimerStore.short(t.remaining(at: ctx.date)))
                         .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(Glass.amber)
                 } else if let e = hub.calendar.upcoming(within: Double(hub.settings.meetingLead), at: ctx.date) {
@@ -41,7 +41,8 @@ struct LiveActivity: View {
                 }
             }
             .lineLimit(1)
-            .fixedSize()
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: Theme.wing - 14)
         }
     }
 }

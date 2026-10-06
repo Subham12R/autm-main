@@ -216,6 +216,12 @@ final class TimerStore {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, sec) : String(format: "%d:%02d", m, sec)
     }
 
+    /// For the closed notch's wing: "5:00", "59:59", then "3h25" (h:mm:ss doesn't fit beside the notch).
+    static func short(_ seconds: TimeInterval) -> String {
+        let s = Int(seconds.rounded(.up))
+        return s >= 3600 ? String(format: "%dh%02d", s / 3600, s % 3600 / 60) : format(seconds)
+    }
+
     /// "4 minutes", "30 seconds"
     static func spoken(_ seconds: TimeInterval) -> String {
         let f = DateComponentsFormatter()

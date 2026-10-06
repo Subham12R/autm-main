@@ -33,6 +33,80 @@ enum HubSnapshot {
         }
     }
 
+    /// The orb as brand art (`-AUTMBrandSnapshot <dir>`): transparent PNGs straight from the shader, a 1024 px
+    /// hero and every palette at 512 px. scripts/brand.py composes the app icon, logo and banner from them.
+    static func renderBrand(to dir: URL) async {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? await BlobView.precompile()
+        func save(_ view: some View, _ name: String) {
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            renderer.isOpaque = false
+            if let img = renderer.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+            }
+        }
+        save(BlobView(style: .default, size: 512, state: .happy, paused: true, followsPointer: false), "orb-hero")
+        for st in AgentStyle.all {
+            save(BlobView(style: st, size: 256, state: .idle, paused: true, followsPointer: false), "orb-\(st.name)")
+        }
+    }
+
+    /// The closed notch with each live activity (`-AUTMActivitySnapshot <dir>`): banners (charging, full battery,
+    /// a drive, the VPN, AirDrop), timers in the wing, a delivery, on a notched Mac and as the floating island.
+    static func renderActivities(to dir: URL) async {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let state = NotchState()
+        state.revealed = true
+        state.backendConnected = true
+        let hub = HubModel(state: state, settings: HubSettings())
+        let host = NSHostingView(rootView: NotchView(state: state, hub: hub).background(Color(white: 0.82)))
+        host.frame = CGRect(x: 0, y: 0, width: Theme.panelSize.width, height: 140)
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFrontRegardless()
+        func save(_ name: String) async {
+            try? await Task.sleep(for: .milliseconds(800))
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+        }
+        let banners: [(String, ActivityBanner)] = [
+            ("charging", ActivityBanner(symbol: "bolt.fill", tint: .green, title: "Charging", subtitle: "Plugged in",
+                                        accessory: .value("81%", tint: .green), seconds: 60)),
+            ("full", ActivityBanner(symbol: "battery.100percent.bolt", tint: .green, title: "Full Battery",
+                                    subtitle: "Your Mac is fully charged", accessory: .value("100%", tint: .green), seconds: 60)),
+            ("drive", ActivityBanner(symbol: "externaldrive.fill", tint: .amber, title: "Samsung T7 Shield Portable SSD",
+                                     subtitle: "1.82 TB free of 2 TB", accessory: .eject(URL(fileURLWithPath: "/Volumes/T7")), seconds: 60)),
+            ("vpn", ActivityBanner(symbol: "network.badge.shield.half.filled", tint: .white, title: "Cloudflare WARP",
+                                   subtitle: "Connected", accessory: .value("00:04", tint: .white), seconds: 60)),
+            ("airdrop", ActivityBanner(symbol: "dot.radiowaves.left.and.right", tint: .blue, title: "Screenshot 2026-10-07 at 3.41.43 AM.png",
+                                       subtitle: "From Subham's iPhone", accessory: .reveal(URL(fileURLWithPath: "/tmp")), seconds: 60)),
+        ]
+        for (notched, floating) in [(true, false), (false, true)] {
+            state.hasHardwareNotch = notched
+            state.floating = floating
+            state.topInset = floating ? 8 : 0
+            state.collapsedSize = floating ? CGSize(width: Theme.floatingNotch.width + 2 * Theme.wing, height: Theme.floatingNotch.height)
+                : CGSize(width: 185 + 2 * Theme.wing, height: 32)
+            let tag = floating ? "island" : "notch"
+            for (name, b) in banners {
+                ActivityCenter.shared.show(b)
+                await save("\(tag)-banner-\(name)")
+            }
+            ActivityCenter.shared.dismissBanner()
+            hub.timers.start(seconds: 3 * 3600 + 25 * 60, label: "Long")
+            await save("\(tag)-timer-long")
+            hub.timers.cancelAll()
+            NoticeCenter.shared.ingest(NoticeSamples.notice("Zomato", "Your order is out for delivery",
+                "Ravi is on the way with your order from Paradise Biryani. Arriving in 12 mins"))
+            await save("\(tag)-delivery")
+        }
+        NSApp.terminate(nil)
+    }
+
     static func render(to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let state = NotchState()

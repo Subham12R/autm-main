@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Regenerate the brand assets from the mascot's geometry and shading (mirrors AUTM/Agents:
-AgentStyle, BlobView, BlobPoses).
+"""Regenerate the brand assets: the app icon, logo and banner from the orb's own renders (docs/brand/orb, made by
+a debug build with -AUTMBrandSnapshot), and the earlier mascot's sheets from its geometry and shading.
     uv run --with pillow --with numpy python scripts/brand.py
 Writes AUTM/Assets.xcassets/AppIcon.appiconset (app icon) and docs/brand/ (logo, icon, state sheets).
 Change a shape, shade or color in Swift? Change it here too, then rerun. See docs/BRAND.md.
@@ -369,6 +369,100 @@ def app_icon(path, pal=GRAPHITE, size=1024):
     finish(out, size).save(path, optimize=True)
 
 
+# ── The orb (since 2026-10-06) ─────────────────────────────────────────────────────────────────
+# The orb is a Metal shader (AUTM/Agents/Orb.metal), so it isn't redrawn here: a debug build renders it to
+# transparent PNGs (`autm-main -AUTMBrandSnapshot docs/brand/orb`) and these functions compose the brand art.
+
+ORB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'docs', 'brand', 'orb')
+ORB_ORDER = ['ember', 'solar', 'aurora', 'nebula', 'ice', 'violet', 'rose', 'mono']   # warm to cool, Nebula near the middle
+NIGHT, NIGHT_DEEP, NIGHT_GLOW = (14, 17, 42), (3, 4, 10), (44, 52, 128)
+
+
+def orb(name, px):
+    return Image.open(f'{ORB}/orb-{name}.png').convert('RGBA').resize((px, px), Image.LANCZOS)
+
+
+def night(size, center, radius):
+    """The orb's sky: deep navy glowing behind it, almost black at the edges."""
+    out = vgrad(size, 0, size[1], NIGHT, NIGHT_DEEP).convert('RGBA')
+    glow = rgrad(size, center, radius, NIGHT_GLOW + (150,), NIGHT_GLOW + (0,))
+    out.alpha_composite(glow)
+    return out
+
+
+def notch_bar(img, cx, top, w, h, r):
+    """The MacBook notch: square into the top edge, rounded below."""
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((cx - w / 2, top - r, cx + w / 2, top + h), radius=r, fill=(0, 0, 0, 255))
+
+
+def orb_tile(S):
+    """Square art for the icon and the logo: the hero orb under a notch, on the night sky."""
+    art = night((S, S), (S / 2, S * 0.56), S * 0.5)
+    notch_bar(art, S / 2, 0.1 * S, 0.34 * S, 0.075 * S, 0.035 * S)
+    o = orb('hero', int(0.72 * S))
+    art.alpha_composite(o, (int(S / 2 - o.width / 2), int(S * 0.57 - o.height / 2)))
+    return art
+
+
+def orb_app_icon(path, size=1024):
+    """macOS app icon: a squircle tile on the 824/1024 grid with its own soft shadow."""
+    S = size * 2
+    m = 0.1 * S
+    tile_pts = [(S / 2 + x * (S - 2 * m), S / 2 + y * (S - 2 * m)) for x, y in superellipse(0.5, 0.5, n=5, samples=512)]
+    tile_m = mask((S, S)); ImageDraw.Draw(tile_m).polygon(tile_pts, fill=255)
+    art = orb_tile(S)
+    rim = mask((S, S)); ImageDraw.Draw(rim).line(tile_pts + tile_pts[:1], fill=60, width=int(0.004 * S))
+    art.paste((255, 255, 255, 255), (0, 0), ImageChops.multiply(rim, tile_m))      # a hairline of light on the glass
+    out = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    shadow = fade(ImageChops.offset(tile_m, 0, int(0.012 * S)).filter(ImageFilter.GaussianBlur(0.012 * S)), 0.4)
+    out.paste((0, 0, 0, 255), (0, 0), shadow)
+    out.putalpha(shadow)
+    out.paste(art, (0, 0), tile_m)
+    out.putalpha(ImageChops.lighter(shadow, tile_m))
+    out.resize((size, size), Image.LANCZOS).save(path, optimize=True)
+
+
+def orb_logo(path, size=1024):
+    """The logo: the same art on a rounded square, no shadow (README, About)."""
+    S = size * 2
+    art = orb_tile(S)
+    m = mask((S, S)); ImageDraw.Draw(m).rounded_rectangle((0, 0, S - 1, S - 1), radius=int(0.22 * S), fill=255)
+    out = Image.new('RGBA', (S, S), (0, 0, 0, 0)); out.paste(art, (0, 0), m)
+    out.resize((size, size), Image.LANCZOS).save(path, optimize=True)
+
+
+def orb_banner(path, W=1600, H=560):
+    """README banner: the notch with the orb in its wing, the name and the tagline, and every palette rising
+    from the bottom edge."""
+    s = 2
+    w, h = W * s, H * s
+    img = night((w, h), (w / 2, h * 0.55), w * 0.42)
+    # the notch: an equalizer on the left, the orb on the right
+    nw, nh = 560 * s, 76 * s
+    notch_bar(img, w / 2, 0, nw, nh, 30 * s)
+    d = ImageDraw.Draw(img)
+    for i, bh in enumerate((14, 26, 36, 22, 30)):
+        x = w / 2 - nw / 2 + 52 * s + i * 13 * s
+        d.rounded_rectangle((x, nh / 2 - bh * s / 2, x + 6 * s, nh / 2 + bh * s / 2), radius=3 * s, fill=(255, 255, 255, 235))
+    small = orb('nebula', 64 * s)
+    img.alpha_composite(small, (int(w / 2 + nw / 2 - 52 * s - small.width / 2), int(nh / 2 - small.height / 2)))
+    # the name and the tagline
+    title, tagline = 'Autm', 'Automate your workflow from your notch!'
+    ty = 132 * s
+    d.text((w / 2, ty), title, font=font('ExtraBold', 104 * s), fill=(250, 250, 250, 255), anchor='mt')
+    d.text((w / 2, ty + 128 * s), tagline, font=font('Medium', 30 * s), fill=(165, 170, 195, 255), anchor='mt')
+    # every palette, rising from the bottom edge
+    n, px = len(ORB_ORDER), int(230 * s)
+    for i, name in enumerate(ORB_ORDER):
+        cx = w * (i + 0.5) / n
+        o = orb(name, px)
+        img.alpha_composite(o, (int(cx - px / 2), int(h - px * 0.47)))
+    out = img.convert('RGB')
+    fade_bottom(out, NIGHT_DEEP, start=0.93)
+    out.resize((W, H), Image.LANCZOS).save(path, optimize=True)
+
+
 if __name__ == '__main__':
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     brand = f'{root}/docs/brand'
@@ -380,11 +474,16 @@ if __name__ == '__main__':
     for old in ('autm-logo-graphite.png', 'mascot-states-graphite.png'):
         if os.path.exists(f'{brand}/{old}'):
             os.remove(f'{brand}/{old}')
-    logo(f'{brand}/autm-logo.png')
-    app_icon(f'{brand}/autm-app-icon.png')
+    if os.path.exists(f'{ORB}/orb-hero.png'):                   # the orb is the brand
+        orb_logo(f'{brand}/autm-logo.png')
+        orb_app_icon(f'{brand}/autm-app-icon.png')
+        orb_banner(f'{brand}/banner.png')
+    else:                                                         # no orb renders: the earlier mascot
+        logo(f'{brand}/autm-logo.png')
+        app_icon(f'{brand}/autm-app-icon.png')
+        banner(f'{brand}/banner.png')
     states_sheet(f'{brand}/mascot-states.png')
     colors_sheet(f'{brand}/mascot-colors.png')
-    banner(f'{brand}/banner.png')
 
     big = Image.open(f'{brand}/autm-app-icon.png')
     images = []

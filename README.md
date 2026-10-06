@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/brand/banner.png" alt="Autm: Automate your workflow from your notch! The notch with its mascot, and the mascot in every color peeking up at it" width="100%" />
+  <img src="docs/brand/banner.png" alt="Autm: Automate your workflow from your notch! The notch with the orb in its wing, and the orb in every palette rising below" width="100%" />
 
   <br />
   <br />
@@ -16,12 +16,12 @@
   </p>
 </div>
 
-Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a small mascot in the notch shows what it's doing and watches your pointer.
+Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a living orb in the notch shows what it's doing: it swells as you talk, pulses as it speaks and leans toward your pointer.
 
 Everything runs on your Mac: Apple's on-device speech recognition, a 421M decision model (**Laya**) that drives the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. **No audio, screenshots or screen contents leave the machine.**
 
 > [!NOTE]
-> Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the mascot and logo.
+> Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the orb, the app icon and the logo.
 
 ---
 
@@ -64,7 +64,7 @@ flowchart LR
 
     subgraph App["autm-main.app · Swift"]
         Voice["Voice<br/>SpeechAnalyzer · wake word"]:::swift
-        Notch["Notch UI<br/>mascot · approvals · hub"]:::swift
+        Notch["Notch UI<br/>orb · approvals · hub"]:::swift
         Bridge{"BackendBridge"}:::swift
         Gate["SafetyGate<br/>independent guardrail"]:::guard
         Control["ControlService<br/>AX tree · CGEvent · osascript"]:::swift
@@ -110,9 +110,11 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 | **<img src="https://api.iconify.design/lucide/navigation.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Autopilot** | Long tasks on screen ("book an Uber to the airport", "order a phone case on Amazon"): it looks at the screen with numbered boxes on everything usable, reads the accessibility tree, and takes one step at a time, with a checklist in the notch. Paying, ordering and booking wait for your OK. Optional [computer-use-mcp](https://github.com/domdomegg/computer-use-mcp) driver. |
 | **<img src="https://api.iconify.design/lucide/store.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Skill Store** | Ready-made workflows you add in one click: rides, shopping, food, YouTube, email, and routines like "start my workday". |
 | **<img src="https://api.iconify.design/lucide/lock.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Lock screen** | What's playing (art, progress, back / play / next) and a running timer, while your Mac is locked. |
-| **<img src="https://api.iconify.design/lucide/layout-dashboard.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A notch hub** | Hover the notch for weather, calendar, to-dos, timers and pomodoros, now playing with synced lyrics, coding usage (Claude Code, Codex), a teleprompter, screen time and batteries. |
+| **<img src="https://api.iconify.design/lucide/layout-dashboard.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A notch hub** | Hover the notch for an editable Home of cards, weather, calendar, to-dos, timers and pomodoros, now playing with synced lyrics and Up Next, AI coding progress and usage, a teleprompter, screen time and batteries. Black, Dynamic Glass or Glass; the notch itself or a floating island. |
+| **<img src="https://api.iconify.design/lucide/activity.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Live activities** | The closed notch shows what's going on: charging, a timer, a meeting about to start, a call, the song, a delivery or ride on its way, drives, the VPN, Focus, AirDrop, a screen recording, volume and brightness. |
+| **<img src="https://api.iconify.design/lucide/inbox.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Shelf** | Drop files on the notch to keep them at hand, AirDrop them, zip them or convert them (JPEG, PNG, HEIC, PDF, MP4), with progress in the closed notch. |
 | **<img src="https://api.iconify.design/lucide/shield-check.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Safe by default** | Approvals for risky steps, a read-only terminal policy, redaction of secrets in logs, a dictation guard, and an independent safety gate on the Swift side. |
-| **<img src="https://api.iconify.design/lucide/smile.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A mascot with moods** | It listens, thinks, winks, cheers, alerts and sleeps, and its eyes follow your pointer. Pick its face color in Settings. |
+| **<img src="https://api.iconify.design/lucide/orbit.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A living orb** | A Metal nebula sphere that breathes, listens, speaks, thinks, cheers, alerts and sleeps, and leans toward your pointer. Eight palettes in Settings › Appearance. |
 | **<img src="https://api.iconify.design/lucide/lock.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Private** | Models, speech and data stay on your Mac. Your data folder is readable only by you, and deleting it resets everything learned. |
 
 ---
@@ -154,11 +156,11 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
 
-The **menu-bar mascot** shows what Autm is doing: green while working, red while learning, faded with closed eyes when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
-- the mascot's color, launching at login, the wake word and the shortcuts;
+The **menu-bar orb** shows what Autm is doing: green while working, red while learning, faded when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
+- the look of the notch (surface, notch or island, tabs, accent) and the orb's palette, launching at login, the wake word and the shortcuts;
 - the notch hub's tabs and live activities, now playing, calendar, weather and usage;
 - models and their disk use, rolling back training, and removing Gemma's download;
-- your taught skills;
+- your taught skills, Autopilot (on or off, and its driver) and the Skill Store;
 - privacy: the decision log, and forgetting everything learned.
 
 ---
@@ -211,7 +213,7 @@ An ad-hoc ("Sign to Run Locally") build works, but macOS forgets its permissions
 | Permission | Why | Needed for |
 | :--- | :--- | :--- |
 | Accessibility | Read app UI and click/type | Anything inside apps |
-| Screen Recording | Window screenshots (optional) | Screenshots, screenshots while teaching |
+| Screen Recording | Seeing the screen (optional) | Autopilot, screen questions, screenshots while teaching |
 | Microphone | Voice | Push-to-talk, wake word, spoken approvals |
 | Speech Recognition | Only on macOS 14–25 | Voice on older macOS |
 | Automation (per app) | Spotify, Music, Safari… scripting | App adapters, asked once per app |
@@ -224,8 +226,8 @@ Reading Desktop, Documents or Downloads from a terminal command triggers macOS's
 
 | Technology | | Used for |
 | :--- | :---: | :--- |
-| **Swift · SwiftUI · AppKit** | <img src="https://api.iconify.design/simple-icons/swift.svg?color=%23F05138" width="28" /> | The app: notch panel, Settings, onboarding, the mascot's Canvas renderer |
-| **Metal** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | The aurora gradient shader |
+| **Swift · SwiftUI · AppKit** | <img src="https://api.iconify.design/simple-icons/swift.svg?color=%23F05138" width="28" /> | The app: notch panel, live activities, Settings, onboarding, the lock-screen player |
+| **Metal** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | The orb (`Orb.metal`) and the aurora gradient |
 | **Speech · Accessibility · CGEvent** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | On-device transcription, reading app UI, clicking and typing |
 | **Python 3.13** | <img src="https://api.iconify.design/simple-icons/python.svg?color=%233776AB" width="28" /> | The backend: agent loop, actor, tools, learning |
 | **MLX** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | Running Laya and Gemma on Apple silicon |
@@ -287,7 +289,10 @@ Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.de
 | `-AUTMVoiceFile <path>` / `-AUTMWakeFile <path>` | Feed an audio file through push-to-talk / the wake word |
 | `-AUTMWakeWord YES` | Wake word on for this launch |
 | `-AUTMDemo YES` | UI-only demo timeline (no backend) |
-| `-AUTMDevBoard YES` | Window with every mascot state |
+| `-AUTMDevBoard YES` | Window with every orb state |
+| `-AUTMLockPreview YES` | Show the lock-screen player and notch for 20 s without locking |
+| `-AUTMActivitySnapshot <dir>` | Render the closed notch with each live activity and banner (notch and island) to PNGs, then quit |
+| `-AUTMOrbSnapshot <dir>` / `-AUTMBrandSnapshot <dir>` | Render the orb's states and palettes / the transparent orbs `scripts/brand.py` composes the icon from |
 | `-AUTMOpenSettings YES` | Open Settings once the backend is up |
 | `-AUTMSettingsSnapshot <dir>` | Render every Settings page to PNGs off-screen, then quit (design review) |
 | `-AUTMHubSnapshot <dir>` | Render the closed notch and every hub tab to PNGs off-screen, then quit |
@@ -306,7 +311,7 @@ Backend environment: `AUTM_DATA_DIR` (data folder), `AUTM_MODELS=0` (don't load 
 
 ```
 AUTM/                 Swift app
-├── Agents/           the mascot: palette, poses, shaded renderer, pointer tracking
+├── Agents/           the orb: Metal shader, poses, palettes, pointer lean
 ├── Notch/            notch panel, task feed, approvals, and the hub (Hub/, widgets)
 ├── Widgets/          hub data stores: weather, calendar, timers, to-dos, now playing, usage…
 ├── Voice/            capture, SpeechAnalyzer, wake word, hotkeys
@@ -314,9 +319,10 @@ AUTM/                 Swift app
 ├── Bridge/           backend process, WebSocket client, generated Protocol.swift
 └── Settings/         the Settings window
 backend/autm/         Python backend
-├── agent/            routing ladder, queue, policies, terminal, app adapters
+├── agent/            routing ladder, Autopilot, queue, policies, terminal, app adapters, MCP client
 ├── actor/            Laya-first clicking: intent, matcher, forms
 ├── tools/            tool catalog and selection (weather, timers, calendar…)
+├── store/            the Skill Store's ready-made workflows (catalog.yaml)
 ├── models/           Laya and Gemma workers
 └── learn/            teach, author, train, adapters
 protocol/             messages.schema.json (source of truth) + gen.py
@@ -334,7 +340,7 @@ Your data is in `~/Library/Application Support/Autm/`, readable only by your use
 | :--- | :--- |
 | [**Architecture**](docs/ARCHITECTURE.md) | Process model, protocol, a task end to end, the two models, the actor, learning, file map |
 | [**Safety**](docs/SAFETY.md) | Guardrails: approvals, the terminal policy, redaction, untrusted text |
-| [**Brand**](docs/BRAND.md) | The mascot, its colors and states, the logo, app icon and banner |
+| [**Brand**](docs/BRAND.md) | The orb, its palettes and states, the app icon, logo and banner |
 
 ---
 
