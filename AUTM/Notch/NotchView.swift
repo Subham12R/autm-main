@@ -149,7 +149,8 @@ struct NotchView: View {
         let live = hub.settings.liveActivities && !state.learning && !state.isVoiceActive && state.task == nil
         ZStack {
             if let job = hub.shelfActions.job {
-                Image(systemName: job.title.hasPrefix("Compress") ? "doc.zipper" : "arrow.triangle.2.circlepath")
+                Image(systemName: job.title == "AirDrop" ? "dot.radiowaves.left.and.right"
+                      : job.title.hasPrefix("Compress") ? "doc.zipper" : "arrow.triangle.2.circlepath")
                     .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(Color(red: 0.4, green: 0.65, blue: 1.0))
                     .help("\(job.title) · \(job.detail)")

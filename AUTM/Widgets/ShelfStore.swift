@@ -81,6 +81,24 @@ final class ShelfStore {
         }
     }
 
+    /// A file that will still be there in a minute: screenshots' floating thumbnails and downloads in progress
+    /// live in temporary folders that macOS empties as soon as the drag ends, so those are copied to the Shelf's
+    /// folder first (AirDrop, Zip and Convert need the file to stay put).
+    static func stable(_ url: URL) -> URL {
+        guard isTemporary(url) else { return url }
+        let copy = free(folder.appendingPathComponent(url.lastPathComponent))
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return (try? FileManager.default.copyItem(at: url, to: copy)) != nil ? copy : url
+    }
+
+    /// An image dragged without a file (from a browser, a chat): saved as a PNG in the Shelf's folder.
+    static func save(_ image: NSImage) -> URL? {
+        guard let data = png(image) else { return nil }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = free(folder.appendingPathComponent("Image \(stamp()).png"))
+        return (try? data.write(to: url)) != nil ? url : nil
+    }
+
     func addFile(_ url: URL) {
         var path = url.path
         if Self.isTemporary(url) {                               // screenshots' floating thumbnails, downloads in progress
@@ -169,13 +187,8 @@ final class ShelfStore {
         Self.airDrop([item.url ?? item.value])
     }
 
-    /// AirDrop's window only shows for an app in front: Autm (a menu-bar app) steps forward first.
     static func airDrop(_ items: [Any]) {
-        guard !items.isEmpty, let service = NSSharingService(named: .sendViaAirDrop) else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            if service.canPerform(withItems: items) { service.perform(withItems: items) } else { NSSound.beep() }
-        }
+        AirDropSender.shared.send(items)
     }
 
     // MARK: Helpers

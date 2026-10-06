@@ -52,6 +52,7 @@ final class HubModel {
         let shelf = ShelfStore()
         self.shelf = shelf
         shelfActions = ShelfActions(shelf: shelf)
+        AirDropSender.shared.actions = shelfActions
         weather = WeatherStore(settings: settings)
         usage = UsageStore(settings: settings)
     }

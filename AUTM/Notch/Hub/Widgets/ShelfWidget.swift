@@ -16,8 +16,23 @@ struct ShelfWidget: View {
     var body: some View {
         ZStack {
             if state.fileDrag, let actions {
-                DropZones(shelf: shelf, actions: actions) { state.closeAfterDrop() }
-                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                DropZones(shelf: shelf, actions: actions, done: { state.closeAfterDrop() }, choose: { urls in
+                    actions.choosing = urls                 // stay open on the format picker
+                    state.choosingFormat = true
+                    state.fileDrag = false
+                })
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+            } else if let actions, let urls = actions.choosing {
+                ConvertPicker(urls: urls, close: {
+                    actions.choosing = nil
+                    state.choosingFormat = false
+                }, pick: { format in
+                    actions.choosing = nil
+                    state.choosingFormat = false
+                    state.closeAfterDrop()                  // the closed notch shows the progress
+                    actions.convert(urls, to: format)
+                })
+                .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else {
                 content
                     .transition(.opacity)
@@ -41,6 +56,7 @@ struct ShelfWidget: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.lastDone)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.job == nil)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: state.fileDrag)
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.choosing)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: actions?.job)
         .onChange(of: shelf.items.map(\.id)) { _, ids in selected.formIntersection(ids) }
     }
@@ -352,6 +368,8 @@ private struct DropZones: View {
     let actions: ShelfActions
     /// A drop landed: put the zones away (the drag is over).
     let done: () -> Void
+    /// Dropped on Convert: show the formats to pick from.
+    let choose: ([URL]) -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -364,40 +382,63 @@ private struct DropZones: View {
             }
             Zone(symbol: "dot.radiowaves.left.and.right", title: "AirDrop", detail: "To a nearby device") { providers in
                 done()
-                Self.urls(providers) { urls in
-                    ActivityCenter.shared.show(ActivityBanner(symbol: "dot.radiowaves.left.and.right", tint: .blue,
-                                                              title: urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files",
-                                                              subtitle: "AirDrop: pick a device", seconds: 2.5))
-                    ShelfStore.airDrop(urls)
-                }
+                Self.urls(providers) { ShelfStore.airDrop($0) }
             }
             Zone(symbol: "doc.zipper", title: "Zip", detail: "Next to the original") { providers in
                 done()
                 Self.urls(providers) { actions.zip($0) }
             }
-            Zone(symbol: "arrow.triangle.2.circlepath", title: "Convert", detail: "Images to JPEG, video to MP4") { providers in
-                done()
+            Zone(symbol: "arrow.triangle.2.circlepath", title: "Convert", detail: "Pick a format: PNG, JPEG, WebP…") { providers in
                 Self.urls(providers) { urls in
-                    if let f = ShelfActions.formats(for: urls).first { actions.convert(urls, to: f) } else { shelf.add(providers) }
+                    if ShelfActions.formats(for: urls).isEmpty {     // nothing to convert it to: keep it instead
+                        done()
+                        shelf.add(providers)
+                        ActivityCenter.shared.show(ActivityBanner(symbol: "tray.and.arrow.down.fill", tint: .blue,
+                                                                  title: "Can't convert that", subtitle: "Kept it on the Shelf", seconds: 2.5))
+                    } else {
+                        choose(urls)
+                    }
                 }
             }
         }
     }
 
-    /// The file URLs in a drop, delivered on the main actor.
+    /// The files in a drop, delivered on the main actor: temporary ones (a screenshot's floating thumbnail)
+    /// copied somewhere they'll stay, and images without a file saved as PNGs. Nothing usable: a short
+    /// banner says so instead of silently doing nothing.
     static func urls(_ providers: [NSItemProvider], then: @escaping @MainActor ([URL]) -> Void) {
         var found: [URL] = []
         let group = DispatchGroup()
-        for p in providers where p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-            group.enter()
-            _ = p.loadObject(ofClass: URL.self) { url, _ in
-                DispatchQueue.main.async {
-                    if let url { found.append(url) }
-                    group.leave()
+        for p in providers {
+            if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                group.enter()
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    let kept = url.map { ShelfStore.stable($0) }        // copy now, before the drag's temp file goes
+                    DispatchQueue.main.async {
+                        if let kept { found.append(kept) }
+                        group.leave()
+                    }
+                }
+            } else if p.canLoadObject(ofClass: NSImage.self) {
+                group.enter()
+                _ = p.loadObject(ofClass: NSImage.self) { image, _ in
+                    DispatchQueue.main.async {
+                        if let image = image as? NSImage, let url = MainActor.assumeIsolated({ ShelfStore.save(image) }) { found.append(url) }
+                        group.leave()
+                    }
                 }
             }
         }
-        group.notify(queue: .main) { MainActor.assumeIsolated { if !found.isEmpty { then(found) } } }
+        group.notify(queue: .main) {
+            MainActor.assumeIsolated {
+                if found.isEmpty {
+                    ActivityCenter.shared.show(ActivityBanner(symbol: "questionmark.circle", tint: .white, title: "No file in that drop",
+                                                              subtitle: "Drop a file or an image", seconds: 2.5))
+                } else {
+                    then(found)
+                }
+            }
+        }
     }
 
     private struct Zone: View {
@@ -432,6 +473,66 @@ private struct DropZones: View {
     }
 }
 
+/// Dropped on Convert, Droppy style: the file (thumbnail, name, size) and a button per format; ✕ puts it away.
+private struct ConvertPicker: View {
+    let urls: [URL]
+    let close: () -> Void
+    let pick: (ShelfActions.Format) -> Void
+    @State private var thumb: NSImage?
+
+    private var formats: [ShelfActions.Format] { ShelfActions.formats(for: urls) }
+
+    private var size: String {
+        let bytes = urls.reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack(spacing: 14) {
+                Group {
+                    if let thumb { Image(nsImage: thumb).resizable().scaledToFill() }
+                    else { Image(nsImage: NSWorkspace.shared.icon(forFile: urls[0].path)).resizable().scaledToFit().padding(6) }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(urls.count == 1 ? urls[0].lastPathComponent : "\(urls.count) files")
+                        .font(.system(size: 17, weight: .bold)).tracking(-0.3).foregroundStyle(.white).lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("\(size) · convert to…").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Glass.muted)
+                }
+                Spacer(minLength: 8)
+                CircleButton(symbol: "xmark", size: 34, action: close)
+                    .help("Close")
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: min(4, max(formats.count, 1))), spacing: 8) {
+                ForEach(formats) { f in
+                    Button { pick(f) } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: f.symbol).font(.system(size: 17, weight: .semibold))
+                            Text(f.rawValue).font(.system(size: 12.5, weight: .bold))
+                            Text(f.available ? f.hint : "brew install webp")
+                                .font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.45))
+                        }
+                        .foregroundStyle(.white.opacity(f.available ? 1 : 0.4))
+                        .frame(maxWidth: .infinity).frame(height: 62)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.07)))
+                        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(PressableStyle())
+                    .disabled(!f.available)
+                    .help(f.available ? "Save a \(f.rawValue) next to the original" : "WebP needs cwebp: brew install webp")
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        .task(id: urls) {
+            if urls.count == 1, let img = NSImage(contentsOf: urls[0]) { thumb = img }
+        }
+    }
+}
+
 /// "Converting to JPEG · Lyre.png" as a small chip: a progress ring, the words, and ✕ to cancel.
 private struct JobChip: View {
     let job: ShelfActions.Job
@@ -440,7 +541,7 @@ private struct JobChip: View {
     var body: some View {
         HStack(spacing: 8) {
             JobRing(progress: job.progress).frame(width: 16, height: 16)
-            Text(job.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+            Text(job.title == "AirDrop" ? "Sending with AirDrop" : job.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
             Text(job.detail).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Glass.muted).lineLimit(1)
             Button(action: cancel) {
                 Image(systemName: "xmark").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(.white.opacity(0.8))
