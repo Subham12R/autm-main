@@ -33,6 +33,25 @@ RELATED: dict[str, set[str]] = {
 }
 
 
+# Long tasks on a website or in an app are Autopilot's (agent/autopilot.py), never a tool's: a cab isn't a
+# calendar event, an order isn't a to-do. Held-out phrasings check it carries over to new shops and rides.
+AUTOPILOT_GOALS = ([
+    "book an uber to the airport", "get me a cab to koramangala", "book an ola to the railway station",
+    "order a phone case on amazon", "buy a 65 watt charger on amazon", "add a usb c hub to my amazon cart",
+    "order biryani from swiggy", "order a pizza from dominos for dinner", "get milk and bread from blinkit",
+    "find headphones under 2000 on flipkart and add the cheapest to cart", "book two tickets for dune tonight",
+    "reserve a table for four at olive tomorrow", "book a hotel in goa for next weekend",
+    "call an uber to my office", "order paneer tikka on zomato", "buy running shoes on myntra",
+    "check out my amazon cart", "track my flipkart order", "cancel my swiggy order",
+    "autopilot: find the cheapest flight to delhi on friday",
+], [
+    "book a rapido bike to mg road", "get me an auto to the metro station", "order a laptop stand from amazon",
+    "buy noise cancelling earbuds on croma", "order sushi from zomato for two", "get onions and eggs from zepto",
+    "book a cab to the bus stand", "add a yoga mat to my flipkart cart", "book train tickets to pune on irctc",
+    "order dosa from swiggy to my office",
+])
+
+
 def labeled() -> list[tuple[str, str]]:
     """(request, tool name or "none") from <data>/labels/*.jsonl."""
     import json
@@ -146,7 +165,9 @@ def examples(rng: random.Random, rounds: int = 3, others: int = 8) -> list[Examp
     other += ["message mom that I'm on my way", "play arijit singh on spotify", "next song", "pause spotify",
               "send this to priya on whatsapp",
               "thanks!", "you're awesome", "good morning", "tell me a joke", "who are you"]
-    held_other = [*NEGATIVES[1], "draft a reply to the landlord", "click the blue button", "what is a black hole"]
+    other += AUTOPILOT_GOALS[0]
+    held_other = [*NEGATIVES[1], "draft a reply to the landlord", "click the blue button", "what is a black hole",
+                  *AUTOPILOT_GOALS[1]]
     for split, phrases in (("train", other), ("heldout", held_other)):
         for pi, p in enumerate(phrases):
             add(p, None, split, f"tool:none:{split}:{pi}")

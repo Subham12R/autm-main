@@ -589,14 +589,14 @@ private struct FocusCard: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
             VStack(alignment: .leading, spacing: 10) {
-                if let t = timers.timers.first {
+                if let t = timers.featured {
                     HStack(spacing: 10) {
                         CircleButton(symbol: t.isPaused ? "play.fill" : "pause.fill", tint: Glass.amber) { timers.togglePause(t.id) }
                         CircleButton(symbol: "xmark", tint: .white) { timers.cancel(t.id) }
                     }
                     Spacer(minLength: 0)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(t.label).font(.system(size: 12, weight: .semibold)).foregroundStyle(Glass.amber.opacity(0.85))
+                        Text(t.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Glass.amber.opacity(0.85))
                             .lineLimit(1)
                         Text(TimerStore.format(t.remaining(at: ctx.date)))
                             .font(.system(size: 34, weight: .bold).monospacedDigit())
@@ -623,7 +623,7 @@ private struct FocusCard: View {
                     }
                 }
             }
-            .animation(.smooth, value: timers.timers.first?.remaining(at: ctx.date))
+            .animation(.smooth, value: timers.featured?.remaining(at: ctx.date))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

@@ -8,12 +8,15 @@ cd "$(dirname "$0")/.."
 
 SHA="$(git rev-parse HEAD)"
 SHORT="${SHA:0:7}"
+# a local build with uncommitted changes says so, instead of passing for the commit's own build
+[ -n "$(git status --porcelain --untracked-files=no)$(git ls-files --others --exclude-standard -- AUTM backend protocol scripts)" ] \
+  && SHORT="$SHORT-dirty"
 DIST="dist"
 DERIVED="build/release"
 NAME="Autm-$SHORT"
 
 echo "==> Release build ($SHORT)"
-rm -rf "$DERIVED" "$DIST"
+rm -rf "$DERIVED" "$DIST/Autm.app" "$DIST/$NAME.dmg" "$DIST/$NAME.zip"      # earlier builds' files stay
 xcodebuild -project autm-main.xcodeproj -scheme autm-main -configuration Release \
   -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=NO build -quiet
 mkdir -p "$DIST"

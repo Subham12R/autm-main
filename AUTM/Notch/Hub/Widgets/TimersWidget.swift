@@ -180,7 +180,8 @@ private struct FocusDial: View {
 
     private var minutes: Int { resting ? breakMinutes : focusMinutes }
     private static let spacing: CGFloat = 12          // points per minute on the ruler
-    private var running: NotchTimer? { store.timers.first { $0.label == "Focus" || $0.label == "Break" } }
+    /// Any timer, not only the ones this dial started: "set a 5 minute timer" shows here too.
+    private var running: NotchTimer? { store.featured }
 
     var body: some View {
         if let t = running {
@@ -189,9 +190,18 @@ private struct FocusDial: View {
                     CircleButton(symbol: t.isPaused ? "play.fill" : "pause.fill", tint: Glass.amber, size: 52) { store.togglePause(t.id) }
                     CircleButton(symbol: "xmark", size: 52) { store.cancel(t.id) }
                     Spacer()
-                    Text(t.label)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(Glass.amber.opacity(0.9))
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(t.name)
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(Glass.amber.opacity(0.9))
+                            .lineLimit(1)
+                        if store.timers.count > 1 {
+                            Button("+\(store.timers.count - 1) more") { mode = .timer }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Glass.faint)
+                        }
+                    }
                     Text(TimerStore.format(t.remaining(at: ctx.date)))
                         .font(.system(size: 64, weight: .bold).monospacedDigit())
                         .tracking(-2)

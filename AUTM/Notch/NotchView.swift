@@ -214,6 +214,20 @@ struct NotchView: View {
     // Expanded: one row below the hardware notch, everything on one center line:
     // [glass app icon]  what's happening / task label  ...  [blob]
     private var expandedContent: some View {
+        VStack(spacing: 0) {
+            agentRow
+            if state.stepRows > 0, let task = state.task {
+                StepList(steps: Array(task.steps.suffix(Theme.maxStepRows)))
+                    .padding(.horizontal, 28)
+                    .padding(.top, 2)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .frame(width: state.expandedSize.width, height: state.expandedSize.height, alignment: .top)
+        .animation(Theme.textSwap, value: state.stepRows)
+    }
+
+    private var agentRow: some View {
         HStack(alignment: .center, spacing: 14) {
             if state.isVoiceActive {
                 GlassTile(size: Theme.iconTile) {
@@ -275,9 +289,55 @@ struct NotchView: View {
         .animation(Theme.textSwap, value: state.isVoiceActive)
         .padding(.horizontal, 28)
         .padding(.top, state.collapsedSize.height)
-        .frame(width: Theme.expandedSize.width,
+        .frame(width: state.stepRows > 0 ? Theme.stepsWidth : Theme.expandedSize.width,
                height: Theme.expandedSize.height,
                alignment: .center)
+    }
+}
+
+/// Autopilot's checklist, Droppy-style: done steps with a check, the one in hand with a moving arrow,
+/// a failed one with a cross. Newest at the bottom.
+struct StepList: View {
+    let steps: [TaskStep]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                HStack(spacing: 8) {
+                    mark(step.state)
+                        .frame(width: 14)
+                    Text(step.text)
+                        .font(.system(size: 12.5, weight: step.state == .active ? .semibold : .medium))
+                        .tracking(-0.1)
+                        .foregroundStyle(step.state == .active ? Theme.textPrimary
+                                         : step.state == .failed ? Glass.rose : Theme.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: Theme.stepRow)
+                .transition(.opacity.combined(with: .offset(y: 6)))
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: steps.map(\.text))
+    }
+
+    @ViewBuilder private func mark(_ state: TaskStepState) -> some View {
+        switch state {
+        case .done:
+            Image(systemName: "checkmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(Glass.accent)
+        case .failed:
+            Image(systemName: "xmark").font(.system(size: 10, weight: .heavy)).foregroundStyle(Glass.rose)
+        case .active:
+            TimelineView(.animation(minimumInterval: 1 / 20)) { ctx in
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Glass.amber)
+                    .offset(x: 1.5 * sin(ctx.date.timeIntervalSinceReferenceDate * 5))
+            }
+        case .pending:
+            Circle().stroke(.white.opacity(0.3), lineWidth: 1.2).frame(width: 7, height: 7)
+        }
     }
 }
 

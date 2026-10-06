@@ -17,8 +17,10 @@ nonisolated enum ScreenCapture {
         let app: String            // bundle id of the window's app ("" for the whole screen)
     }
 
-    static func capture(target: ScreenshotTarget, scale: Double) async throws -> String {
-        try write(try await shot(target: target, scale: scale).image)
+    /// The PNG and where it is on screen (global points), so the backend can map its pixels back.
+    static func capture(target: ScreenshotTarget, scale: Double) async throws -> Screenshot {
+        let s = try await shot(target: target, scale: scale)
+        return Screenshot(path: try write(s.image), frame: [s.frame.minX, s.frame.minY, s.frame.width, s.frame.height])
     }
 
     /// Eyes: read the front window (or screen) with Vision's text recognizer. Each item is placed

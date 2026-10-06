@@ -16,7 +16,14 @@ final class NotchState {
     var pendingAsk: AskRequest?
     var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
     var expandedSize: CGSize {
-        hasPrompt ? Theme.confirmSize : showsHub ? CGSize(width: Theme.hubSize.width, height: hubHeight) : Theme.expandedSize
+        hasPrompt ? Theme.confirmSize : showsHub ? CGSize(width: Theme.hubSize.width, height: hubHeight)
+            : stepRows > 0 ? CGSize(width: Theme.stepsWidth, height: Theme.expandedSize.height + CGFloat(stepRows) * Theme.stepRow + 14)
+            : Theme.expandedSize
+    }
+    /// Rows of Autopilot's checklist under the agent row (the last few steps).
+    var stepRows: Int {
+        guard !isVoiceActive, !learning, let steps = task?.steps else { return 0 }
+        return min(steps.count, Theme.maxStepRows)
     }
     /// The hub's own height: the floating capsule sits below it, so the widget keeps the bar's room.
     var hubHeight: CGFloat {

@@ -29,7 +29,7 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
-from . import planner
+from . import autopilot, mcp_client, planner
 from .conversation import Conversation
 from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
@@ -159,6 +159,7 @@ class AgentLoop:
         self.spoken = False                       # the summary is an answer to read aloud
         self.notch_ref: str | None = None         # decision-log id of this task's notch pick
         self.denied = False                       # you said no to an approval in this task
+        self._budget: Any = None                  # the task's time limit (Autopilot extends it)
 
     def actor(self) -> Actor:
         return Actor(self.control, self.laya, self.text, decisions=self.decisions, ask=self._ask,
@@ -197,9 +198,12 @@ class AgentLoop:
                 summary = await handler(args, prefetch)
             else:
                 try:
-                    summary = await asyncio.wait_for(handler(args, prefetch), policy.TASK_TIMEOUT)
+                    async with asyncio.timeout(policy.TASK_TIMEOUT) as self._budget:
+                        summary = await handler(args, prefetch)
                 except TimeoutError:
                     raise AgentFailure("That took too long, so I stopped")
+                finally:
+                    self._budget = None
             ok = True
         except asyncio.CancelledError:
             summary = "Stopped"
@@ -241,6 +245,8 @@ class AgentLoop:
             return "routine", {"trigger": r[0], "steps": r[1]}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
+        if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
+            return "autopilot", {"goal": autopilot.wants(self.task)}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
             return "chain", {"parts": parts}
         self._prefetch = prefetch
@@ -253,6 +259,8 @@ class AgentLoop:
             return "tool", self._tool_args(pick)
         if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
             return "look", {}
+        if (goal := autopilot.wants(self.task)) and self._autopilot_on():   # "book an uber to …", "order … on amazon"
+            return "autopilot", {"goal": goal}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
             return m.skill, m.args
         if pick := await self._adapter_for(prefetch):        # the app's own scripting beats clicking
@@ -422,6 +430,10 @@ class AgentLoop:
                 try:
                     done.append(await getattr(self, f"_do_{skill}")(sub, prefetch))
                 except (AgentFailure, ActorFailure) as e:
+                    if self._can_autopilot(e):              # a step didn't work: Autopilot picks it up from here
+                        log.info("chain step %r failed (%s); Autopilot takes over", self.task, e)
+                        self.task = whole
+                        return await self._autopilot(whole, done=[d for d in done if d])
                     raise AgentFailure(". ".join([*done, f"Then: {e}"])[:240] if done else str(e))
         finally:
             self.task = whole
@@ -762,8 +774,19 @@ class AgentLoop:
 
     async def _do_workflow(self, args: dict, _prefetch) -> str:
         wf: workflows.Workflow = args["workflow"]
+        params = dict(args.get("params") or {})
+        fill = lambda text: re.sub(r"\{(\w+)\}", lambda m: params.get(m.group(1), m.group(0)), text)   # noqa: E731
+        if wf.steps and all(s.kind == "goal" for s in wf.steps):      # a Skill Store goal: Autopilot does it
+            for name, what in wf.params.items():
+                if not params.get(name):
+                    answer = await self._ask(f"{what[:1].upper()}{what[1:]}?"[:80])
+                    if not answer:
+                        raise AgentFailure("Okay, never mind")
+                    params[name] = answer
+            await self._progress(f"Running {wf.name}"[:40])
+            return await self._autopilot(" Then: ".join(fill(s.say) for s in wf.steps), title=wf.name)
         if wf.steps and all(s.kind == "request" for s in wf.steps):   # a spoken routine: each step is a request
-            return await self._do_chain({"parts": [s.say for s in wf.steps]}, _prefetch)
+            return await self._do_chain({"parts": [fill(s.say) for s in wf.steps]}, _prefetch)
         await self._progress(f"Running {wf.name}"[:40], wf.app)
         return await workflows.run(wf, dict(args.get("params") or {}), self.actor(), self.task,
                                    control=self.control, ask=self._ask)
@@ -855,7 +878,17 @@ class AgentLoop:
         adapter, intent = args.get("adapter"), args.get("intent")
         self.routed = (skill, getattr(adapter, "name", None), getattr(intent, "key", None))
 
-    async def _do_ui_action(self, _args: dict, prefetch) -> str:
+    async def _do_ui_action(self, args: dict, prefetch) -> str:
+        """Laya's clicks; a longer request they can't finish goes to Autopilot (vision + accessibility)."""
+        try:
+            return await self._ui_action(args, prefetch)
+        except (AgentFailure, ActorFailure) as e:
+            if len(self.task.split()) > 4 and self._can_autopilot(e):
+                log.info("ui_action failed (%s); Autopilot takes over", e)
+                return await self._autopilot(self.task)
+            raise
+
+    async def _ui_action(self, _args: dict, prefetch) -> str:
         """Laya-first: rules split the request into steps; each is matched, decided and verified."""
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         steps = intents.parse(self.task).steps
@@ -921,6 +954,55 @@ class AgentLoop:
             raise AgentFailure(f"I couldn't work out how to do that in {name}")
         ok = [d for d in done if not d.startswith("could not")]
         return ("Done: " + "; ".join(ok))[:120] if ok else f"I couldn't do that in {name}"
+
+    # MARK: Autopilot (multi-step goals on screen: vision + accessibility)
+
+    async def _do_autopilot(self, args: dict, _prefetch) -> str:
+        return await self._autopilot(str(args.get("goal") or self.task))
+
+    def _autopilot_on(self) -> bool:
+        from ..settings import load_prefs
+        return bool(load_prefs().get("autopilot", True)) and self.eyes is not None
+
+    def _can_autopilot(self, e: Exception) -> bool:
+        """Hand a failure to Autopilot only when nothing was refused and it wasn't a permission problem."""
+        text = str(e)
+        return (self._autopilot_on() and not self.denied and not text.startswith(("Okay", "Allow", "Stopped"))
+                and "never mind" not in text)
+
+    async def _autopilot(self, goal: str, done: list[str] | None = None, title: str | None = None) -> str:
+        from ..settings import load_prefs
+        prefs = load_prefs()
+        if self._budget is not None:              # more time than a normal task: it works page by page
+            self._budget.reschedule(asyncio.get_running_loop().time() + autopilot.MAX_SECONDS + 130)
+
+        async def confirm(prompt: str, detail: str | None) -> bool:
+            ok = await self._confirm(prompt, detail, ConfirmRisk.WRITE)
+            self.denied = self.denied or not ok
+            return ok
+
+        hooks = autopilot.Hooks(
+            progress=lambda activity: self._progress(activity[:40]),
+            confirm=confirm,
+            ask=lambda q: self._ask(q),
+            steps=lambda steps: self.s.send("task_steps", steps),
+            find_app=self.apps.find,
+            app_name=self._app_name)
+        pilot = autopilot.Autopilot(self.control, self.eyes, self.gemma, hooks,
+                                    driver=str(prefs.get("autopilot_driver", "autm")),
+                                    max_actions=int(prefs.get("autopilot_steps", autopilot.MAX_ACTIONS)))
+        await self._progress(f"Autopilot: {(title or goal)[:28]}")
+        try:
+            summary = await pilot.run(goal, done)
+        except autopilot.Finished as f:
+            raise AgentFailure(f.summary)
+        except mcp_client.McpError as e:
+            raise AgentFailure(str(e)[:120])
+        finally:
+            if hasattr(self, "trace"):
+                self.trace["autopilot"] = {"goal": goal[:120], "driver": pilot.driver,
+                                           "turns": [t.did[:100] for t in pilot.turns]}
+        return summary
 
     # MARK: helpers
 

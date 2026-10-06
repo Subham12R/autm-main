@@ -24,7 +24,7 @@ struct SettingsView: View {
         case general, appearance
         case nowPlaying, calendar, weather, notifications  // live activities
         case notch, shelf, sound, usage                    // the notch
-        case voice, dictation, dictionary, snippets, skills, shortcuts, models   // assistant
+        case voice, dictation, dictionary, snippets, skills, store, shortcuts, models   // assistant
         case privacy, about                                // system
         var id: String { rawValue }
 
@@ -34,7 +34,7 @@ struct SettingsView: View {
             case .general, .appearance: nil
             case .nowPlaying, .calendar, .weather, .notifications: "Live Activities"
             case .notch, .shelf, .sound, .usage: "Notch"
-            case .voice, .dictation, .dictionary, .snippets, .skills, .shortcuts, .models: "Assistant"
+            case .voice, .dictation, .dictionary, .snippets, .skills, .store, .shortcuts, .models: "Assistant"
             case .privacy, .about: "System"
             }
         }
@@ -56,7 +56,8 @@ struct SettingsView: View {
             case .snippets: "Snippets"
             case .dictation: "Dictation"
             case .models: "Models"
-            case .skills: "Skills"
+            case .skills: "Skills & Autopilot"
+            case .store: "Skill Store"
             case .privacy: "Privacy"
             case .shortcuts: "Shortcuts"
             case .about: "About"
@@ -80,7 +81,8 @@ struct SettingsView: View {
             case .snippets: "Short triggers that expand into longer text"
             case .dictation: "Speak, and it types where your cursor is"
             case .models: "Reflex decides on this Mac; pick what writes and sees"
-            case .skills: "Things you taught Autm by showing it once"
+            case .skills: "What you taught Autm, and how it does long tasks on screen"
+            case .store: "Ready-made workflows: rides, shopping, food, routines"
             case .privacy: "What Autm keeps, and how to make it forget"
             case .shortcuts: "Keys that work from any app"
             case .about: "Version and build"
@@ -105,6 +107,7 @@ struct SettingsView: View {
             case .dictation: "mic.badge.plus"
             case .models: "cpu.fill"
             case .skills: "graduationcap.fill"
+            case .store: "storefront.fill"
             case .privacy: "hand.raised.fill"
             case .shortcuts: "command"
             case .about: "info"
@@ -129,6 +132,7 @@ struct SettingsView: View {
             case .dictation: Color(red: 0.93, green: 0.36, blue: 0.36)
             case .models: Color(red: 0.36, green: 0.42, blue: 0.95)
             case .skills: Color(red: 0.96, green: 0.58, blue: 0.16)
+            case .store: Color(red: 0.36, green: 0.40, blue: 0.98)
             case .privacy: Color(red: 0.16, green: 0.62, blue: 0.95)
             case .shortcuts: Color(red: 0.40, green: 0.42, blue: 0.95)
             case .about: Color(red: 0.06, green: 0.70, blue: 0.50)
@@ -336,6 +340,7 @@ private struct Detail: View {
                     case .dictation: DictationPage()
                     case .models: ModelsPage(model: model)
                     case .skills: SkillsPage(model: model)
+                    case .store: SkillStorePage(model: model)
                     case .privacy: PrivacyPage(model: model)
                     case .shortcuts: ShortcutsPage()
                     case .about: AboutPage(model: model)
@@ -456,6 +461,11 @@ private struct NowPlayingPage: View {
             GlassRow(title: "Synced lyrics", detail: "From LRCLIB, an open lyrics library. Sends only the song's title, artist and length",
                      symbol: "quote.bubble") {
                 Toggle("", isOn: $hub.lyrics).toggleStyle(GlassToggleStyle())
+            }
+        }
+        GlassSection(title: "Lock screen", footer: "While your Mac is locked: the song with its art and controls, a running timer, and the notch's live activities. Nothing else of yours shows.") {
+            GlassRow(title: "Show on the lock screen", detail: "Play, pause and skip without unlocking", symbol: "lock.fill") {
+                Toggle("", isOn: $hub.lockScreen).toggleStyle(GlassToggleStyle())
             }
         }
     }
@@ -735,6 +745,7 @@ private struct SkillsPage: View {
 
     var body: some View {
         let skills = model.info?.skills ?? []
+        AutopilotSection(model: model)
         GlassSection(title: "Practice", footer: "Practicing trains Reflex on what you taught. It takes a few minutes and uses memory, so by default it only runs when you ask.") {
             GlassRow(title: "Practice right after teaching", detail: "Off: only when you press Practice now or say “practice”",
                      symbol: "graduationcap") {

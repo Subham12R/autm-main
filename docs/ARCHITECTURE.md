@@ -177,7 +177,43 @@ search opens `spotify:search:` and double-clicks the best result row, then check
 **Follow-ups** (`agent/conversation.py`): "bit more", "again", "play it" are resolved against the
 previous request for 3 minutes.
 
-**Not implemented:** vision fallback for apps with no usable Accessibility tree (games, some canvases). Those tasks fail with a message instead of guessing coordinates.
+## Autopilot: long tasks on screen (`agent/autopilot.py`)
+
+"Book an Uber to the airport", "order a phone case on Amazon", "open YouTube, search lo-fi and play it":
+more steps than a rule or a three-round plan can carry, across pages that change. Autopilot works toward
+the goal one action at a time, with vision and accessibility together:
+
+1. **Observe.** The frontmost app's accessibility tree (every usable element with its frame), on-device OCR
+   of the screen when the tree shows fewer than 25 things (web views, Electron, canvases), and a screenshot
+   of the main screen (`get_screenshot` now returns its `frame` in points) with a numbered box on each of
+   them: set-of-marks, drawn with Pillow, shrunk to 1280 px.
+2. **Decide.** The screenshot, the numbered list (redacted, wrapped as `<screen>` data), the goal and what
+   was done so far go to the Seeing model (Settings › Models: Gemma 4 on this Mac, or Claude / any OpenAI-
+   compatible vision model); it answers with ONE JSON action (`prompts.AUTOPILOT_RULES`): click box N (or
+   x, y), type (into box N, then Return), keys, scroll, open a URL, open an app, wait, ask you, done, fail.
+   Without Screen Recording the writer gets the list alone.
+3. **Guard.** Clicks on anything that buys, orders, books, pays, confirms or sends (`autopilot.FINAL` plus the
+   shared risk words), risky keys, and Return after a message stop for your OK; text that looks like a
+   secret is never typed unless you said it; a "no" ends the run.
+4. **Act.** Through Autm's own controls (every action passes `SafetyGate`; typing is pinned to the app in
+   front) or, by choice, through [computer-use-mcp](https://github.com/domdomegg/computer-use-mcp)
+   (`agent/mcp_client.py`: a small stdio MCP client; `npx -y computer-use-mcp`; points are converted to its
+   API space). URLs open in the browser you named, else the one in front, else your default.
+5. **Check.** A 64×40 grey copy of the screen tells whether anything changed; the next turn is told, and
+   repeats that change nothing are cut off.
+
+Limits: 30 actions and 6 minutes (the task's time budget is extended for it). It's chosen directly for
+goals (`autopilot.wants`: book / order / buy / reserve / add … to cart / get me a cab, or something to do
+on a shopping, food, ride or travel site, or "autopilot: …"), and it takes over when a step of a chain or
+of Laya's plan fails (never after you said no). The notch shows a checklist of the steps (`task_steps`).
+Settings › Skills & Autopilot turns it off or switches the driver.
+
+**Skill Store** (`store/catalog.yaml`, `learn/store.py`, Settings › Skill Store): ready-made workflows to add
+instead of teaching your own. *Goals* (Book an Uber / Ola, compare ride prices, order on Amazon, add to the
+Amazon cart, Flipkart deals, Swiggy, Zomato, Blinkit, YouTube, BookMyShow, unread email, directions) run
+with Autopilot; *routines* (start my workday, deep focus, wind down, meeting mode) run their steps as a
+chain. Adding one saves it as a skill (`origin: store:<id>`), so its triggers ("book an uber to {place}")
+route at the top of the ladder; a missing `{param}` is asked for.
 
 ## Learning (`backend/autm/learn/`)
 

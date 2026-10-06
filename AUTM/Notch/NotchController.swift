@@ -45,6 +45,7 @@ final class NotchController {
         p.orderFrontRegardless()
 
         hub.start()
+        LockScreen.shared.start(hub: hub, state: state)
         Basket.shared.moveToShelf = { [hub] urls in urls.forEach(hub.shelf.addFile) }
         feed.onStarted = { [weak self] in self?.releaseKeyboard() }
         feed.onFinished = { [hub] summary, ok in hub.taskFinished(summary: summary, ok: ok) }

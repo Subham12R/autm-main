@@ -91,7 +91,30 @@ enum HubSnapshot {
         await save("closed-delivery")
         state.task = AgentTask(label: "what's on my screen", activity: "Looking at your screen")
         await save("closed-working")
+        // Autopilot mid-task: the agent row with its checklist
+        var pilot = AgentTask(label: "order a usb c hub on amazon", activity: "Add to Cart")
+        pilot.steps = [TaskStep(text: "Opened amazon.in search for “usb c hub”", state: .done),
+                       TaskStep(text: "Skipped the sponsored results", state: .done),
+                       TaskStep(text: "Opened Anker 7-in-1 USB-C Hub", state: .done),
+                       TaskStep(text: "Add to Cart", state: .active)]
+        state.task = pilot
+        state.pinned = true
+        await save("agent-autopilot")
+        state.pinned = false
         state.task = nil
+        // the lock screen: the player card and the notch over a stand-in wallpaper
+        let lockHost = NSHostingView(rootView: LockScreen.snapshot(hub: hub, state: state))
+        lockHost.frame = CGRect(x: 0, y: 0, width: 900, height: 560)
+        window.setContentSize(lockHost.frame.size)
+        window.contentView = lockHost
+        try? await Task.sleep(for: .seconds(1.2))
+        lockHost.layoutSubtreeIfNeeded()
+        if let rep = lockHost.bitmapImageRepForCachingDisplay(in: lockHost.bounds) {
+            lockHost.cacheDisplay(in: lockHost.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("lock-screen.png"))
+        }
+        window.setContentSize(Theme.panelSize)
+        window.contentView = host
         state.level = .init(kind: .volume, value: 0.69, micMuted: false)
         await save("closed-volume")
         state.level = .init(kind: .brightness, value: 0.31)

@@ -68,3 +68,15 @@ Data: 46 of your sentences labeled (held out), 12 new flows, 317 + 1120 Gemma pa
 held-out tool phrasings 35.0% → 30.0% (more "no pick", which falls to Gemma). v6 (trained in Round 2, within
 noise) was never made current.
 
+
+## Round 4 — 2026-10-07, Laya v7 → v8 (no test session; Autopilot and the Skill Store)
+
+New data: 30 long-task goals (rides, shopping, food, tickets: "book an uber to the airport", "add a usb c hub to
+my amazon cart") as "no tool" for every tool, 20 trained and 10 held out (`tool_data.AUTOPILOT_GOALS`); they belong
+to Autopilot, whose rule (`autopilot.wants`) routes none of the 2,769 existing flow, tool and labeled phrasings.
+Synth regenerated (51,308 train, 14,708 held out). Trained **v8** (22 min): held-out 96.18% → 96.32% (loss 0.126 →
+0.116), decision log 97.7% → 98.3%, replay agreement 95.3%. Benchmark with Gemma: end-to-end flows 89.5% (same),
+your sentences 92.5% (same), Laya + Gemma on held-out tool phrasings 50.0% → 49.2%, wrong tool 3.3% → 1.7%.
+Without Gemma: your sentences 87.1% → 90.3%, flows 86.8% → 78.9% (v8 declines three paraphrases v7 picked:
+"hold the countdown for a sec", "snap what's on my screen", "where did I write down the router password";
+Gemma recovers them). Made current: a tie on everything else, with half the wrong picks.

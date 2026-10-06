@@ -40,8 +40,12 @@ class Control:
         return reply
 
     async def screenshot(self, target: str = "window", scale: float = 1.0) -> str:
+        return (await self.screenshot_info(target, scale))[0]
+
+    async def screenshot_info(self, target: str = "window", scale: float = 1.0) -> tuple[str, list[float] | None]:
+        """The PNG's path and what it shows in global screen points (x, y, w, h), to map pixels back."""
         reply = await self._request("get_screenshot", GetScreenshot(target=ScreenshotTarget(target), scale=scale), 11)
-        return reply.path
+        return reply.path, list(reply.frame) if reply.frame else None
 
     async def act(self, action: ActionKind, requires_confirm: bool = False, **args: Any) -> None:
         """One action. `requires_confirm` shows Approve/Deny in the notch first (Swift does the asking).
@@ -72,8 +76,10 @@ class Control:
     async def key(self, combo: str, app: str | None = None, confirm: bool = False) -> None:
         await self.act(ActionKind.KEY, confirm, combo=combo, app=app)
 
-    async def scroll(self, dy: float = 0, dx: float = 0, node_id: str | None = None) -> None:
-        args = {"dx": dx, "dy": dy} | ({"node_id": node_id} if node_id else {})
+    async def scroll(self, dy: float = 0, dx: float = 0, node_id: str | None = None,
+                     x: float | None = None, y: float | None = None) -> None:
+        """Over `node_id`, or the point x, y (global screen points), else wherever the pointer is."""
+        args = {"dx": dx, "dy": dy} | ({"node_id": node_id} if node_id else {"x": x, "y": y} if x is not None else {})
         await self.act(ActionKind.SCROLL, **args)
 
     async def menu(self, path: str | list[str], bundle_id: str | None = None, confirm: bool = False) -> None:

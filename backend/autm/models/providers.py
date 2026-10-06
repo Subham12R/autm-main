@@ -233,6 +233,29 @@ class RemoteEyes:
                 raise
             return await self.local.look(image, question, screen_text, max_tokens)
 
+    async def see(self, image: str, system: str, prompt: str, max_tokens: int = 300) -> str:
+        """Any prompt about a screenshot (Autopilot's turns). Falls back to Gemma's eyes like `look`."""
+        try:
+            with open(image, "rb") as f:
+                data = base64.standard_b64encode(f.read()).decode()
+            mime = "image/jpeg" if image.endswith((".jpg", ".jpeg")) else "image/png"
+            if self.provider.kind == "anthropic":
+                content: Any = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}},
+                                {"type": "text", "text": prompt}]
+            else:
+                content = [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
+                           {"type": "text", "text": prompt}]
+            return await self.client.text(system, content, max(max_tokens, 200))
+        except Exception as e:
+            log.warning("%s vision failed (%s); using Gemma on this Mac", self.provider.label(), type(e).__name__)
+            if self.local is None:
+                raise
+            return await self.local.see(image, system, prompt, max_tokens)
+
+    @property
+    def remote(self) -> bool:
+        return True
+
     def __getattr__(self, name: str) -> Any:                # anything else (unload...) goes to the local eyes
         return getattr(self.local, name)
 

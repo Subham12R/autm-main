@@ -1,0 +1,174 @@
+# The Skill Store: ready-made workflows for people who'd rather not teach their own.
+#
+# kind: goal     Autopilot works toward `goal` on screen (vision + accessibility), one action at a time.
+#                Anything that spends money, books, orders or sends stops for your OK.
+# kind: routine  `steps` are requests, run in order like a chain (each routed on its own).
+# {name} in triggers is a value you say ("book an uber to {place}"); `params` says what it is, and Autm
+# asks for it when you didn't say it.
+
+- id: uber-ride
+  name: Book an Uber
+  category: Rides
+  symbol: car.fill
+  apps: [Uber (m.uber.com)]
+  triggers: ["book an uber to {place}", "get me an uber to {place}", "uber to {place}"]
+  params: {place: where to go}
+  description: Opens Uber on the web, sets the pickup to where you are and the drop to the place you say, shows the options and picks the cheapest. Requesting the ride waits for your OK.
+  goal: "Open https://m.uber.com/go/home in the browser. Set the pickup to my current location and the drop-off to {place}. Show the ride options and select the cheapest one. Then click Request (I will be asked to approve it). Stop with done once the ride is requested, or with fail if I'm not logged in."
+
+- id: ola-ride
+  name: Book an Ola
+  category: Rides
+  symbol: car.side.fill
+  apps: [Ola (book.olacabs.com)]
+  triggers: ["book an ola to {place}", "get me an ola to {place}", "ola to {place}"]
+  params: {place: where to go}
+  description: Opens Ola on the web with your current location as pickup and the place you say as drop, then picks the cheapest ride. Confirming waits for your OK.
+  goal: "Open https://book.olacabs.com in the browser. Use my current location as pickup and {place} as the drop. Choose the cheapest ride type, then click the button that books it (I will be asked to approve). Stop with done once it's booked, or fail if I need to log in."
+
+- id: ride-prices
+  name: Compare ride prices
+  category: Rides
+  symbol: indianrupeesign.circle.fill
+  apps: [Uber, Ola]
+  triggers: ["compare cab prices to {place}", "how much is a cab to {place}"]
+  params: {place: where to go}
+  description: Looks up the fare to a place on Uber's website and tells you the cheapest option and price. Books nothing.
+  goal: "Open https://m.uber.com/go/home, set the pickup to my current location and the drop to {place}, and read the ride options with their prices. Do not request anything. Stop with done and a summary of the cheapest two options and their prices."
+
+- id: amazon-order
+  name: Order on Amazon
+  category: Shopping
+  symbol: shippingbox.fill
+  apps: [Amazon.in]
+  triggers: ["order {item} on amazon", "buy {item} on amazon", "order {item} from amazon"]
+  params: {item: what to buy}
+  description: Searches Amazon for the item, opens the best-rated match that isn't sponsored, adds it to the cart and goes to checkout. Placing the order waits for your OK.
+  goal: "Open https://www.amazon.in/s?k={item} . Skip sponsored results; open the best match with good ratings. Click Add to Cart, then Proceed to Buy / checkout with my saved address and payment method. Click Place your order only after I approve. Stop with done and the item, its price and the delivery date, or with fail if I need to log in."
+
+- id: amazon-cart
+  name: Add to Amazon cart
+  category: Shopping
+  symbol: cart.fill.badge.plus
+  apps: [Amazon.in]
+  triggers: ["add {item} to my amazon cart", "put {item} in my amazon cart"]
+  params: {item: what to add}
+  description: Finds the item on Amazon and adds the best-rated, non-sponsored match to your cart. Doesn't check out.
+  goal: "Open https://www.amazon.in/s?k={item} . Skip sponsored results, open the best match with good ratings and click Add to Cart. Do not check out. Stop with done and the item's name and price."
+
+- id: flipkart-find
+  name: Find the best deal on Flipkart
+  category: Shopping
+  symbol: tag.fill
+  apps: [Flipkart]
+  triggers: ["find {item} on flipkart", "best deal for {item} on flipkart"]
+  params: {item: what to look for}
+  description: Searches Flipkart, sorts by popularity and tells you the three best options with prices. Buys nothing.
+  goal: "Open https://www.flipkart.com/search?q={item} . Close any login pop-up. Read the first results and pick the three best-rated options. Do not buy anything. Stop with done and their names and prices."
+
+- id: swiggy-order
+  name: Order food on Swiggy
+  category: Food
+  symbol: fork.knife
+  apps: [Swiggy]
+  triggers: ["order {dish} from swiggy", "order {dish} on swiggy"]
+  params: {dish: what to eat}
+  description: Searches Swiggy for the dish near you, picks a well-rated restaurant, adds it to the cart and goes to checkout. Paying waits for your OK.
+  goal: "Open https://www.swiggy.com/search?query={dish} . Pick a restaurant rated 4 or more that delivers soon, add one {dish} to the cart and open the cart. Proceed to pay only after I approve. Stop with done and the restaurant, the total and the delivery time, or fail if I must log in."
+
+- id: zomato-order
+  name: Order food on Zomato
+  category: Food
+  symbol: takeoutbag.and.cup.and.straw.fill
+  apps: [Zomato]
+  triggers: ["order {dish} from zomato", "order {dish} on zomato"]
+  params: {dish: what to eat}
+  description: Finds the dish on Zomato from a well-rated restaurant nearby, adds it and opens checkout. Paying waits for your OK.
+  goal: "Open https://www.zomato.com and search for {dish} for delivery. Pick a restaurant rated 4 or more, add one {dish} to the cart and go to checkout. Place the order only after I approve. Stop with done and the restaurant and total, or fail if I need to log in."
+
+- id: blinkit-groceries
+  name: Groceries on Blinkit
+  category: Food
+  symbol: basket.fill
+  apps: [Blinkit]
+  triggers: ["get {items} from blinkit", "order {items} on blinkit"]
+  params: {items: what to get, separated by commas}
+  description: Searches Blinkit for each item and adds it to the cart, then opens the cart for you to check. Paying is left to you.
+  goal: "Open https://blinkit.com . For each of these items: {items} — search for it and add one of the first in-stock result to the cart. Then open the cart. Do not pay. Stop with done and the cart total."
+
+- id: youtube-play
+  name: Play on YouTube
+  category: Media
+  symbol: play.rectangle.fill
+  apps: [YouTube]
+  triggers: ["watch {query} on youtube", "find and play {query} on youtube"]
+  params: {query: what to watch}
+  description: Searches YouTube, skips ads, Shorts and mixes, plays the best match and checks it's actually playing.
+  goal: "Open https://www.youtube.com/results?search_query={query} . Skip ads, Shorts and playlists; click the first regular video that matches. Make sure it is playing (press k if it's paused). Stop with done and the video's title."
+
+- id: movie-tickets
+  name: Movie tickets on BookMyShow
+  category: Media
+  symbol: ticket.fill
+  apps: [BookMyShow]
+  triggers: ["book tickets for {movie}", "book {count} tickets for {movie}"]
+  params: {movie: which movie, count: how many tickets}
+  description: Finds the movie on BookMyShow in your city, picks the next evening show and the seats, and stops at payment for your OK.
+  goal: "Open https://in.bookmyshow.com and search for {movie}. Choose the earliest show after 6 pm today at a nearby cinema, select {count} seats together in the middle, and continue to payment. Pay only after I approve. Stop with done and the cinema, show time and total, or fail if I must log in."
+
+- id: unread-mail
+  name: Read my unread email
+  category: Productivity
+  symbol: envelope.badge.fill
+  apps: [Gmail]
+  triggers: ["check my unread emails", "what's in my inbox"]
+  description: Opens Gmail's unread view and tells you who wrote and what about. Opens and changes nothing.
+  goal: "Open https://mail.google.com/mail/u/0/#search/is%3Aunread+in%3Ainbox . Read the senders and subjects of the first unread emails without opening any. Stop with done and a short list of up to five: sender — subject."
+
+- id: directions
+  name: Directions in Google Maps
+  category: Productivity
+  symbol: map.fill
+  apps: [Google Maps]
+  triggers: ["how do i get to {place}", "directions to {place}"]
+  params: {place: where to}
+  description: Opens Google Maps with directions from where you are and tells you the fastest route and how long it takes.
+  goal: "Open https://www.google.com/maps/dir/?api=1&destination={place} . Wait for the routes. Stop with done and the fastest route's travel time and distance."
+
+- id: start-workday
+  name: Start my workday
+  category: Routines
+  symbol: sun.max.fill
+  kind: routine
+  apps: [Slack, Gmail, Calendar]
+  triggers: ["start my workday", "good morning autm"]
+  description: Opens Slack and Gmail, shows today's calendar, and starts a 25 minute focus timer.
+  steps: ["open Slack", "open gmail", "show my calendar", "start a 25 minute timer"]
+
+- id: focus-mode
+  name: Deep focus
+  category: Routines
+  symbol: moon.stars.fill
+  kind: routine
+  apps: [Spotify]
+  triggers: ["deep focus", "focus mode"]
+  description: Turns on Do Not Disturb, starts a Pomodoro and plays your liked songs.
+  steps: ["turn on do not disturb", "start a pomodoro", "play my liked songs"]
+
+- id: wind-down
+  name: Wind down
+  category: Routines
+  symbol: bed.double.fill
+  kind: routine
+  triggers: ["wind down", "end my day"]
+  description: Pauses the music, turns Do Not Disturb off, dims the screen and lists tomorrow's events.
+  steps: ["pause the music", "turn off do not disturb", "set brightness to 40", "what's on my calendar tomorrow"]
+
+- id: meeting-ready
+  name: Get ready for a meeting
+  category: Routines
+  symbol: video.fill
+  kind: routine
+  triggers: ["get me ready for the meeting", "meeting mode"]
+  description: Pauses the music, sets the volume to 60 and shows your next event.
+  steps: ["pause the music", "set volume to 60", "show my calendar"]

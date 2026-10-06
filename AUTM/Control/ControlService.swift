@@ -36,7 +36,7 @@ nonisolated enum ControlService {
             }
         case .getScreenshot(let req):
             return await run(timeout: 10) {
-                .screenshot(Screenshot(path: try await ScreenCapture.capture(target: req.target, scale: req.scale)))
+                .screenshot(try await ScreenCapture.capture(target: req.target, scale: req.scale))
             }
         case .getScreenText(let req):
             return await run(timeout: 40) {          // the first read may still be loading the recognizer
