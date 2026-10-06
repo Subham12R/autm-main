@@ -777,6 +777,7 @@ class AgentLoop:
         params = dict(args.get("params") or {})
         fill = lambda text: re.sub(r"\{(\w+)\}", lambda m: params.get(m.group(1), m.group(0)), text)   # noqa: E731
         if wf.steps and all(s.kind == "goal" for s in wf.steps):      # a Skill Store goal: Autopilot does it
+            params = {**wf.guess(self.task), **params}                 # said differently: "… to newtown"
             for name, what in wf.params.items():
                 if not params.get(name):
                     answer = await self._ask(f"{what[:1].upper()}{what[1:]}?"[:80])

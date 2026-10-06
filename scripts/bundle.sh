@@ -43,7 +43,9 @@ rsync -a --exclude "__pycache__" --exclude "*.pyc" backend/autm "$RES/backend/"
 
 echo "==> slimming + byte-compiling"
 find "$RES/python" "$RES/backend" -name "__pycache__" -type d -prune -exec rm -rf {} +
-find "$RES/python" -name "*.pyi" -delete
+# type stubs aren't needed, except __init__.pyi: lazy_loader packages (librosa, scikit-image) import from it,
+# and without it Gemma's eyes (mlx-vlm -> transformers -> librosa) can't load
+find "$RES/python" -name "*.pyi" ! -name "__init__.pyi" -delete
 "$PY" -m compileall -q -j 0 -o 1 "$RES/backend" "$LIB" >/dev/null || true   # faster cold start; bundle is read-only later
 
 echo "==> smoke test"

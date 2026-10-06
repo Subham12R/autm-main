@@ -284,10 +284,18 @@ class FakeSpotify(FakeControl):
             self.scripts.state["now_playing"] = {"r0": "Rehbara", "r1": "Rakhlo Tum Chupaake"}[node_id]
 
 
+@pytest.fixture(autouse=True)
+def fresh_spotify_search():
+    from autm.agent.apps import spotify
+    spotify._last_query, spotify._last_at = "", 0.0
+    yield
+
+
 async def test_play_song_by_artist_finds_and_plays_it(scripts):
     c, s = FakeSpotify(scripts), FakeSession()
     await run_loop(s, c).run("can you play Rak Lo Tum Chupake by Arpreet Bala in full sound in Spotify")
-    assert "open spotify:search:rak%20lo%20tum%20chupake%20by%20arpreet%20bala" in [x.lower() for x in scripts]
+    # searched without the "by" (Spotify matches words), then picked by title and artist
+    assert "open spotify:search:rak%20lo%20tum%20chupake%20arpreet%20bala" in [x.lower() for x in scripts]
     assert ("click", "r1", 2, "leading") in c.calls                 # the matching row, not the first one
     assert 'tell application "Spotify" to set sound volume to 100' in scripts   # "in full sound"
     assert s.finished().summary.startswith("Playing Rakhlo Tum Chupaake by Arpit Bala")

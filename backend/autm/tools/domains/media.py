@@ -86,7 +86,28 @@ async def video_toggle(ctx: Ctx) -> str:
     return "Done"
 
 
+# "a playlist of dhh tracks", "a playlist with lo-fi songs", "a playlist called gym": more than an empty playlist
+_PLAYLIST_OF = re.compile(r"\bplaylist\s+(?P<how>of|with|for|full of|called|named)\s+(?P<what>.{2,80}?)\s*(?:on|in)?\s*(?:spotify)?$", re.I)
+
+
+def playlist_goal(task: str) -> str | None:
+    """Autopilot's goal when the request says what goes in the playlist, else None."""
+    m = _PLAYLIST_OF.search(task.strip(" .!?"))
+    if not m:
+        return None
+    what = re.sub(r"\b(?:songs?|tracks?|music)$", "", m.group("what"), flags=re.I).strip() or m.group("what")
+    name = what.upper() if len(what) <= 4 else what.title()          # "DHH", "Lo-Fi Beats"
+    if m.group("how").lower() in ("called", "named"):
+        return (f"In the Spotify app, make a new playlist (cmd+n) and rename it “{what}”. "
+                "Stop with done once it has that name.")
+    return (f"In the Spotify app, make a new playlist (cmd+n) and rename it “{name}”. Then search Spotify for "
+            f"{what} songs and add 10 popular ones to that playlist (each song's ⋯ menu › Add to playlist › that "
+            "playlist). Stop with done and how many songs it has.")
+
+
 async def new_playlist(ctx: Ctx) -> str:
+    if (goal := playlist_goal(ctx.task)) and ctx.skill is not None:   # it says what goes in: Autopilot fills it
+        return await ctx.skill("autopilot", {"goal": goal})
     await osa.run('tell application "Spotify" to activate')
     await asyncio.sleep(1.2)
     if ctx.control is None:
