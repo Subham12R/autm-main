@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Autm (no hotkeys, media-key tap, notch panel or indicator) while the real one is running.
     private static var snapshotting: Bool {
         let d = UserDefaults.standard
-        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot", "AUTMUIAudit"].contains { d.string(forKey: $0) != nil }
+        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot", "AUTMUIAudit", "AUTMCursorDemo"].contains { d.string(forKey: $0) != nil }
     }
 
     private static var uiOnlyDemo: Bool {
@@ -218,6 +218,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 settingsModel.refresh()
                 while settingsModel.info == nil { try? await Task.sleep(for: .milliseconds(100)) }
                 SettingsSnapshot.render(model: settingsModel, voice: voiceSettings, hub: hubSettings, to: URL(fileURLWithPath: dir))
+                NSApp.terminate(nil)
+            }
+        }
+        // -AUTMCursorDemo YES: Autm's cursor glides to four points, clicks and types, then quits (live check)
+        if UserDefaults.standard.bool(forKey: "AUTMCursorDemo") {
+            Task { @MainActor in
+                let f = NSScreen.main?.frame ?? .zero
+                let points = [CGPoint(x: f.width * 0.3, y: f.height * 0.35), CGPoint(x: f.width * 0.6, y: f.height * 0.4),
+                              CGPoint(x: f.width * 0.55, y: f.height * 0.65), CGPoint(x: f.width * 0.35, y: f.height * 0.6)]
+                for (i, p) in points.enumerated() {
+                    await AgentCursor.shared.show(at: p, i == 2 ? .type : .click)
+                    FileLog.write("cursor", "at \(Int(p.x)),\(Int(p.y))")
+                    try? await Task.sleep(for: .milliseconds(700))
+                }
                 NSApp.terminate(nil)
             }
         }

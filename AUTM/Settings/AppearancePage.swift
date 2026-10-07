@@ -4,8 +4,15 @@ import SwiftUI
 /// Every choice is a small live picture of the notch.
 struct AppearancePage: View {
     @State private var look = Appearance.shared
+    @AppStorage(AgentCursor.enabledKey) private var agentCursor = true
 
     var body: some View {
+        GlassSection(title: "Autm's cursor",
+                     footer: "When Autm clicks or types for you, its own pointer in the orb's colors glides there first. Your mouse stays yours.") {
+            GlassRow(title: "Show Autm's cursor", symbol: "cursorarrow.motionlines") {
+                Toggle("", isOn: $agentCursor).toggleStyle(GlassToggleStyle())
+            }
+        }
         VStack(alignment: .leading, spacing: 10) {
             heading("Surface")
             HStack(spacing: 12) {

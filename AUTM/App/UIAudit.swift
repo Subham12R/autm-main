@@ -198,6 +198,28 @@ enum UIAudit {
         await save("hub-shelf-drop")
         state.fileDrag = false
 
+        // Autm's own cursor: clicking and typing, in every orb palette
+        for (kind, label) in [(AgentCursor.Kind.click, "click"), (.type, "type")] {
+            let row = HStack(spacing: 18) {
+                ForEach(AgentStyle.all) { st in
+                    AgentCursorView(model: Self.cursorModel(kind), palette: st.name)
+                }
+            }.padding(16).background(Color(white: 0.82))
+            let host2 = NSHostingView(rootView: row)
+            host2.frame = CGRect(x: 0, y: 0, width: 90 * AgentStyle.all.count + 32, height: 100)
+            window.setContentSize(host2.frame.size)
+            window.contentView = host2
+            try? await Task.sleep(for: .milliseconds(500))
+            host2.layoutSubtreeIfNeeded()
+            if let rep = host2.bitmapImageRepForCachingDisplay(in: host2.bounds) {
+                host2.cacheDisplay(in: host2.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("cursor-\(label).png"))
+                names.append("cursor-\(label)")
+            }
+        }
+        window.contentView = host
+        window.setContentSize(Theme.panelSize)
+
         // Settings: before the backend answers (loading), and with everything filled in
         let settings = SettingsModel()
         names += SettingsSnapshot.render(model: settings, voice: VoiceSettings(), hub: HubSettings(), to: dir, prefix: "settings-loading")
@@ -207,6 +229,12 @@ enum UIAudit {
         let manifest = try? JSONSerialization.data(withJSONObject: ["states": names], options: [.prettyPrinted])
         try? manifest?.write(to: dir.appendingPathComponent("states.json"))
         NSApp.terminate(nil)
+    }
+
+    static func cursorModel(_ kind: AgentCursor.Kind) -> CursorModel {
+        let m = CursorModel()
+        m.kind = kind
+        return m
     }
 
     /// Settings as the backend sends them, with long names and every list filled.
