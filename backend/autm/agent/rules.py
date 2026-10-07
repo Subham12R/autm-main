@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..perception.snapshot import clean_label
 from ..protocol import RISK_WORDS as RISK_WORDS_SHARED
 from ..protocol import RISKY_KEYS
 
@@ -73,6 +74,8 @@ class AppIndex:
                 if not bid:
                     continue
                 for name in {app.stem, info.get("CFBundleName"), info.get("CFBundleDisplayName")}:
+                    # WhatsApp's display name starts with an invisible U+200E: "\u200ewhatsapp" never matches
+                    name = clean_label(name) if isinstance(name, str) else None
                     if name:
                         apps.setdefault(name.lower(), bid)
         apps.setdefault("finder", "com.apple.finder")         # lives in CoreServices, outside APP_DIRS

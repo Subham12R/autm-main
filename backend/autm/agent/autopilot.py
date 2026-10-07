@@ -14,8 +14,15 @@ Each turn:
            types passwords, card numbers or OTPs it wasn't given
   act      through Autm's own controls (every action passes SafetyGate in Swift) or, if you chose it,
            through computer-use-mcp (github.com/domdomegg/computer-use-mcp)
-  check    did the screen change? The next turn is told, and repeats that change nothing are cut off
+  check    did the screen change? The next turn is told. LoopGuard (loopguard.py) compares actions by
+           what they touch, not box numbers: the same action again and again, or on the same screen,
+           gets "do something different", then a stop with the reason
 until the model says done (or fail), you say stop (⌥Esc), or a limit is hit (30 actions, 6 minutes).
+
+Malformed replies small models give ("action": "click 64", "60", "click, mark:16") are read for what
+they mean (normalize); a reply with no usable action is asked for once more, then reported as an error.
+The Dock is part of every observation (its icons are pressed through accessibility, so it works when the
+Dock is hidden too).
 
 The notch shows a checklist of the steps as they happen (`task_steps`).
 """
@@ -40,12 +47,14 @@ from ..perception import eyes as seen
 from ..perception import snapshot
 from ..protocol import TaskStep, TaskSteps, TaskStepState
 from . import mcp_client, rules
+from .loopguard import LoopGuard, action_key, screen_key
 
 log = logging.getLogger("autm.autopilot")
 
 MAX_ACTIONS = 30
 MAX_SECONDS = 360.0
 MAX_MARKS = 90
+DOCK_MARKS = 30              # of those, the Dock's icons
 IMAGE_EDGE = 1280            # long edge of the screenshot the model sees
 SETTLE_S = 0.9               # after an action, before looking again
 SETTLE_OPEN_S = 2.2          # after opening a page or an app
@@ -181,7 +190,8 @@ class Autopilot:
         if self.driver == "mcp":
             await self.hooks.progress("Starting computer-use-mcp")
             self._mcp = await mcp_client.computer()
-        note, repeats, errors, last_key = "", 0, 0, None
+        note, errors = "", 0
+        loops = LoopGuard()
         view = await self.observe()
         try:
             for i in range(self.max_actions):
@@ -194,7 +204,8 @@ class Autopilot:
                                                                      ensure_ascii=False)[:200], guard.redact(str(d.get("thought", "")))[:120])
                 await self._show(active=step)
                 await self.hooks.progress(step)
-                key = (d.get("action"), d.get("mark"), d.get("x"), d.get("y"), d.get("text"), d.get("keys"), d.get("url"))
+                key = self._action_key(d, view)
+                screen = screen_key(view.fingerprint) or screen_key("\n".join(m.label for m in view.marks[:40]))
                 try:
                     did = await self.perform(d, view)
                     errors = 0
@@ -213,16 +224,18 @@ class Autopilot:
                 await asyncio.sleep(SETTLE_OPEN_S if d.get("action") in ("open_url", "open_app") else SETTLE_S)
                 view = await self.observe()
                 changed = _changed(before, view.fingerprint)
-                repeats = repeats + 1 if key == last_key and not changed else 0
-                last_key = key
                 if "failed" not in did and d.get("action") not in ("wait", "ask"):
                     did += "" if changed else " → nothing visible changed"
                 self.turns.append(Turn(step, did, TaskStepState.FAILED if "failed" in did else TaskStepState.DONE))
                 note = ""
-                if repeats >= 2:
-                    note = "Your last actions changed nothing. Do something different, or fail if it can't be done."
-                if repeats >= 4:
-                    raise Finished(False, "I got stuck on this screen, so I stopped")
+                verdict = loops.record(key, screen, step.lower(), progressive=d.get("action") == "scroll") if d.get("action") not in ("wait", "ask") else None
+                if verdict is not None and verdict.kind == "abort":
+                    log.info("autopilot loop: %s", verdict.reason)
+                    raise Finished(False, verdict.reason)
+                if verdict is not None and verdict.kind == "replan":
+                    note = verdict.reason
+                elif not changed and d.get("action") not in ("wait", "ask"):
+                    note = "Your last action changed nothing. Do something different, or fail if it can't be done."
             raise Finished(False, "That needed more steps than I'm allowed, so I stopped")
         except Finished as f:
             await self._show(final=f)
@@ -299,7 +312,7 @@ class Autopilot:
                 log.info("no OCR: %s", e)
 
         marks.sort(key=lambda m: (round(m.frame[1] / 14), m.frame[0]))
-        marks = marks[:MAX_MARKS]
+        marks = marks[:MAX_MARKS - DOCK_MARKS] + await self._dock_marks()
         for i, m in enumerate(marks, 1):
             m.n = i
         view = View(marks, app=tree.app if tree else "", title=title, origin=(sx, sy), size=(sw, sh))
@@ -309,6 +322,37 @@ class Autopilot:
             except Exception as e:
                 log.warning("couldn't mark the screenshot: %s", e)
         return view
+
+    async def _dock_marks(self) -> list[Mark]:
+        """The Dock's icons (apps, folders, the Bin), pressed through accessibility: hidden Dock or not."""
+        try:
+            tree = await self.control.get_tree("com.apple.dock", max_depth=4, max_nodes=120)
+        except ControlError as e:
+            log.info("no Dock: %s", e)
+            return []
+        frames: dict[str, list[float]] = {}
+
+        def walk(ns):
+            for n in ns:
+                if n.frame and len(n.frame) == 4:
+                    frames[n.id] = list(n.frame)
+                walk(n.children)
+        walk(tree.nodes)
+        out = []
+        for e in snapshot.elements(tree):
+            if e.kind == "button" and e.label:
+                f = frames.get(e.id) or [0.0, 0.0, 1.0, 1.0]
+                out.append(Mark(0, "dock", f"{e.label} (Dock)", (f[0], f[1], f[2], f[3]), e.id))
+        return out[:DOCK_MARKS]
+
+    @staticmethod
+    def _action_key(d: dict, view: View) -> str:
+        """What an action does, independent of box numbers (they're renumbered every turn)."""
+        a = str(d.get("action") or "")
+        m = view.mark(d.get("mark"))
+        target = m.label if m else (d.get("url") or d.get("keys") or d.get("key") or d.get("name")
+                                    or (f"{d.get('x')},{d.get('y')}" if d.get("x") is not None else ""))
+        return action_key(a, str(target), str(d.get("text") or d.get("direction") or ""))
 
     def _annotate(self, path: str, view: View) -> tuple[str, float, bytes]:
         """Numbered boxes on the screenshot (set-of-marks); returns the JPEG, pixels per point, fingerprint."""
@@ -368,8 +412,7 @@ class Autopilot:
                 continue
             if isinstance(d, dict) and isinstance(d.get("action"), dict):    # small models nest it: {"action": {...}}
                 d = {**d, **d["action"]}
-            if isinstance(d, dict) and d.get("action"):
-                d["action"] = str(d["action"]).strip().lower()
+            if isinstance(d, dict) and (d := normalize(d)) and d.get("action"):
                 return d
         raise Finished(False, "I couldn't work out the next step")
 
@@ -579,6 +622,36 @@ class Autopilot:
         return {"open_url": f"Open {urlparse(str(d.get('url', ''))).hostname or 'the page'}", "type": "Type",
                 "key": f"Press {d.get('keys', '')}", "scroll": "Scroll", "wait": "Wait for it to load",
                 "ask": "Ask you", "done": "Done", "fail": "Stop"}.get(a, a.replace("_", " ").capitalize())
+
+
+ACTIONS = {"click", "double_click", "right_click", "left_click", "tap", "type", "key", "keys", "press", "hotkey",
+           "scroll", "open_url", "open_app", "wait", "ask", "done", "fail", "stop", "give_up"}
+_NUM = re.compile(r"\b(?:box|mark|#)?\s*:?\s*(\d{1,3})\b")
+
+
+def normalize(d: dict) -> dict:
+    """Read a small model's malformed action for what it means: "click 64", "64", "click, mark:16",
+    "click box 22", {"action": "click"} with the box only in "step" ("click box 60"). An action that's
+    still unknown is left as is (perform() reports it as an error the next turn sees)."""
+    d = dict(d)
+    raw = str(d.get("action") or "").strip().lower()
+    if not raw:
+        return d
+    verb = re.match(r"[a-z_]+", raw)
+    if raw.isdigit():                                       # "60": a box number alone means a click on it
+        d["action"], d["mark"] = "click", int(raw)
+        return d
+    if verb and verb.group() in ACTIONS:
+        d["action"] = verb.group()
+        rest = raw[verb.end():]
+        if d["action"] in ("click", "double_click", "right_click", "left_click", "tap", "type") and d.get("mark") in (None, ""):
+            if m := _NUM.search(rest) or _NUM.search(str(d.get("step") or "")):
+                d["mark"] = int(m.group(1))
+        if isinstance(d.get("mark"), str) and d["mark"].strip().isdigit():
+            d["mark"] = int(d["mark"].strip())
+        return d
+    d["action"] = raw
+    return d
 
 
 def _combo(keys: str) -> str:
