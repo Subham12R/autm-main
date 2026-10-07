@@ -66,7 +66,7 @@ FINAL = re.compile(
     r"|reserve|complete (?:purchase|order|booking)|subscribe|donate|send|transfer|checkout|check out)\b", re.I)
 
 # Goals Autopilot takes on directly (before the rest of the ladder): many steps on a website or in an app.
-_GOAL_VERB = (r"(?:book|order|buy|purchase|reserve|rent|shop for|add .{1,60}? to (?:my |the )?(?:\w+ )?(?:cart|basket|bag|wishlist)"
+_GOAL_VERB = (r"(?:book|order|buy|purchase|reserve|rent|shop for|add .{1,60}? (?:to|in|into|on) (?:my |the )?(?:\w+ )?(?:cart|card|basket|bag|wishlist)"
               r"|(?:get|find|book|call) me (?:a |an )?(?:\w+ )?(?:cab|ride|taxi|uber|ola|rapido|auto|lyft)\b|call (?:a |an )?(?:cab|uber|ola|taxi|rapido|auto))")
 _SITES = (r"amazon|flipkart|myntra|meesho|ajio|nykaa|uber|ola|rapido|swiggy|zomato|blinkit|zepto|instamart|bigbasket|"
           r"bookmyshow|makemytrip|goibibo|irctc|redbus|airbnb|booking\.com|cleartrip|ixigo|dominos|domino's|pizza hut|"
@@ -404,12 +404,16 @@ class Autopilot:
         history = "\n".join(f"{i}. {t.did}" for i, t in enumerate(self.turns[-12:], max(1, len(self.turns) - 11)))
         text = prompts.autopilot(self.goal, context, listing, history, note)
         for attempt in range(2):
-            raw = await self._ask_model(view, text if attempt == 0 else text + "\nReply with the JSON object only.")
+            raw = await self._ask_model(view, text if attempt == 0 else
+                                        text + "\nReply with the JSON object only, \"action\" first, thought under 15 words.")
             try:
                 d = parse_json(raw)
             except ValueError:
-                log.info("autopilot reply wasn't JSON: %r", raw[:200])
-                continue
+                d = salvage(raw)                       # cut off mid-"thought" by the token limit
+                if not d:
+                    log.info("autopilot reply wasn't JSON: %r", raw[:200])
+                    continue
+                log.info("autopilot reply was cut off; read the action from it: %s", d)
             if isinstance(d, dict) and isinstance(d.get("action"), dict):    # small models nest it: {"action": {...}}
                 d = {**d, **d["action"]}
             if isinstance(d, dict) and (d := normalize(d)) and d.get("action"):
@@ -421,11 +425,11 @@ class Autopilot:
             if not getattr(self.seer, "loaded", True):
                 await self.hooks.progress("Getting my eyes ready…")
             try:
-                return await self.seer.see(view.image, prompts.AUTOPILOT_RULES, text, max_tokens=320)
+                return await self.seer.see(view.image, prompts.AUTOPILOT_RULES, text, max_tokens=420)
             except Exception as e:                       # the vision model won't load: carry on with the list
                 log.warning("eyes failed (%s: %s); Autopilot goes on without them", type(e).__name__, str(e)[:120])
                 self.vision_ok = False
-        g = await self.writer.generate("autopilot", f"{prompts.AUTOPILOT_RULES}\n\n{text}", 320)
+        g = await self.writer.generate("autopilot", f"{prompts.AUTOPILOT_RULES}\n\n{text}", 420)
         return g.text
 
     # MARK: act
@@ -627,6 +631,22 @@ class Autopilot:
 ACTIONS = {"click", "double_click", "right_click", "left_click", "tap", "type", "key", "keys", "press", "hotkey",
            "scroll", "open_url", "open_app", "wait", "ask", "done", "fail", "stop", "give_up"}
 _NUM = re.compile(r"\b(?:box|mark|#)?\s*:?\s*(\d{1,3})\b")
+
+
+_FIELD = re.compile(r'"(action|step|mark|url|text|keys|key|direction|name|summary|reason|x|y)"\s*:\s*'
+                    r'("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?|true|false)')
+
+
+def salvage(raw: str) -> dict:
+    """The fields of a reply that was cut off before its closing brace (the model's long "thought" ran
+    into the token limit). Only complete "key": value pairs count; no action, nothing."""
+    d: dict = {}
+    for k, v in _FIELD.findall(raw):
+        try:
+            d.setdefault(k, json.loads(v))
+        except ValueError:
+            continue
+    return d if d.get("action") else {}
 
 
 def normalize(d: dict) -> dict:

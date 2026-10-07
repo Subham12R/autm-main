@@ -473,15 +473,15 @@ class AgentLoop:
             if self.gemma is None or not hasattr(self.gemma, "tool_calls"):
                 return {}
             await self._progress("Reading your request", bundle)
+            from ..tools.calls import checked_call
             with self.t.stage("tool_args"):
-                calls = await self.gemma.tool_calls(self.task, [t.declaration()])
-            for fn, a in calls:
-                if fn == t.fn:
-                    try:
-                        return t.validate(a, require=False)
-                    except ArgError as e:
-                        log.info("tool args %s rejected: %s", t.name, e)
-            return {}
+                got = await checked_call(self.gemma, self.task, [t])
+            if got.error:                         # still wrong after one retry: say so, and ask for what's missing
+                log.info("tool args %s rejected after a retry: %s", t.name, got.error)
+                if hasattr(self, "trace"):
+                    self.trace.setdefault("tool_errors", []).append(f"{t.name}: {got.error}"[:160])
+                return {}
+            return got.args
 
         ctx = Ctx(task=self.task, match=pick.match, gemma=self.gemma, ask=self._ask, confirm=confirm,
                   progress=lambda activity: self._progress(activity, bundle), control=self.control,
