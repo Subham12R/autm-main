@@ -29,7 +29,7 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
-from . import autopilot, browser_pilot, mcp_client, planner
+from . import autopilot, browser_pilot, bulk, mcp_client, planner
 from .. import browser as browser_tool
 from .conversation import Conversation
 from ..memory import Advice
@@ -47,7 +47,7 @@ from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
 
-GEMMA_SKILLS = {"compose_text", "terminal", "teach"}
+GEMMA_SKILLS = {"compose_text", "terminal", "teach", "bulk"}
 TERMINAL_APPS = {"com.mitchellh.ghostty": "Ghostty", "com.googlecode.iterm2": "iTerm", "dev.warp.Warp-Stable": "Warp",
                  "com.apple.Terminal": "Terminal"}     # preference order when you just say "the terminal"
 NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
@@ -267,6 +267,8 @@ class AgentLoop:
             return "tool", self._tool_args(pick)
         if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
             return "look", {}
+        if bulk.wants(self.task):                           # "rename these 200 photos": one script, not 200 clicks
+            return "bulk", {}
         if (goal := autopilot.wants(self.task)) and self._autopilot_on():   # "book an uber to …", "order … on amazon"
             return "autopilot", {"goal": goal}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
@@ -760,6 +762,22 @@ class AgentLoop:
     async def _do_form_fill(self, _args: dict, prefetch) -> str:
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         return await self.actor().fill_form(self.task, tree)
+
+    # MARK: big jobs as one script
+
+    async def _do_bulk(self, _args: dict, _prefetch) -> str:
+        from ..terminal import mux
+
+        async def confirm(prompt: str, detail: str | None) -> bool:
+            ok = await self._confirm(prompt, detail, ConfirmRisk.TERMINAL)
+            self.denied = self.denied or not ok
+            return ok
+        if self._budget is not None:                          # a batch can take minutes
+            self._budget.reschedule(asyncio.get_running_loop().time() + bulk.RUN_TIMEOUT + 60)
+        try:
+            return await bulk.run(self.task, self.gemma, mux(), confirm, lambda a: self._progress(a[:40]))
+        except bulk.BulkFailure as e:
+            raise AgentFailure(str(e)[:110])
 
     # MARK: learning
 
