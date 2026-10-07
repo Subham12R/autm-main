@@ -107,6 +107,8 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case setAutopilot = "set_autopilot"
     case setAutopilotDriver = "set_autopilot_driver"
     case installSkill = "install_skill"
+    case setBrowserTool = "set_browser_tool"
+    case setBrowserCdp = "set_browser_cdp"
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -506,6 +508,10 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var autopilotDriver: String?
     /// computer-use-mcp status: ready, or what's missing
     var autopilotMcp: String?
+    /// web goals go through Playwright (text snapshot, act by ref)
+    var browserTool: Bool?
+    /// attach to your running Chrome over CDP (off by default)
+    var browserCdp: Bool?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -521,6 +527,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case autopilot
         case autopilotDriver = "autopilot_driver"
         case autopilotMcp = "autopilot_mcp"
+        case browserTool = "browser_tool"
+        case browserCdp = "browser_cdp"
     }
 }
 

@@ -29,7 +29,8 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
-from . import autopilot, mcp_client, planner
+from . import autopilot, browser_pilot, mcp_client, planner
+from .. import browser as browser_tool
 from .conversation import Conversation
 from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
@@ -1001,6 +1002,20 @@ class AgentLoop:
             steps=lambda steps: self.s.send("task_steps", steps),
             find_app=self.apps.find,
             app_name=self._app_name)
+        # a website goal: Playwright reads the page as text and acts by ref; native apps and pages the
+        # snapshot can't read (canvases) go on to the screenshot Autopilot below
+        if done is None and prefs.get("browser_tool", True) and browser_pilot.wants(goal) and browser_tool.available():
+            try:
+                session = await browser_tool.shared(confirm)
+                await self._progress(f"Browser: {(title or goal)[:30]}")
+                return await browser_pilot.BrowserPilot(session, self.gemma, self.eyes,
+                                                        progress=lambda s: self._progress(s[:40])).run(goal)
+            except autopilot.Finished as f:
+                raise AgentFailure(f.summary)
+            except browser_pilot.NotEnough as e:
+                log.info("browser pilot: %s; using the screen instead", e)
+            except Exception as e:                       # Chrome missing, Playwright broken: the screen way
+                log.warning("browser pilot unavailable (%s); using the screen instead", str(e)[:120])
         pilot = autopilot.Autopilot(self.control, self.eyes, self.gemma, hooks,
                                     driver=str(prefs.get("autopilot_driver", "autm")),
                                     max_actions=int(prefs.get("autopilot_steps", autopilot.MAX_ACTIONS)))

@@ -89,6 +89,8 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         store=store.items(backend.skills),
         autopilot=bool(load_prefs().get("autopilot", True)),
         autopilot_driver=str(load_prefs().get("autopilot_driver", "autm")),
+        browser_tool=bool(load_prefs().get("browser_tool", True)),
+        browser_cdp=bool(load_prefs().get("browser_cdp", False)),
         autopilot_mcp=await asyncio.to_thread(mcp_client.status),
         decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
         data_dir=str(data_dir()),
@@ -160,6 +162,18 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
                 await mcp_client.shutdown()
                 return "Autopilot clicks through Autm (every action passes Autm's safety gate)"
             return "Autopilot drives through computer-use-mcp" + ("" if mcp_client.find_npx() else ". It needs Node.js first")
+
+        case SettingsActionKind.SET_BROWSER_TOOL:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"browser_tool": on})
+            return ("Web tasks run in Autm's own browser window" if on
+                    else "Web tasks use Autopilot on the screen")
+
+        case SettingsActionKind.SET_BROWSER_CDP:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"browser_cdp": on})
+            return ("Autm will use your Chrome (start it with --remote-debugging-port=9222)" if on
+                    else "Autm uses its own browser profile, separate from yours")
 
         case SettingsActionKind.SET_DECISION_LOG:
             on = bool(action.value)

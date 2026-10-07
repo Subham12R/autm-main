@@ -137,6 +137,8 @@ class SettingsActionKind(StrEnum):
     SET_AUTOPILOT = "set_autopilot"
     SET_AUTOPILOT_DRIVER = "set_autopilot_driver"
     INSTALL_SKILL = "install_skill"
+    SET_BROWSER_TOOL = "set_browser_tool"
+    SET_BROWSER_CDP = "set_browser_cdp"
 
 
 class ProviderKind(StrEnum):
@@ -423,6 +425,8 @@ class SettingsInfo(Model):
     autopilot: bool | None = None  # Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
     autopilot_driver: str | None = None  # autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)
     autopilot_mcp: str | None = None  # computer-use-mcp status: ready, or what's missing
+    browser_tool: bool | None = None  # web goals go through Playwright (text snapshot, act by ref)
+    browser_cdp: bool | None = None  # attach to your running Chrome over CDP (off by default)
 
 
 class ErrorPayload(Model):

@@ -194,6 +194,21 @@ struct AutopilotSection: View {
             .padding(14)
             .opacity(on ? 1 : 0.45)
             .disabled(!on)
+            RowDivider()
+            GlassRow(title: "Do web tasks in a browser window", detail: "Autm's own Chrome profile: reads pages as text, keeps its own logins",
+                     symbol: "globe") {
+                Toggle("", isOn: Binding(get: { model.info?.browserTool ?? true }, set: { model.perform(.setBrowserTool, value: $0) }))
+                    .toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Use my Chrome for signed-in sites",
+                     detail: "Off: Autm never touches your own browser. On: start Chrome with --remote-debugging-port=9222",
+                     symbol: "person.badge.key") {
+                Toggle("", isOn: Binding(get: { model.info?.browserCdp ?? false }, set: { model.perform(.setBrowserCdp, value: $0) }))
+                    .toggleStyle(GlassToggleStyle())
+            }
+            .opacity(model.info?.browserTool ?? true ? 1 : 0.45)
+            .disabled(!(model.info?.browserTool ?? true))
         }
     }
 }

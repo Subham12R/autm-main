@@ -1156,7 +1156,9 @@
         "practice",
         "set_autopilot",
         "set_autopilot_driver",
-        "install_skill"
+        "install_skill",
+        "set_browser_tool",
+        "set_browser_cdp"
       ]
     },
     "SettingsAction": {
@@ -1294,6 +1296,14 @@
         "autopilot_mcp": {
           "type": "string",
           "description": "computer-use-mcp status: ready, or what's missing"
+        },
+        "browser_tool": {
+          "type": "boolean",
+          "description": "web goals go through Playwright (text snapshot, act by ref)"
+        },
+        "browser_cdp": {
+          "type": "boolean",
+          "description": "attach to your running Chrome over CDP (off by default)"
         }
       }
     },
