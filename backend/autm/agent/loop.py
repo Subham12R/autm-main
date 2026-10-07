@@ -728,7 +728,7 @@ class AgentLoop:
         if self.teacher.recording:
             raise AgentFailure("I'm already watching; say “done” when you're finished")
         return await self.teacher.run(self.s, self.laya, self.gemma, args.get("hint", ""), progress=self._progress,
-                                      library=self.skills, on_trained=self.on_trained)
+                                      library=self.skills, on_trained=self.on_trained, ask=lambda q: self._ask(q))
 
     async def _do_train(self, _args: dict, _prefetch) -> str:
         await self._progress("Practicing on your corrections")

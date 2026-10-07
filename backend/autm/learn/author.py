@@ -103,10 +103,21 @@ def describe_recording(steps: list[tuple[WStep, RecordedStep]]) -> str:
 
 # MARK: Gemma: name, triggers, values
 
+def author_budget(n_steps: int) -> int:
+    """Tokens for the author's reply: one entry per step. A flat 500 cut a 37-step reply off mid-JSON
+    (log 2026-10-07 05:38:48), the skill fell back to a draft named after its first click, and nobody
+    could guess how to run it."""
+    return min(3000, 260 + 60 * n_steps)
+
+
 def _fallback(steps: list[tuple[WStep, RecordedStep]], hint: str | None) -> dict:
     labels = [ws.element.get("label") for ws, _ in steps if ws.element.get("label")]
-    name = hint or (" then ".join(labels[:2]) if labels else "my skill")
-    return {"name": name, "description": f"{name} ({len(steps)} steps)", "triggers": [name], "params": {}, "steps": []}
+    apps = [ws.app.rsplit(".", 1)[-1] for ws, _ in steps if ws.app and ws.app != "unknown"]
+    app = max(set(apps), key=apps.count).capitalize() if apps else ""
+    name = hint or (f"{app} skill" if app else "my skill")
+    draft = " then ".join(labels[:2]) if labels else name
+    return {"name": name, "description": f"{draft} ({len(steps)} steps)", "triggers": [name], "params": {},
+            "steps": [], "fallback": True}
 
 
 async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workflow:
@@ -119,7 +130,8 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
         typed_lines = "\n".join(f"{i + 1}: {t}" for i, t in typed) or "none"
         d = await gemma.generate_json("author", (f"The user called it: {hint}\n\n" if hint else "") +
                                       prompts.recording(f"Recorded steps:\n{listing}\n\n"
-                                                        f"Typed values (step: text):\n{typed_lines}"), max_tokens=500)
+                                                        f"Typed values (step: text):\n{typed_lines}"),
+                                      max_tokens=author_budget(len(steps)))
     except Exception as e:                               # bad JSON twice, or Gemma unavailable
         log.warning("author fell back to a draft: %s", e)
         d = _fallback(steps, hint)
@@ -147,8 +159,10 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
                 p = f"value{i + 1}"
                 params[p] = f"what to type into {ws.element.get('label', 'the field')}"
                 ws.value = Value("param", text=ws.value.text, param=p)
-    return Workflow(name=name, description=str(d.get("description") or name)[:200], triggers=triggers,
-                    steps=[ws for ws, _ in steps], params=params)
+    wf = Workflow(name=name, description=str(d.get("description") or name)[:200], triggers=triggers,
+                  steps=[ws for ws, _ in steps], params=params)
+    wf.unnamed = bool(d.get("fallback")) and not hint          # the teacher asks you what to call it
+    return wf
 
 
 async def paraphrases(gemma: Any, text: str, n: int = PARAPHRASES) -> list[str]:
