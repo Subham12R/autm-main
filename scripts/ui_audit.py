@@ -6,7 +6,8 @@
 1. builds the Debug app (xcodebuild, into build/dd) unless --no-build
 2. launches it with -AUTMUIAudit DIR (AUTM/App/UIAudit.swift): every state - sleeping, idle, listening,
    working, done, failed, Autopilot, approvals, questions, on a meeting, a meeting soon, the HUDs, a timer,
-   learning - on a notched Mac and as the floating island, then every hub tab empty and full
+   learning - on a notched Mac and as the floating island, every hub tab empty and full, and every
+   Settings page loading and filled in
 3. checks each PNG:
    - rendered at all (every state in states.json has a non-blank PNG)
    - nothing overflows the panel: the notch's black never reaches the image's left, right or bottom edge
@@ -27,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "build" / "dd" / "Build" / "Products" / "Debug" / "autm-main.app" / "Contents" / "MacOS" / "autm-main"
-MIN_STATES = 60
+MIN_STATES = 100
 EDGE = 2                     # px band at the edge that must stay background
 
 
@@ -111,7 +112,8 @@ def main() -> int:
             failed += 1
             continue
         img = load(p)
-        problems = check(img)
+        # the overflow check is for the notch over a light backdrop; Settings pages are dark all over
+        problems = check(img) if not n.startswith("settings") else (["blank"] if check(img) == ["blank"] else [])
         row = {"name": n, "problems": problems}
         if a.baseline and (a.baseline / f"{n}.png").exists():
             row["changed"] = diff(load(a.baseline / f"{n}.png"), img)

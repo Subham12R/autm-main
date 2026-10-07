@@ -760,7 +760,9 @@ private struct SkillsPage: View {
                     .disabled(model.busy)
             }
         }
-        if skills.isEmpty {
+        if model.info == nil {
+            GlassSection(title: "Taught") { WaitingRow() }
+        } else if skills.isEmpty {
             VStack(spacing: 14) {
                 BlobView(size: 56, state: .idle)
                     .frame(width: 64, height: 64)
@@ -832,12 +834,14 @@ private struct PrivacyPage: View {
                     .toggleStyle(GlassToggleStyle())
             }
             RowDivider()
-            GlassRow(title: "Decisions recorded") { RowValue(text: "\(model.info?.decisionCount ?? 0)") }
+            GlassRow(title: "Decisions recorded") {
+                if let n = model.info?.decisionCount { RowValue(text: "\(n)") } else { ProgressView().controlSize(.small) }
+            }
             RowDivider()
             GlassRow(title: "Clear the log") {
                 Button("Clear…") { confirmClear = true }
                     .buttonStyle(.rich(.zinc, size: .small))
-                    .disabled((model.info?.decisionCount ?? 0) == 0)
+                    .disabled((model.info?.decisionCount ?? 0) == 0 || model.busy)
             }
         }
 
@@ -849,6 +853,7 @@ private struct PrivacyPage: View {
                      detail: "Deletes taught skills and training. Reflex goes back to its original version") {
                 Button("Forget…") { confirmForget = true }
                     .buttonStyle(.rich(.rose, size: .small))
+                    .disabled(model.info == nil || model.busy)
             }
         }
         .alert("Clear the decision log?", isPresented: $confirmClear) {
@@ -983,18 +988,26 @@ private struct MemorySection: View {
             GlassRow(title: "Remember past tasks") {
                 Toggle("", isOn: Binding(get: { model.info?.memoryOn ?? true }, set: { model.perform(.setMemory, value: $0) }))
                     .toggleStyle(GlassToggleStyle())
+                    .disabled(model.info == nil)
             }
-            if items.isEmpty {
+            if model.info == nil {
                 RowDivider()
-                GlassRow(title: "Nothing remembered yet", detail: "Finished tasks show up here") { EmptyView() }
+                WaitingRow()
+            } else if items.isEmpty {
+                RowDivider()
+                GlassRow(title: "Nothing remembered yet", detail: "Finished tasks show up here, with what worked",
+                         symbol: "tray") { EmptyView() }
+                    .transition(.opacity)
             }
             ForEach(shown, id: \.id) { item in
                 RowDivider()
                 GlassRow(title: item.task, detail: Self.detail(item), symbol: Self.symbol(item)) {
                     Button { model.perform(.forgetMemory, name: item.id) } label: { Image(systemName: "xmark") }
                         .buttonStyle(.rich(.zinc, size: .small))
+                        .disabled(model.busy)
                         .help("Forget this")
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if items.count > 6 {
                 RowDivider()
@@ -1007,9 +1020,10 @@ private struct MemorySection: View {
             GlassRow(title: "Forget everything remembered") {
                 Button("Wipe…") { confirmWipe = true }
                     .buttonStyle(.rich(.rose, size: .small))
-                    .disabled(items.isEmpty)
+                    .disabled(items.isEmpty || model.busy)
             }
         }
+        .animation(Theme.textSwap, value: items.map(\.id))
         .alert("Wipe Autm's memory?", isPresented: $confirmWipe) {
             Button("Wipe", role: .destructive) { model.perform(.wipeMemory) }
             Button("Cancel", role: .cancel) {}

@@ -380,7 +380,7 @@ private struct AgentCard: View {
                 let line = state.headline(at: ctx.date)
                 Text(line)
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Glass.muted)
+                    .foregroundStyle(state.failed ? Glass.rose.opacity(0.9) : Glass.muted)
                     .lineLimit(3)                          // an answer or an error is read here: don't cut it to a word
                     .fixedSize(horizontal: false, vertical: true)
                     .help(line)

@@ -74,6 +74,8 @@ struct GlassRow<Trailing: View>: View {
                     .font(.system(size: 13.5, weight: .medium))
                     .tracking(-0.2)
                     .foregroundStyle(Glass.text)
+                    .lineLimit(2)
+                    .help(title)
                 if let detail {
                     Text(detail)
                         .font(.system(size: 11.5))
@@ -88,6 +90,17 @@ struct GlassRow<Trailing: View>: View {
         .padding(.horizontal, 16)
         .padding(.vertical, detail == nil ? 12 : 10)
         .frame(minHeight: 46)
+    }
+}
+
+/// Before the backend has answered: a row that says so (instead of zeros and "nothing yet" that aren't true).
+struct WaitingRow: View {
+    var title = "Waiting for Autm…"
+    var body: some View {
+        GlassRow(title: title, detail: "This fills in once Autm's models are running", symbol: "hourglass") {
+            ProgressView().controlSize(.small)
+        }
+        .transition(.opacity)
     }
 }
 

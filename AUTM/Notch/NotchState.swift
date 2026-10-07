@@ -189,6 +189,11 @@ final class NotchState {
         }
     }
 
+    var failed: Bool {
+        if case .failed = task?.phase { return true }
+        return false
+    }
+
     /// Small line under the headline: the task itself, plus the outcome once finished.
     var subtitle: String? {
         switch voice {

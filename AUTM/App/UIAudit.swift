@@ -89,6 +89,7 @@ enum UIAudit {
             await save("\(p)-processing")
             reset()
             state.hint = "Allow the microphone in System Settings › Privacy & Security, then hold ⌥Space again"
+            state.pinned = true                                 // a hint peeks the notch open (VoiceController.showHint)
             await save("\(p)-hint-long")
             reset()
 
@@ -197,9 +198,37 @@ enum UIAudit {
         await save("hub-shelf-drop")
         state.fileDrag = false
 
+        // Settings: before the backend answers (loading), and with everything filled in
+        let settings = SettingsModel()
+        names += SettingsSnapshot.render(model: settings, voice: VoiceSettings(), hub: HubSettings(), to: dir, prefix: "settings-loading")
+        settings.info = sampleSettings()
+        names += SettingsSnapshot.render(model: settings, voice: VoiceSettings(), hub: HubSettings(), to: dir, prefix: "settings")
+
         let manifest = try? JSONSerialization.data(withJSONObject: ["states": names], options: [.prettyPrinted])
         try? manifest?.write(to: dir.appendingPathComponent("states.json"))
         NSApp.terminate(nil)
+    }
+
+    /// Settings as the backend sends them, with long names and every list filled.
+    static func sampleSettings() -> SettingsInfo? {
+        let json: [String: Any] = [
+            "skills": [["name": "Send the weekly report to the whole platform team", "description": "Email the weekly report",
+                        "triggers": ["send the weekly report to {person}", "weekly report"]],
+                       ["name": "Deep focus", "description": "Do Not Disturb, close Slack, 50 minute timer", "triggers": ["deep focus"]]],
+            "training_versions": ["v1", "v2"], "training_version": "v2",
+            "models": [["name": "Laya", "repo": "aac6fef/laya-mlx", "size_bytes": 846_195_880, "loaded": true],
+                       ["name": "Gemma", "repo": "mlx-community/gemma-4-e2b-it-4bit", "size_bytes": 0, "loaded": false]],
+            "decision_log": true, "decision_count": 414, "data_dir": "~/Library/Application Support/Autm",
+            "auto_practice": false, "autopilot": true, "autopilot_driver": "autm", "browser_tool": true, "browser_cdp": false,
+            "memory_on": true,
+            "memory": [["id": "1", "kind": "reflection", "task": "add a one piece manga in my cart on amazon",
+                        "summary": "don't use notch.add_todo; try another way", "tool": "notch.add_todo"],
+                       ["id": "2", "kind": "shortcut", "task": "start my focus timer", "summary": "worked 3 times via notch.start_timer"],
+                       ["id": "3", "kind": "outcome", "task": "show my calendar", "ok": true, "count": 7, "tool": "notch.show_calendar"],
+                       ["id": "4", "kind": "outcome", "task": "attach to the build session", "ok": false, "tool": "terminal.attach"]],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: json) else { return nil }
+        return try? JSONDecoder().decode(SettingsInfo.self, from: data)
     }
 }
 #endif

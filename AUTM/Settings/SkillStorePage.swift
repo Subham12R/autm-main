@@ -175,6 +175,7 @@ struct AutopilotSection: View {
                      symbol: "steeringwheel") {
                 Toggle("", isOn: Binding(get: { on }, set: { model.perform(.setAutopilot, value: $0) }))
                     .toggleStyle(GlassToggleStyle())
+                    .disabled(model.info == nil)
             }
             RowDivider()
             VStack(alignment: .leading, spacing: 10) {
@@ -202,7 +203,7 @@ struct AutopilotSection: View {
             }
             RowDivider()
             GlassRow(title: "Use my Chrome for signed-in sites",
-                     detail: "Off: Autm never touches your own browser. On: start Chrome with --remote-debugging-port=9222",
+                     detail: "Off: Autm never touches your own browser. On: start Chrome with remote debugging (port 9222)",
                      symbol: "person.badge.key") {
                 Toggle("", isOn: Binding(get: { model.info?.browserCdp ?? false }, set: { model.perform(.setBrowserCdp, value: $0) }))
                     .toggleStyle(GlassToggleStyle())

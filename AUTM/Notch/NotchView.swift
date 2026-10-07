@@ -269,7 +269,7 @@ struct NotchView: View {
                         ThinkingText(base: headline, animated: state.isWorking)
                             .font(.system(.title3, weight: .semibold))
                             .tracking(-0.35)
-                            .foregroundStyle(Theme.textPrimary)
+                            .foregroundStyle(state.failed ? Glass.rose : Theme.textPrimary)   // errors read as errors
                             .lineLimit(1)
                             .id(headline)
                             .transition(.opacity)
