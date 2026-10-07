@@ -139,8 +139,9 @@ class AgentLoop:
     def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
                  skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None,
-                 eyes: Any = None):
+                 eyes: Any = None, needle: Any = None):
         self.s = session
+        self.needle = needle                      # models.needle.NeedleActor: primary action selector
         self.laya = laya
         self.gemma = gemma
         self.text = TextNeed(gemma)
@@ -164,7 +165,18 @@ class AgentLoop:
     def actor(self) -> Actor:
         return Actor(self.control, self.laya, self.text, decisions=self.decisions, ask=self._ask,
                      confirm=lambda prompt, detail: self._confirm(prompt, detail, ConfirmRisk.DESTRUCTIVE),
-                     progress=self._progress, timings=self.t, app_name=self._app_name)
+                     progress=self._progress, timings=self.t, app_name=self._app_name,
+                     needle=self.needle, vision=self._vision_pick if self.eyes is not None else None)
+
+    async def _vision_pick(self, step: str, labels: list[str]) -> int | None:
+        """Gemma's eyes on a screenshot, for screens whose tree is too thin: which of these is it?"""
+        path = await self.control.screenshot("window")
+        listed = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(labels))
+        reply = await self.eyes.look(path, f"To {step}, which of these should be clicked? Answer with the "
+                                           f"number only, or 0 if none of them.\n{listed}")
+        m = re.search(r"\d+", reply or "")
+        n = int(m.group()) if m else 0
+        return n - 1 if 1 <= n <= len(labels) else None
 
     # MARK: entry
 

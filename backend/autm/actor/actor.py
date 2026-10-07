@@ -1,8 +1,12 @@
-"""The Laya-first actor: observe -> match -> decide -> act -> verify, one step at a time.
+"""The actor: observe -> match -> decide -> act -> verify, one step at a time.
 
-Laya (via the matcher's encoder term and the near-tie yes/no) decides every mouse and keyboard
-action; Gemma is reachable only through `TextNeed`, for words that don't exist yet. Every
-decision goes to the decision log, and its outcome follows.
+Routing per step, on what the accessibility tree shows:
+  tree sufficient            -> Needle picks the element from the matcher's shortlist (models/needle.py)
+  Needle unsure (ambiguous)  -> Laya's near-tie yes/no, then you, as before (decide.py)
+  Needle stall (no call)     -> look again (OCR), re-ask once, then stop with a reason: never a guess
+  tree thin (web views, canvases) -> on-screen text, and Gemma's eyes on a screenshot as the last resort
+Gemma writes only through `TextNeed`, for words that don't exist yet. Every decision goes to the
+decision log, and its outcome follows.
 """
 
 from __future__ import annotations
@@ -26,11 +30,13 @@ from . import forms
 from .intent import Step
 from .log import DecisionLog, data_dir
 from .matcher import Element, cosine, embed_texts, rank
+from ..models.needle import NeedleStep
 from .text_need import TextNeed
 
 log = logging.getLogger("autm.actor")
 
 MAX_NODES = 900                       # with the menu bar included
+NEEDLE_SHORTLIST = 12                 # the matcher's top candidates Needle chooses from (Laya's MAX_OPTIONS)
 SETTLE_S = 0.15                       # let the app react before re-reading
 SINGLE_LINE = {"AXTextField", "AXSearchField", "AXComboBox"}
 STEP_VERB = {"press": "Clicking", "open": "Opening", "select": "Selecting", "type": "Typing into",
@@ -54,7 +60,8 @@ class Actor:
                  ask: Callable[[str, list[str] | None], Awaitable[str]],
                  confirm: Callable[[str, str | None], Awaitable[bool]],
                  progress: Callable[[str, str | None], Awaitable[None]],
-                 timings: Timings | None = None, app_name: Callable[[str | None], str] | None = None):
+                 timings: Timings | None = None, app_name: Callable[[str | None], str] | None = None,
+                 needle: Any = None, vision: Callable[[str, list[str]], Awaitable[int | None]] | None = None):
         self.control = control
         self.laya = laya
         self.text = text
@@ -65,10 +72,18 @@ class Actor:
         self.t = timings or Timings()
         self.app_name = app_name or (lambda b: (b or "unknown").rsplit(".", 1)[-1])
         self.history: list[str] = []
+        self.needle = needle                  # models.needle.NeedleActor (None: Laya only, as before)
+        self.vision = vision                  # (step, labels) -> index, Gemma looking at a screenshot
+        self.stalls = 0
 
     @property
     def _laya_ready(self) -> bool:
         ready = getattr(self.laya, "ready", None)
+        return bool(ready and ready.is_set())
+
+    @property
+    def _needle_ready(self) -> bool:
+        ready = getattr(self.needle, "ready", None)
         return bool(ready and ready.is_set())
 
     # MARK: observe
@@ -111,13 +126,20 @@ class Actor:
 
         # eyes: when the accessibility tree shows too little (web views, Electron, canvases), add what's
         # visibly on screen; when it shows plenty but nothing fits, look before giving up
-        choices = els + (await self.look(tree.app) if eyes.thin(els) else [])
-        located = await self.locate(task, step, tree, choices, index=index, prefer=prefer)
+        tree_ok = not eyes.thin(els)
+        choices = els + (await self.look(tree.app) if not tree_ok else [])
+        located = await self.locate(task, step, tree, choices, index=index, prefer=prefer, tree_ok=tree_ok)
         if located.element is None and len(choices) == len(els):
+            # replan: a stall (or no match) means the screen we read doesn't have it; read more of it once
             if seen := await self.look(tree.app):
-                located = await self.locate(task, step, tree, els + seen, index=index, prefer=prefer)
+                located = await self.locate(task, step, tree, els + seen, index=index, prefer=prefer,
+                                            tree_ok=tree_ok)
+        if located.element is None and not tree_ok and self.vision is not None and choices:
+            located = await self._by_vision(task, step, tree, choices)
         e = located.element
         if e is None:
+            if located.how == "stall":
+                raise ActorFailure(f"Nothing on screen fits “{step.describe()}”, so I stopped instead of guessing"[:110])
             raise ActorFailure(f"I couldn't find what to use to {step.describe()}"[:110])
 
         # risky steps are approved in the notch by Swift itself (voice or click); Swift also refuses
@@ -151,7 +173,7 @@ class Actor:
     # MARK: locate
 
     async def locate(self, task: str, step: Step, tree: Tree, els: list[Element], index: int = 0,
-                     prefer: Element | None = None) -> Located:
+                     prefer: Element | None = None, tree_ok: bool = True) -> Located:
         """Match + decide, logged. `prefer` (from a taught workflow) wins outright when it's on screen."""
         candidates = self._candidates(step, els)
         if prefer is not None:
@@ -173,6 +195,10 @@ class Actor:
             ranking = rank_step(step, candidates, similarity)
         state = {"task": task, "step": step.describe(), "app": self.app_name(tree.app),
                  "done so far": "; ".join(self.history[-2:]) or "nothing yet"}
+        if tree_ok and self._needle_ready and step.verb not in ("scroll",):
+            got = await self._by_needle(task, step, tree, candidates, ranking, state, index)
+            if got is not None:
+                return got
         with self.t.stage(f"decide{index}"):
             choice = await decider.decide(step.describe(), candidates, ranking,
                                           yes_no=self.laya.yes_no if self._laya_ready else None,
@@ -187,6 +213,42 @@ class Actor:
         if choice.corrected:
             self.decisions.outcome(id_, "corrected", picked=choice.element)
         return Located(choice.element, choice.how, id_)
+
+    async def _by_needle(self, task: str, step: Step, tree: Tree, candidates: list[Element], ranking,
+                         state: dict, index: int) -> Located | None:
+        """Needle on the shortlist. act -> that element; stall -> Located(None, "stall"); unsure -> None."""
+        short = [candidates[i] for i in ranking.order[:NEEDLE_SHORTLIST]]
+        with self.t.stage(f"needle{index}"):
+            ns: NeedleStep = await self.needle.step(app=state["app"], task=task, step=step.describe(),
+                                                    labels=[e.describe() for e in short], done=state["done so far"])
+        log.info("needle %r -> %s %s (%.2f, %.0f ms)", step.describe(), ns.outcome,
+                 short[ns.index].describe() if ns.index is not None else None, ns.confidence, ns.ms)
+        if ns.outcome == "act" and ns.index is not None:
+            e = short[ns.index]
+            id_ = self.decisions.decision(task=task, step=step.describe(), app=tree.app, options=short, choice=e,
+                                          how="needle", confidence=ns.confidence, snapshot=candidates)
+            return Located(e, "needle", id_)
+        if ns.outcome == "stall":
+            self.stalls += 1
+            self.decisions.decision(task=task, step=step.describe(), app=tree.app, options=short, choice=None,
+                                    how="needle-stall", confidence=ns.confidence, snapshot=candidates)
+            return Located(None, "stall", None)
+        return None                      # unsure or engine error: the tree is ambiguous, Laya decides
+
+    async def _by_vision(self, task: str, step: Step, tree: Tree, choices: list[Element]) -> Located:
+        """The tree shows too little: Gemma looks at a screenshot and picks one of what's readable."""
+        opts = choices[:20]
+        with self.t.stage("vision"):
+            try:
+                i = await self.vision(step.describe(), [e.describe() for e in opts])
+            except Exception:
+                log.exception("vision pick failed")
+                i = None
+        if i is None or not 0 <= i < len(opts):
+            return Located(None, "none", None)
+        id_ = self.decisions.decision(task=task, step=step.describe(), app=tree.app, options=opts, choice=opts[i],
+                                      how="gemma-vision", confidence=0.5)
+        return Located(opts[i], "gemma-vision", id_)
 
     @staticmethod
     def _candidates(step: Step, els: list[Element]) -> list[Element]:

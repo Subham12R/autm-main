@@ -24,12 +24,13 @@ class Version:
 
 
 class Adapters:
-    def __init__(self, folder: Path | None = None):
+    def __init__(self, folder: Path | None = None, suffix: str = ".safetensors"):
         self.folder = folder or data_dir() / "laya-adapters"
+        self.suffix = suffix                       # Needle's versions are whole .cact files
 
     def versions(self) -> list[Version]:
         out = []
-        for w in self.folder.glob("v*.safetensors") if self.folder.is_dir() else []:
+        for w in self.folder.glob(f"v*{self.suffix}") if self.folder.is_dir() else []:
             if not re.fullmatch(r"v\d+", w.stem):
                 continue
             m = w.with_suffix(".json")
@@ -41,7 +42,7 @@ class Adapters:
         return f"v{int(vs[-1].name[1:]) + 1 if vs else 1}"
 
     def path(self, name: str) -> Path:
-        return self.folder / f"{name}.safetensors"
+        return self.folder / f"{name}{self.suffix}"
 
     @property
     def current(self) -> str:

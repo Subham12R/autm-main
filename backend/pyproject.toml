@@ -5,6 +5,7 @@ description = "AUTM backend: agent loop and models behind the notch app"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=1.11.0",
+    "cactus-needle>=3.1.2",
     "laya-mlx>=0.3.0",
     "mlx-audio>=0.5.7",
     "mlx-lm>=0.32.0",
