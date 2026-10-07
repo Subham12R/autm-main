@@ -152,6 +152,7 @@ final class ModelSettings {
         let kind: ProviderKind = switch e {
         case .parakeet: .parakeet
         case .whisper: .whisper
+        case .whistle: .whistle
         case .openai: .openai
         case .groq: .groq
         case .elevenlabs: .elevenlabs

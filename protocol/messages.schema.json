@@ -1326,6 +1326,7 @@
         "apple",
         "parakeet",
         "whisper",
+        "whistle",
         "kokoro",
         "piper"
       ],
@@ -1467,6 +1468,14 @@
         },
         "error": {
           "type": "string"
+        },
+        "confidence": {
+          "type": "number",
+          "description": "0...1 from the engine (Whistle: mean word probability); absent when the engine gives none"
+        },
+        "engine": {
+          "type": "string",
+          "description": "the engine that produced the text"
         }
       }
     },

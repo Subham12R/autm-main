@@ -121,6 +121,7 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case apple
     case parakeet
     case whisper
+    case whistle
     case kokoro
     case piper
 }
@@ -582,6 +583,10 @@ nonisolated struct Transcript: Codable, Sendable, Equatable {
     var text: String
     var ms: Double?
     var error: String?
+    /// 0...1 from the engine (Whistle: mean word probability); absent when the engine gives none
+    var confidence: Double?
+    /// the engine that produced the text
+    var engine: String?
 }
 
 /// Talk back with a voice that isn't Apple's.

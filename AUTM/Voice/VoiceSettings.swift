@@ -91,11 +91,28 @@ final class VoiceSettings {
         }
     }
 
+    /// Use Apple's live transcript when the engine fails or is unsure (below `fallbackFloor`).
+    var fallbackToApple: Bool {
+        didSet { UserDefaults.standard.set(fallbackToApple, forKey: Self.fallbackKey) }
+    }
+    /// The engine's confidence below which Apple's transcript wins (engines that report one).
+    var fallbackFloor: Double {
+        didSet { UserDefaults.standard.set(fallbackFloor, forKey: Self.floorKey) }
+    }
+    /// Who listens for the wake word. Apple unless Whistle proves good enough (Settings › Voice).
+    var wakeEngine: WakeEngine {
+        didSet {
+            UserDefaults.standard.set(wakeEngine.rawValue, forKey: Self.wakeEngineKey)
+            onChange?()
+        }
+    }
+
     @ObservationIgnored var onChange: (() -> Void)?
 
     private static let wakeKey = "AUTMWakeWord"
     private static let duckKey = "AUTMDuckAudio"
     private static let hearingKey = "voice.hearing"
+    private static let fallbackKey = "voice.fallbackToApple", floorKey = "voice.fallbackFloor", wakeEngineKey = "voice.wakeEngine"
     private static let talkKey = "voice.talkBack", styleKey = "voice.style", voiceKey = "voice.id", speedKey = "voice.speed"
 
     init() {
@@ -109,6 +126,10 @@ final class VoiceSettings {
         voiceID = d.string(forKey: Self.voiceKey)
         speed = d.object(forKey: Self.speedKey) as? Double ?? 1
         hearing = SpeechEngine(rawValue: d.string(forKey: Self.hearingKey) ?? "") ?? .appleSpeech
+        fallbackToApple = d.object(forKey: Self.fallbackKey) as? Bool ?? true
+        fallbackFloor = d.object(forKey: Self.floorKey) as? Double ?? 0.6
+        let wake = WakeEngine(rawValue: d.string(forKey: Self.wakeEngineKey) ?? "") ?? .apple
+        wakeEngine = WakeEngine.whistleReady ? wake : .apple
         HearingChoice.set(hearing)
     }
 }

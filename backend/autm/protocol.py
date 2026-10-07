@@ -151,6 +151,7 @@ class ProviderKind(StrEnum):
     APPLE = "apple"
     PARAKEET = "parakeet"
     WHISPER = "whisper"
+    WHISTLE = "whistle"
     KOKORO = "kokoro"
     PIPER = "piper"
 
@@ -470,6 +471,8 @@ class Transcript(Model):
     text: str
     ms: float | None = None
     error: str | None = None
+    confidence: float | None = None  # 0...1 from the engine (Whistle: mean word probability); absent when the engine gives none
+    engine: str | None = None  # the engine that produced the text
 
 
 class Synthesize(Model):

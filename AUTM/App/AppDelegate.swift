@@ -70,9 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         voice.transcribe = { [bridge] url, engine in
             let req = Transcribe(path: url.path, provider: ModelSettings.shared.hearingProvider(engine),
                                  terms: DictionaryStore.shared.terms, language: nil)
-            guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else { return nil }
+            guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else {
+                return Heard(text: "", confidence: nil, error: "no answer from the backend")
+            }
             if let e = t.error { FileLog.write("voice", "\(engine.rawValue) failed: \(e)") }
-            return t.error == nil ? t.text : nil
+            return Heard(text: t.text, confidence: t.confidence, error: t.error)
         }
         voice.polish = { [bridge] text, app in                      // dictation: "Clean up with Mind"
             let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: app)

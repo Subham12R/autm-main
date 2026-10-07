@@ -249,9 +249,11 @@ class Backend:
         from .voice import stt
         t = time.perf_counter()
         try:
-            text = await stt.transcribe(payload.path, Provider.of(payload.provider), list(payload.terms or []),
-                                        payload.language, worker=self.worker)
-            r = Transcript(text=text, ms=round((time.perf_counter() - t) * 1000))
+            prov = Provider.of(payload.provider)
+            heard = await stt.transcribe(payload.path, prov, list(payload.terms or []), payload.language,
+                                         worker=self.worker)
+            r = Transcript(text=heard.text, ms=round((time.perf_counter() - t) * 1000), confidence=heard.confidence,
+                           engine=prov.kind)
         except Exception as e:
             log.warning("transcribe failed: %s", e)
             r = Transcript(text="", error=str(e)[:160])
