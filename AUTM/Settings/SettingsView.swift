@@ -760,7 +760,9 @@ private struct SkillsPage: View {
                     .disabled(model.busy)
             }
         }
-        if skills.isEmpty {
+        if model.info == nil {
+            GlassSection(title: "Taught") { WaitingRow() }
+        } else if skills.isEmpty {
             VStack(spacing: 14) {
                 BlobView(size: 56, state: .idle)
                     .frame(width: 64, height: 64)
@@ -832,14 +834,18 @@ private struct PrivacyPage: View {
                     .toggleStyle(GlassToggleStyle())
             }
             RowDivider()
-            GlassRow(title: "Decisions recorded") { RowValue(text: "\(model.info?.decisionCount ?? 0)") }
+            GlassRow(title: "Decisions recorded") {
+                if let n = model.info?.decisionCount { RowValue(text: "\(n)") } else { ProgressView().controlSize(.small) }
+            }
             RowDivider()
             GlassRow(title: "Clear the log") {
                 Button("Clear…") { confirmClear = true }
                     .buttonStyle(.rich(.zinc, size: .small))
-                    .disabled((model.info?.decisionCount ?? 0) == 0)
+                    .disabled((model.info?.decisionCount ?? 0) == 0 || model.busy)
             }
         }
+
+        MemorySection(model: model)
 
         GlassSection(title: "Start over",
                      footer: "Everything Autm keeps is in its data folder, readable only by you. Nothing is uploaded.") {
@@ -847,6 +853,7 @@ private struct PrivacyPage: View {
                      detail: "Deletes taught skills and training. Reflex goes back to its original version") {
                 Button("Forget…") { confirmForget = true }
                     .buttonStyle(.rich(.rose, size: .small))
+                    .disabled(model.info == nil || model.busy)
             }
         }
         .alert("Clear the decision log?", isPresented: $confirmClear) {
@@ -965,4 +972,82 @@ enum ModelName {
 
 extension Array {
     subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil }
+}
+
+/// Settings › Privacy › Memory: what Autm remembers about past tasks, one row each; forget one or all.
+private struct MemorySection: View {
+    @Bindable var model: SettingsModel
+    @State private var confirmWipe = false
+    @State private var showAll = false
+
+    var body: some View {
+        let items = model.info?.memory ?? []
+        let shown = showAll ? items : Array(items.prefix(6))
+        GlassSection(title: "Memory",
+                     footer: "What worked, what didn't and why, so the same request goes better next time. Kept on this Mac, faded after a few weeks, secrets masked.") {
+            GlassRow(title: "Remember past tasks") {
+                Toggle("", isOn: Binding(get: { model.info?.memoryOn ?? true }, set: { model.perform(.setMemory, value: $0) }))
+                    .toggleStyle(GlassToggleStyle())
+                    .disabled(model.info == nil)
+            }
+            if model.info == nil {
+                RowDivider()
+                WaitingRow()
+            } else if items.isEmpty {
+                RowDivider()
+                GlassRow(title: "Nothing remembered yet", detail: "Finished tasks show up here, with what worked",
+                         symbol: "tray") { EmptyView() }
+                    .transition(.opacity)
+            }
+            ForEach(shown, id: \.id) { item in
+                RowDivider()
+                GlassRow(title: item.task, detail: Self.detail(item), symbol: Self.symbol(item)) {
+                    Button { model.perform(.forgetMemory, name: item.id) } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.rich(.zinc, size: .small))
+                        .disabled(model.busy)
+                        .help("Forget this")
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if items.count > 6 {
+                RowDivider()
+                GlassRow(title: showAll ? "Show fewer" : "Show all \(items.count)") {
+                    Button(showAll ? "Less" : "More") { withAnimation(Theme.textSwap) { showAll.toggle() } }
+                        .buttonStyle(.rich(.zinc, size: .small))
+                }
+            }
+            RowDivider()
+            GlassRow(title: "Forget everything remembered") {
+                Button("Wipe…") { confirmWipe = true }
+                    .buttonStyle(.rich(.rose, size: .small))
+                    .disabled(items.isEmpty || model.busy)
+            }
+        }
+        .animation(Theme.textSwap, value: items.map(\.id))
+        .alert("Wipe Autm's memory?", isPresented: $confirmWipe) {
+            Button("Wipe", role: .destructive) { model.perform(.wipeMemory) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Past outcomes, lessons and shortcuts are deleted. Taught skills stay.")
+        }
+    }
+
+    static func detail(_ m: MemoryItem) -> String {
+        let n = (m.count ?? 1) > 1 ? " · \(m.count ?? 1)×" : ""
+        switch m.kind {
+        case "reflection": return "Lesson: \(m.summary ?? "")"
+        case "shortcut": return "Shortcut: \(m.summary ?? "")"
+        case "summary": return m.summary ?? ""
+        default: return ((m.ok ?? false) ? "Worked" : "Failed") + (m.tool.map { " · \($0)" } ?? "") + n
+        }
+    }
+
+    static func symbol(_ m: MemoryItem) -> String {
+        switch m.kind {
+        case "reflection": return "lightbulb"
+        case "shortcut": return "bolt"
+        case "summary": return "archivebox"
+        default: return (m.ok ?? false) ? "checkmark.circle" : "xmark.circle"
+        }
+    }
 }

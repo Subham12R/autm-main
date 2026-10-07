@@ -171,3 +171,26 @@ def test_voice_models_unload_when_idle():
     assert c.get("parakeet", lambda: loads.append(1) or "model") == "model"
     assert c.get("parakeet", lambda: loads.append(1) or "other") == "model" and loads == [1]
     assert c.sweep() == ["parakeet"] and "parakeet" not in c
+
+
+def test_every_engine_is_one_adapter():
+    assert {"parakeet", "whisper", "whistle", "openai", "groq", "elevenlabs", "gemini", "deepgram"} <= set(stt.ENGINES)
+
+
+async def test_a_new_engine_is_one_adapter(monkeypatch):
+    @stt.engine("fake")
+    async def fake(path, p, terms, language, worker):
+        return stt.Heard("turn off the lights", 0.42)
+    try:
+        path = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
+        heard = await stt.transcribe(path, Provider(kind="fake"), [])
+        assert heard == stt.Heard("turn off the lights", 0.42) and not os.path.exists(path)
+    finally:
+        stt.ENGINES.pop("fake", None)
+
+
+def test_voice_eval_word_error_rate():
+    from autm.voice.eval import wer
+    assert wer("set the brightness to 40 percent", "Set the brightness to 40%.") == (0, 6)
+    assert wer("add buy milk to my to-do list", "add by milk to my to do list") == (1, 8)
+    assert wer("open the chat with Meera", "") == (5, 5)

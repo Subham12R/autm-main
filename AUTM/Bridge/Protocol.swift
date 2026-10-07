@@ -107,6 +107,11 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case setAutopilot = "set_autopilot"
     case setAutopilotDriver = "set_autopilot_driver"
     case installSkill = "install_skill"
+    case setBrowserTool = "set_browser_tool"
+    case setBrowserCdp = "set_browser_cdp"
+    case wipeMemory = "wipe_memory"
+    case forgetMemory = "forget_memory"
+    case setMemory = "set_memory"
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -121,6 +126,7 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case apple
     case parakeet
     case whisper
+    case whistle
     case kokoro
     case piper
 }
@@ -505,6 +511,12 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var autopilotDriver: String?
     /// computer-use-mcp status: ready, or what's missing
     var autopilotMcp: String?
+    /// web goals go through Playwright (text snapshot, act by ref)
+    var browserTool: Bool?
+    /// attach to your running Chrome over CDP (off by default)
+    var browserCdp: Bool?
+    var memory: [MemoryItem]?
+    var memoryOn: Bool?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -520,6 +532,10 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case autopilot
         case autopilotDriver = "autopilot_driver"
         case autopilotMcp = "autopilot_mcp"
+        case browserTool = "browser_tool"
+        case browserCdp = "browser_cdp"
+        case memory
+        case memoryOn = "memory_on"
     }
 }
 
@@ -582,6 +598,10 @@ nonisolated struct Transcript: Codable, Sendable, Equatable {
     var text: String
     var ms: Double?
     var error: String?
+    /// 0...1 from the engine (Whistle: mean word probability); absent when the engine gives none
+    var confidence: Double?
+    /// the engine that produced the text
+    var engine: String?
 }
 
 /// Talk back with a voice that isn't Apple's.
@@ -634,6 +654,18 @@ nonisolated struct StoreItem: Codable, Sendable, Equatable {
     var symbol: String?
     var author: String?
     var installed: Bool
+}
+
+/// One remembered episode (Settings › Privacy › Memory).
+nonisolated struct MemoryItem: Codable, Sendable, Equatable {
+    var id: String
+    /// outcome | reflection | shortcut | summary
+    var kind: String
+    var task: String
+    var summary: String?
+    var ok: Bool?
+    var count: Int?
+    var tool: String?
 }
 
 /// Every message, keyed by its wire `type`. Unknown types decode to `.unknown`.

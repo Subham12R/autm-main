@@ -14,6 +14,9 @@ nonisolated enum Actions {
         if act.action != .launchApp { try requireTrust() }
         try SafetyGate.check(act)                          // Swift's own guardrail, whatever Python sent
         defer { SnapshotCache.shared.invalidateAll() }     // whatever we did, re-read next time
+        if let (point, kind) = cursorTarget(act) {          // Autm's own cursor goes there first, so you see it
+            await AgentCursor.shared.show(at: point, kind)
+        }
         switch act.action {
         case .launchApp:
             guard let id = args["bundle_id"]?.text else { throw Failure(code: .invalidArgs, message: "launch_app needs bundle_id") }
@@ -38,6 +41,26 @@ nonisolated enum Actions {
         case .axAction:
             try requireTrust()
             try axAction(args)
+        }
+    }
+
+    /// Where Autm's cursor should go for this action: the element, the point, or the field being typed into.
+    private static func cursorTarget(_ act: Act) -> (CGPoint, AgentCursor.Kind)? {
+        let args = act.args
+        switch act.action {
+        case .click, .scroll, .axAction:
+            let kind: AgentCursor.Kind = act.action == .scroll ? .scroll : .click
+            if let id = args["node_id"]?.text, let el = NodeRegistry.shared.element(id), let c = AXTree.center(of: el) {
+                return (c, kind)
+            }
+            if let x = args["x"]?.number, let y = args["y"]?.number { return (CGPoint(x: x, y: y), kind) }
+            return nil
+        case .type, .key:
+            let system = AXUIElementCreateSystemWide()
+            guard let focused = AXTree.copy(system, kAXFocusedUIElementAttribute) else { return nil }
+            return AXTree.leading(of: focused as! AXUIElement).map { ($0, act.action == .type ? .type : .key) }
+        default:
+            return nil
         }
     }
 
@@ -120,6 +143,16 @@ nonisolated enum Actions {
     }
 
     private static func postClick(at point: CGPoint, right: Bool, count: Int) {
+        // a posted click needs the pointer there; put yours back where it was right after (Autm has its own)
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        let yours = CGEvent(source: nil)?.location ?? CGPoint(x: NSEvent.mouseLocation.x, y: height - NSEvent.mouseLocation.y)
+        defer {
+            if AgentCursor.enabled {
+                usleep(30_000)
+                CGWarpMouseCursorPosition(yours)
+                CGAssociateMouseAndMouseCursorPosition(1)
+            }
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         let (downType, upType, button): (CGEventType, CGEventType, CGMouseButton) =
             right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)

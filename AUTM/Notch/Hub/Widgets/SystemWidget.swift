@@ -32,8 +32,8 @@ struct SystemWidget: View {
                 Bars(values: store.inHistory, tint: Glass.accent).frame(maxHeight: .infinity)
                 Bars(values: store.outHistory, tint: Self.violet).frame(height: 16)
                 HStack(spacing: 6) {
-                    Text("↓ " + SystemStore.rate(store.netIn)).foregroundStyle(Glass.accent)
-                    Text("↑ " + SystemStore.rate(store.netOut)).foregroundStyle(Self.violet)
+                    Text("↓ " + SystemStore.compactRate(store.netIn)).foregroundStyle(Glass.accent)
+                    Text("↑ " + SystemStore.compactRate(store.netOut)).foregroundStyle(Self.violet)
                 }
                 .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
                 .lineLimit(1)

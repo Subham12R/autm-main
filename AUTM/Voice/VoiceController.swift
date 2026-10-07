@@ -30,8 +30,8 @@ final class VoiceController {
     private let transcriber = makeTranscriber()
     /// Engines that transcribe the whole utterance (Parakeet, Whisper, cloud) get it recorded here.
     private var recorder: UtteranceRecorder?
-    /// Send a recorded utterance to the backend's engine; nil if it failed (Apple's text is used then).
-    var transcribe: ((URL, SpeechEngine) async -> String?)?
+    /// Send a recorded utterance to the backend's engine; nil if the backend didn't answer.
+    var transcribe: ((URL, SpeechEngine) async -> Heard?)?
     private var ready = false
     private var starting: Task<Bool, Never>?
     private var limit: Task<Void, Never>?
@@ -171,11 +171,12 @@ final class VoiceController {
             capture.stop()
             var text = started ? await transcriber.finish() : ""
             if let rec = recorder, let url = rec.finish(), started, !tooShort, let transcribe {
-                // your engine's text replaces Apple's live preview (kept if the engine fails)
-                if let better = await transcribe(url, settings.hearing), !better.isEmpty {
-                    FileLog.write("voice", "\(settings.hearing.rawValue): \(better) (apple heard: \(text))")
-                    text = better
-                }
+                // your engine's text replaces Apple's live preview, unless it failed or was unsure and
+                // falling back is on (Settings › Voice › Hearing)
+                let heard = await transcribe(url, settings.hearing)
+                let pick = Heard.choose(heard, apple: text, fallback: settings.fallbackToApple, floor: settings.fallbackFloor)
+                FileLog.write("voice", "\(settings.hearing.rawValue) -> \(pick.used) conf=\(heard?.confidence.map { String(format: "%.2f", $0) } ?? "-") (\(pick.text.count) chars)")
+                text = pick.text
             }
             recorder = nil
             if dictating { await finishDictation(text, tooShort: tooShort) } else { complete(text, tooShort: tooShort) }

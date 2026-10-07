@@ -27,7 +27,7 @@ nonisolated enum AXTree {
         "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton", "AXComboBox",
         "AXMenuItem", "AXMenuBarItem", "AXLink", "AXTab", "AXSlider", "AXIncrementor", "AXDisclosureTriangle",
         "AXRow", "AXCell", "AXTextField", "AXTextArea", "AXSearchField", "AXSegmentedControl", "AXColorWell",
-        "AXDateField", "AXStepper",
+        "AXDateField", "AXStepper", "AXDockItem",
     ]
 
     /// `app` is "frontmost" or a bundle id.
@@ -47,6 +47,13 @@ nonisolated enum AXTree {
             let f = focused as! AXUIElement
             windows.removeAll { CFEqual($0, f) }
             windows.insert(f, at: 0)
+        }
+        // the Dock (and other window-less UI like it) has no windows: its icons hang off the app element
+        // itself (an AXList of AXDockItems). Reading only windows is why the agent couldn't see the Dock.
+        if windows.isEmpty, running.bundleIdentifier == "com.apple.dock" {
+            windows = ((copy(root, kAXChildrenAttribute) as? [AXUIElement]) ?? []).filter {
+                (copy($0, kAXRoleAttribute) as? String) != "AXMenuBar"
+            }
         }
         let cache = SnapshotCache.shared
         var nodes: [AXNode] = []
@@ -231,6 +238,7 @@ nonisolated enum AXTree {
         case "AXMenu": return short
         case "AXTabGroup": return short.map { "Tabs: \($0)" }
         case "AXOutline" where subrole == "AXSourceList": return "Sidebar"
+        case "AXList" where subrole == nil && name == nil && AXTree.dockList(a): return "Dock"
         case "AXTable", "AXOutline", "AXList", "AXBrowser": return short ?? "List"
         case "AXWebArea": return short.map { "Page: \($0)" } ?? "Page"
         case "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea", "AXRadioGroup":
@@ -239,8 +247,16 @@ nonisolated enum AXTree {
         }
     }
 
+    /// The Dock's icon list: a bare AXList whose children are AXDockItems.
+    static func dockList(_ a: [String: Any]) -> Bool {
+        guard let kids = a[kAXChildrenAttribute] as? [AXUIElement], let first = kids.first else { return false }
+        return (copy(first, kAXRoleAttribute) as? String) == "AXDockItem"
+    }
+
     static func kind(role: String, subrole: String?) -> String {
         switch role {
+        case "AXDockItem":                       // an app, folder, the Bin; the separator isn't usable
+            return subrole == "AXSeparatorDockItem" ? "group" : "button"
         case "AXButton", "AXMenuButton", "AXDisclosureTriangle", "AXIncrementor", "AXStepper":
             return subrole == "AXTabButton" ? "tab" : (subrole == "AXToggle" || subrole == "AXSwitch" ? "checkbox" : "button")
         case "AXTextField", "AXTextArea", "AXComboBox", "AXDateField":

@@ -1156,7 +1156,12 @@
         "practice",
         "set_autopilot",
         "set_autopilot_driver",
-        "install_skill"
+        "install_skill",
+        "set_browser_tool",
+        "set_browser_cdp",
+        "wipe_memory",
+        "forget_memory",
+        "set_memory"
       ]
     },
     "SettingsAction": {
@@ -1294,6 +1299,23 @@
         "autopilot_mcp": {
           "type": "string",
           "description": "computer-use-mcp status: ready, or what's missing"
+        },
+        "browser_tool": {
+          "type": "boolean",
+          "description": "web goals go through Playwright (text snapshot, act by ref)"
+        },
+        "browser_cdp": {
+          "type": "boolean",
+          "description": "attach to your running Chrome over CDP (off by default)"
+        },
+        "memory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MemoryItem"
+          }
+        },
+        "memory_on": {
+          "type": "boolean"
         }
       }
     },
@@ -1326,6 +1348,7 @@
         "apple",
         "parakeet",
         "whisper",
+        "whistle",
         "kokoro",
         "piper"
       ],
@@ -1467,6 +1490,14 @@
         },
         "error": {
           "type": "string"
+        },
+        "confidence": {
+          "type": "number",
+          "description": "0...1 from the engine (Whistle: mean word probability); absent when the engine gives none"
+        },
+        "engine": {
+          "type": "string",
+          "description": "the engine that produced the text"
         }
       }
     },
@@ -1624,6 +1655,39 @@
         },
         "installed": {
           "type": "boolean"
+        }
+      }
+    },
+    "MemoryItem": {
+      "type": "object",
+      "description": "One remembered episode (Settings › Privacy › Memory).",
+      "required": [
+        "id",
+        "kind",
+        "task"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "outcome | reflection | shortcut | summary"
+        },
+        "task": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
         }
       }
     }

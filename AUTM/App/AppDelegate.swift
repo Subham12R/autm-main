@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Autm (no hotkeys, media-key tap, notch panel or indicator) while the real one is running.
     private static var snapshotting: Bool {
         let d = UserDefaults.standard
-        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot"].contains { d.string(forKey: $0) != nil }
+        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot", "AUTMUIAudit", "AUTMCursorDemo"].contains { d.string(forKey: $0) != nil }
     }
 
     private static var uiOnlyDemo: Bool {
@@ -70,9 +70,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         voice.transcribe = { [bridge] url, engine in
             let req = Transcribe(path: url.path, provider: ModelSettings.shared.hearingProvider(engine),
                                  terms: DictionaryStore.shared.terms, language: nil)
-            guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else { return nil }
+            guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else {
+                return Heard(text: "", confidence: nil, error: "no answer from the backend")
+            }
             if let e = t.error { FileLog.write("voice", "\(engine.rawValue) failed: \(e)") }
-            return t.error == nil ? t.text : nil
+            return Heard(text: t.text, confidence: t.confidence, error: t.error)
         }
         voice.polish = { [bridge] text, app in                      // dictation: "Clean up with Mind"
             let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: app)
@@ -218,6 +220,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 SettingsSnapshot.render(model: settingsModel, voice: voiceSettings, hub: hubSettings, to: URL(fileURLWithPath: dir))
                 NSApp.terminate(nil)
             }
+        }
+        // -AUTMCursorDemo YES: Autm's cursor glides to four points, clicks and types, then quits (live check)
+        if UserDefaults.standard.bool(forKey: "AUTMCursorDemo") {
+            Task { @MainActor in
+                let f = NSScreen.main?.frame ?? .zero
+                let points = [CGPoint(x: f.width * 0.3, y: f.height * 0.35), CGPoint(x: f.width * 0.6, y: f.height * 0.4),
+                              CGPoint(x: f.width * 0.55, y: f.height * 0.65), CGPoint(x: f.width * 0.35, y: f.height * 0.6)]
+                for (i, p) in points.enumerated() {
+                    await AgentCursor.shared.show(at: p, i == 2 ? .type : .click)
+                    FileLog.write("cursor", "at \(Int(p.x)),\(Int(p.y))")
+                    try? await Task.sleep(for: .milliseconds(700))
+                }
+                NSApp.terminate(nil)
+            }
+        }
+        // -AUTMUIAudit <dir>: render every notch state to PNGs for scripts/ui_audit.py, then quit
+        if let dir = UserDefaults.standard.string(forKey: "AUTMUIAudit") {
+            Task { await UIAudit.run(to: URL(fileURLWithPath: dir)) }
         }
         // -AUTMHubTab <tab>: open the notch pinned on a widget tab (UI checks)
         if let tab = UserDefaults.standard.string(forKey: "AUTMHubTab").flatMap(WidgetID.init(rawValue:)) {

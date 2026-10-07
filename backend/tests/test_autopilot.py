@@ -39,6 +39,10 @@ class FakeControl:
         self.n = 0
 
     async def get_tree(self, app="frontmost", **_):
+        if app == "com.apple.dock":
+            if getattr(self, "dock", None) is None:
+                raise ControlError("app_not_found", "no Dock here")
+            return self.dock
         t = self.trees[min(self.n, len(self.trees) - 1)]
         return t
 
@@ -242,8 +246,9 @@ async def test_stuck_screen_is_cut_off():
     with pytest.raises(autopilot.Finished) as e:
         await autopilot.Autopilot(ctl, seer, None, h).run("find the reviews")
     assert "stuck" in e.value.summary
-    assert "changed nothing" in seer.prompts[3]
-    assert sum(1 for c in ctl.calls if c[0] == "scroll") == 5
+    assert "changed nothing" in seer.prompts[1]                     # told after the first no-op
+    assert "Do something different" in seer.prompts[2]               # the loop guard's replan
+    assert sum(1 for c in ctl.calls if c[0] == "scroll") == 3        # same action, same screen, 3rd time: stop
 
 
 async def test_ask_and_open_url_and_app():

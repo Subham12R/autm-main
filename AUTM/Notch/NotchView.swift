@@ -1,6 +1,15 @@
 import SwiftUI
 
 struct NotchView: View {
+    /// The newest words of a live transcript, cut at a word ("…the booking to my calendar"), never mid-word
+    /// ("…d the booking"), which is what head truncation over two lines did.
+    static func newestWords(_ s: String, max: Int) -> String {
+        guard s.count > max else { return s }
+        let tail = s.suffix(max)
+        guard let space = tail.firstIndex(of: " ") else { return "…" + tail }
+        return "…" + tail[tail.index(after: space)...]
+    }
+
     let state: NotchState
     let hub: HubModel
 
@@ -251,17 +260,16 @@ struct NotchView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if state.isVoiceActive {
                         // live transcript: grows in place, keeps the newest words visible
-                        Text(headline)
+                        Text(Self.newestWords(headline, max: 64))
                             .font(.system(.title3, weight: .semibold))
                             .tracking(-0.35)
                             .foregroundStyle(Theme.textPrimary)
                             .lineLimit(2)
-                            .truncationMode(.head)
                     } else {
                         ThinkingText(base: headline, animated: state.isWorking)
                             .font(.system(.title3, weight: .semibold))
                             .tracking(-0.35)
-                            .foregroundStyle(Theme.textPrimary)
+                            .foregroundStyle(state.failed ? Glass.rose : Theme.textPrimary)   // errors read as errors
                             .lineLimit(1)
                             .id(headline)
                             .transition(.opacity)

@@ -21,6 +21,7 @@ ROLE_KIND = {
     "AXSearchField": "search", "AXRow": "row", "AXOutlineRow": "row", "AXCell": "cell", "AXTab": "tab",
     "AXRadioButton": "radio", "AXMenuItem": "menuitem", "AXMenuBarItem": "menuitem", "AXCheckBox": "checkbox",
     "AXPopUpButton": "popup", "AXLink": "link", "AXSlider": "slider", "AXStaticText": "text", "AXHeading": "text",
+    "AXDockItem": "button",
 }
 ACTIONABLE = frozenset({"button", "field", "search", "row", "cell", "tab", "radio", "menuitem", "checkbox",
                         "popup", "link", "slider"})

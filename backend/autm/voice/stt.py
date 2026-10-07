@@ -1,8 +1,15 @@
 """Speech to text for one utterance, with the engine you picked (Settings › Voice › Hearing).
 
-On this Mac (mlx-audio, models downloaded on first use, kept loaded while you use them):
-  parakeet   NVIDIA Parakeet TDT 0.6B v3: ~50 ms per utterance warm, 25 languages
-  whisper    Whisper large-v3 turbo: most languages; your Dictionary terms go in as its prompt
+Every engine is one adapter: `@engine("name")` on an async (path, provider, terms, language) -> Heard
+function. Heard is the text plus a confidence in 0...1 when the engine gives one (the app falls back
+to Apple's live transcript when it's below your floor, or on an error). Adding an engine = one adapter.
+
+On this Mac (models downloaded on first use, kept loaded while you use them):
+  parakeet   NVIDIA Parakeet TDT 0.6B v3 (mlx-audio): ~50 ms per utterance warm, 25 languages
+  whisper    Whisper large-v3 turbo (mlx-audio): most languages; your Dictionary terms go in as its prompt
+  whistle    Cactus Whistle (the cactus-needle package's speech model): 16 kHz mono WAV, <= 30 s per
+             pass (longer clips stream), 7 languages; terms go in as keywords; confidence = mean word
+             probability
 Cloud (your key, sent per request over the app's local socket):
   openai / groq   OpenAI-compatible /audio/transcriptions (gpt-4o-transcribe, whisper-large-v3-turbo)
   elevenlabs      Scribe
@@ -18,17 +25,39 @@ import base64
 import logging
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from ..models.providers import Provider
 
 from .cache import IdleCache
 
 log = logging.getLogger("autm.stt")
+os.environ.setdefault("NEEDLE_TELEMETRY", "0")      # the speech package's usage counts stay off
+os.environ.setdefault("DO_NOT_TRACK", "1")
 
 LOCAL = {"parakeet": "mlx-community/parakeet-tdt-0.6b-v3", "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16"}
+ON_DEVICE = set(LOCAL) | {"whistle"}
 _models = IdleCache()
+
+
+@dataclass
+class Heard:
+    text: str
+    confidence: float | None = None       # None: the engine doesn't say
+
+
+Adapter = Callable[[str, Provider, list[str], "str | None", Any], Awaitable[Heard]]
+ENGINES: dict[str, Adapter] = {}
+
+
+def engine(name: str):
+    """Register a speech-to-text adapter under the provider kind it serves."""
+    def add(fn: Adapter) -> Adapter:
+        ENGINES[name] = fn
+        return fn
+    return add
 
 
 def _local(kind: str, model: str | None):
@@ -55,25 +84,83 @@ def _local_sync(path: str, kind: str, model: str | None, terms: list[str], langu
     return (getattr(r, "text", "") or "").strip()
 
 
-async def transcribe(path: str, p: Provider, terms: list[str], language: str | None = None, worker: Any = None) -> str:
+async def transcribe(path: str, p: Provider, terms: list[str], language: str | None = None, worker: Any = None,
+                     keep: bool = False) -> Heard:
     try:
-        if p.kind in LOCAL:
-            run = worker.run if worker is not None else asyncio.to_thread
-            return await run(_local_sync, path, p.kind, p.model, terms, language)
-        if p.kind in ("openai", "groq"):
-            return await _openai(path, p, terms, language)
-        if p.kind == "elevenlabs":
-            return await _elevenlabs(path, p, language)
-        if p.kind == "gemini":
-            return await _gemini(path, p, terms, language)
-        if p.kind == "deepgram":
-            return await _deepgram(path, p, terms, language)
-        raise ValueError(f"no speech engine {p.kind!r}")
+        adapter = ENGINES.get(p.kind)
+        if adapter is None:
+            raise ValueError(f"no speech engine {p.kind!r}")
+        return await adapter(path, p, terms, language, worker)
     finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
+        if not keep:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
+@engine("parakeet")
+@engine("whisper")
+async def _mlx_audio(path: str, p: Provider, terms: list[str], language: str | None, worker: Any) -> Heard:
+    run = worker.run if worker is not None else asyncio.to_thread
+    return Heard(await run(_local_sync, path, p.kind, p.model, terms, language))
+
+
+WHISTLE_PASS_S = 30
+_WHISTLE = __import__("concurrent.futures").futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="whistle")          # Whistle's one-pass limit; longer audio goes through needle.stream
+
+
+def _whistle_sync(path: str, terms: list[str], language: str | None, weights: str | None) -> Heard:
+    import wave
+
+    import needle
+
+    lang = language if language in ("en", "de", "fr", "es", "it", "nl", "pl") else None
+    with wave.open(path, "rb") as w:
+        seconds = w.getnframes() / float(w.getframerate() or 16000)
+    if seconds <= WHISTLE_PASS_S:
+        r = needle.transcribe(path, language=lang, keywords=terms[:40] or None, word_timestamps=True, weights=weights)
+        words = r.get("words") or []
+    else:                                                    # dictation can run for minutes
+        from needle.agent.whistle import _read_wav        # 16 kHz mono floats, as stream() wants
+        samples, rate = _read_wav(path), 16000
+        chunks = [samples[i:i + rate] for i in range(0, len(samples), rate)]
+        texts, words = [], []
+        for part in needle.stream(chunks, language=lang, keywords=terms[:40] or None, weights=weights):
+            if part.get("text"):
+                texts.append(part["text"])
+            words += part.get("words") or []
+        r = {"text": " ".join(texts)}
+    probs = [w["probability"] for w in words if isinstance(w.get("probability"), (int, float))]
+    conf = round(sum(probs) / len(probs), 4) if probs else (None if r.get("text") else 0.0)
+    return Heard((r.get("text") or "").strip(), conf)
+
+
+@engine("whistle")
+async def _whistle(path: str, p: Provider, terms: list[str], language: str | None, worker: Any) -> Heard:
+    loop = asyncio.get_running_loop()             # the engine is one model per process: one thread for it
+    return await loop.run_in_executor(_WHISTLE, _whistle_sync, path, terms, language, p.model or None)
+
+
+@engine("openai")
+@engine("groq")
+async def _openai_heard(path, p, terms, language, worker) -> Heard:
+    return Heard(await _openai(path, p, terms, language))
+
+
+@engine("elevenlabs")
+async def _elevenlabs_heard(path, p, terms, language, worker) -> Heard:
+    return Heard(await _elevenlabs(path, p, language))
+
+
+@engine("gemini")
+async def _gemini_heard(path, p, terms, language, worker) -> Heard:
+    return Heard(await _gemini(path, p, terms, language))
+
+
+@engine("deepgram")
+async def _deepgram_heard(path, p, terms, language, worker) -> Heard:
+    return Heard(await _deepgram(path, p, terms, language))
 
 
 async def _openai(path: str, p: Provider, terms: list[str], language: str | None) -> str:
@@ -144,4 +231,4 @@ async def test(p: Provider) -> tuple[bool, str, list[str], float]:
         hint = "check the API key" if "401" in msg or "403" in msg else msg[:120]
         return False, f"Didn't work: {hint}", [], (time.perf_counter() - t) * 1000
     ms = (time.perf_counter() - t) * 1000
-    return True, f"Ready ({ms / 1000:.1f} s{' incl. download' if p.kind in LOCAL and ms > 5000 else ''})", [], ms
+    return True, f"Ready ({ms / 1000:.1f} s{' incl. download' if p.kind in ON_DEVICE and ms > 5000 else ''})", [], ms

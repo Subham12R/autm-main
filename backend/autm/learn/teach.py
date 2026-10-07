@@ -28,7 +28,9 @@ log = logging.getLogger("autm.teach")
 
 _TEACH = re.compile(
     r"^(?:(?:(?:turn on|enable|start|enter|begin|open|go into|switch to) )?(?:the )?(?:teach|teaching|learning|learn) mode"
-    r"|learn this(?: (?:how|what) i do(?: it| this)?)?|watch (?:me|this|how i do (?:it|this))|learn (?:how )?to (?P<a>.+?)"
+    r"|learn (?:this|these(?: steps)?|the (?:following|next) steps|what i do|from me)(?: steps)?(?: (?:how|what) i do(?: it| this)?)?"
+    r"|watch (?:me|this|how i do (?:it|this))(?: and learn)?|watch and learn|learn (?:how )?to (?P<a>.+?)"
+    r"|remember (?:these steps|how i do (?:it|this)|what i do)|record (?:these steps|what i do)"
     r"|let me show you(?: how to (?P<b>.+?))?"
     r"|i'?ll show you(?: how to (?P<c>.+?))?|record (?:this|a (?:new )?skill)|learn (?:a )?new skill"
     r"|(?:i want to |let me |can i |i'?ll )?teach you(?: something| a (?:new )?skill| how to (?P<d>.+?))?"
@@ -63,9 +65,12 @@ def routine(text: str) -> tuple[str, str] | None:
     return trigger, m["steps"].strip(" .")
 
 
+_FILLER = re.compile(r"^(?:(?:ok(?:ay)?|so|hey|hi|yeah|alright|right|um+|uh+|(?:hey )?autm|please|can you|could you)[,.!]?\s+)+", re.I)
+
+
 def is_teach(text: str) -> str | None:
     """'' for a plain "learn this", the skill's name for "learn how to X", None otherwise."""
-    m = _TEACH.match(text.strip())
+    m = _TEACH.match(_FILLER.sub("", text.strip()))
     if not m:
         return None
     return (m["a"] or m["b"] or m["c"] or m["d"] or "").strip()
@@ -103,7 +108,7 @@ class Teacher:
     async def run(self, session: Any, laya: Any, gemma: Any, hint: str,
                   progress: Callable[[str], Awaitable[None]], library: Library | None = None,
                   on_trained: Callable[[dict], Awaitable[None]] | None = None,
-                  max_seconds: float = 600) -> str:
+                  max_seconds: float = 600, ask: Callable[[str], Awaitable[str]] | None = None) -> str:
         library = library or Library()
         self._done = asyncio.Event()
         try:
@@ -127,12 +132,22 @@ class Teacher:
         if not isinstance(reply, Recording) or not reply.steps:
             return "I didn't see you do anything, so there's nothing to learn"
         log.info("teach: %d recorded events", len(reply.steps))
+        raw = keep_recording(reply, library.folder)     # on disk before anything can fail
+        log.info("teach: recording kept at %s", raw.name)
 
         await progress("Writing it down")
         if not gemma.loaded:
             gemma.prewarm()
-        wf = await author.workflow(reply, gemma, hint or None)
+        try:
+            wf = await author.workflow(reply, gemma, hint or None)
+        except ValueError as e:                         # nothing usable in it (only window events)
+            return f"I couldn't learn from that: {e}"[:120]
+        if getattr(wf, "unnamed", False) and ask is not None:
+            named = (await ask("What should I call this skill?") or "").strip(" .!?\"'“”")
+            if named:
+                wf.name, wf.triggers = named[:60], [named[:60]] + [t for t in wf.triggers if t != wf.name][:7]
         path = library.save(wf)
+        raw.rename(raw.with_name(f"{path.stem}.recording.json"))
         log.info("teach: saved %s (%d steps, triggers %s)", path.name, len(wf.steps), wf.triggers)
 
         await progress("Making practice examples")
@@ -160,6 +175,23 @@ class Teacher:
         log.info("teach: training result %s", {k: v for k, v in result.items() if k != "loss_history"})
         if on_trained is not None:
             await on_trained(result)
+
+
+def keep_recording(rec: Recording, folder: Path | None = None) -> Path:
+    """The raw demonstration, saved first: if writing the skill fails or Autm quits, it isn't lost
+    (skills/<name>.recording.json once named; recordings/ until then). Screenshots aren't kept."""
+    from .. import guard
+    import json
+    import time
+    folder = folder or data_dir() / "skills"
+    guard.private_dir(folder)
+    data = rec.model_dump(mode="json", exclude_none=True)
+    for s in data.get("steps", []):
+        s.pop("screenshot", None)
+    path = folder / f"unnamed-{time.strftime('%Y%m%d-%H%M%S')}.recording.json"
+    path.write_text(json.dumps(data))
+    path.chmod(0o600)
+    return path
 
 
 def _delete_screenshots(rec: Recording) -> None:

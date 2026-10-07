@@ -15,8 +15,19 @@ final class NotchState {
     var pendingConfirm: ConfirmRequest?
     var pendingAsk: AskRequest?
     var hasPrompt: Bool { pendingConfirm != nil || pendingAsk != nil }
+    /// Approve / Deny or a question: taller when the prompt takes two lines or the answers two rows.
+    var promptSize: CGSize {
+        var h = Theme.confirmSize.height
+        if let c = pendingConfirm, c.prompt.count > 38 { h += 24 }
+        if let a = pendingAsk {
+            if a.question.count > 40 { h += 20 }
+            let chips = Array(a.suggestions.prefix(AskView.maxSuggestions)) + ["Cancel"]
+            h += CGFloat(ChipFlow.rows(chips, width: Theme.confirmSize.width - 40) - 1) * 34
+        }
+        return CGSize(width: Theme.confirmSize.width, height: h)
+    }
     var expandedSize: CGSize {
-        hasPrompt ? Theme.confirmSize : showsHub ? CGSize(width: Theme.hubSize.width, height: hubHeight)
+        hasPrompt ? promptSize : showsHub ? CGSize(width: Theme.hubSize.width, height: hubHeight)
             : stepRows > 0 ? CGSize(width: Theme.stepsWidth, height: Theme.expandedSize.height + CGFloat(stepRows) * Theme.stepRow + 14)
             : Theme.expandedSize
     }
@@ -176,6 +187,11 @@ final class NotchState {
             let i = Int(date.timeIntervalSinceReferenceDate / period) % Self.idleVerbs.count
             return Self.idleVerbs[i]
         }
+    }
+
+    var failed: Bool {
+        if case .failed = task?.phase { return true }
+        return false
     }
 
     /// Small line under the headline: the task itself, plus the outcome once finished.

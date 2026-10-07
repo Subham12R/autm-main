@@ -296,3 +296,77 @@ async def test_manual_practice_trains_nothing_after_teaching(monkeypatch, tmp_pa
     await task
     assert s.finished().ok and "Settings" in s.finished().summary
     assert teacher.training is None and trained == []
+
+
+# MARK: item 6 - recordings that weren't saved (log 2026-10-07 05:37-05:38)
+
+@pytest.mark.parametrize("said", ["Okay, hey, learn these steps.", "learn these steps", "hey autm, watch and learn",
+                                  "remember how I do this", "record what I do", "learn the following steps"])
+def test_ways_people_start_teaching(said):
+    # "Okay, hey, learn these steps." went to "I'm not sure what you mean" and nothing was recorded
+    assert teach.is_teach(said) == ""
+
+
+def test_the_author_has_room_for_long_demonstrations():
+    # 37 steps in 500 tokens: the reply was cut mid-JSON and the skill got named after its first click
+    assert author.author_budget(37) >= 37 * 50 and author.author_budget(4) < 600
+
+
+
+
+async def test_record_save_relaunch_replay(monkeypatch, tmp_path):
+    """The round trip: record -> the raw recording and the skill are on disk -> a fresh Library (the app
+    relaunched) finds it by its trigger -> it replays."""
+    from autm import settings
+    monkeypatch.setattr(settings, "load_prefs", lambda: {})
+    folder = tmp_path / "skills"
+    teacher = teach.Teacher()
+    s, laya = Session(recording()), Laya()
+    loop = AgentLoop(s, laya, AuthorGemma(), AppIndex({}), control=Control(), decisions=NullLog(), teacher=teacher,
+                     skills=Library(folder))
+    task = asyncio.create_task(loop.run("Okay, hey, learn these steps."))
+    for _ in range(50):
+        await asyncio.sleep(0.01)
+        if teacher.recording:
+            break
+    teacher.finish()
+    await task
+    assert s.finished().ok, s.finished().summary
+    assert (folder / "send-weekly-report.yaml").exists()
+    raw = json.loads((folder / "send-weekly-report.recording.json").read_text())
+    assert len(raw["steps"]) == 6 and all("screenshot" not in st for st in raw["steps"])
+
+    relaunched = Library(folder)                          # nothing cached: read back from disk
+    assert relaunched.match("send the weekly report to grace@navy.mil")
+    c = Control(relabel=True)
+    s2 = Session()
+    await AgentLoop(s2, laya, AuthorGemma(), AppIndex({}), control=c, decisions=NullLog(), skills=relaunched).run(
+        "send the weekly report to grace@navy.mil")
+    assert s2.finished().ok and [x for k, x in c.calls if k == "type"] == ["grace@navy.mil", "Weekly report"]
+
+
+async def test_an_unnamed_skill_asks_what_to_call_it(monkeypatch, tmp_path):
+    from autm import settings
+    monkeypatch.setattr(settings, "load_prefs", lambda: {})
+    lib = Library(tmp_path / "skills")
+    asked = []
+
+    async def ask(q):
+        asked.append(q)
+        return "email the weekly report"
+
+    async def progress(_):
+        pass
+    out = await teach.Teacher().run(_Recorded(recording()), Laya(), AuthorGemma(broken=True), "", progress,
+                                    library=lib, ask=ask, max_seconds=0.01)
+    assert asked == ["What should I call this skill?"] and "email the weekly report" in out
+    assert lib.match("email the weekly report")
+
+
+class _Recorded:
+    """A session whose recorder returns `rec` when stopped."""
+    def __init__(self, rec):
+        self.rec = rec
+
+    async def request(self, kind, payload, timeout=5):
+        return None, (ActResult(ok=True) if kind == "record_start" else self.rec)

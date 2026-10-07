@@ -268,6 +268,17 @@ final class SystemStore {
         ByteCountFormatter.string(fromByteCount: Int64(n), countStyle: .memory)
     }
 
+    /// "184K", "1.2M": fits a narrow card ("184 KB/s ↑ 344 KB/s" didn't).
+    static func compactRate(_ bytesPerSecond: Double) -> String {
+        let b = max(bytesPerSecond, 0)
+        switch b {
+        case ..<1024: return "\(Int(b))B"
+        case ..<(1024 * 1024): return "\(Int(b / 1024))K"
+        case ..<(1024 * 1024 * 10): return String(format: "%.1fM", b / 1024 / 1024)
+        default: return "\(Int(b / 1024 / 1024))M"
+        }
+    }
+
     static func rate(_ bytesPerSecond: Double) -> String {
         let f = ByteCountFormatter()
         f.countStyle = .binary

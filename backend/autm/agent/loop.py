@@ -29,8 +29,10 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
-from . import autopilot, mcp_client, planner
+from . import autopilot, browser_pilot, bulk, mcp_client, planner
+from .. import browser as browser_tool
 from .conversation import Conversation
+from ..memory import Advice
 from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
 from .screen import screen_question
@@ -45,7 +47,7 @@ from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
 
-GEMMA_SKILLS = {"compose_text", "terminal", "teach"}
+GEMMA_SKILLS = {"compose_text", "terminal", "teach", "bulk"}
 TERMINAL_APPS = {"com.mitchellh.ghostty": "Ghostty", "com.googlecode.iterm2": "iTerm", "dev.warp.Warp-Stable": "Warp",
                  "com.apple.Terminal": "Terminal"}     # preference order when you just say "the terminal"
 NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
@@ -139,8 +141,10 @@ class AgentLoop:
     def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
                  skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None,
-                 eyes: Any = None):
+                 eyes: Any = None, memory: Any = None):
         self.s = session
+        self.memory = memory                      # autm.memory.Memory: what worked and failed before
+        self.advice = Advice()
         self.laya = laya
         self.gemma = gemma
         self.text = TextNeed(gemma)
@@ -180,6 +184,7 @@ class AgentLoop:
             self.task = follow
             self.trace["follow_up"] = follow
         await self.s.send("task_started", TaskStarted(label=text[:60], activity="Thinking"))
+        self.advice = await self._recall()
         prefetch = asyncio.create_task(self._tree("frontmost"))       # observe while we route
         ok, summary = False, "Something went wrong"
         try:
@@ -226,6 +231,7 @@ class AgentLoop:
             log.info("task done ok=%s %r gemma_calls=%d | %s", ok, summary, self.text.calls, self.t.summary())
             self.trace.update(route=skill, ok=ok, summary=summary[:160], denied=self.denied,
                               gemma_calls=self.text.calls, ms=self.t.summary())
+            await self._remember(skill, ok, summary)
             try:
                 log.info("review %s", json.dumps(self.trace, default=str, ensure_ascii=False))
             except Exception:
@@ -245,27 +251,32 @@ class AgentLoop:
             return "routine", {"trigger": r[0], "steps": r[1]}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
+        if pick := self._shortcut():                        # worked the same way several times before
+            return "tool", self._tool_args(pick)
         if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
             return "autopilot", {"goal": autopilot.wants(self.task)}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
             return "chain", {"parts": parts}
         self._prefetch = prefetch
-        if pick := await self._in_browser():                  # "play the first song", "go back", "close this tab"
+        if pick := self._usable(await self._in_browser()):   # "play the first song", "go back", "close this tab"
             return "tool", self._tool_args(pick)
-        if pick := tool_select.by_rule(self.task):          # a tool's exact phrase ("show my calendar")
+        if pick := self._usable(tool_select.by_rule(self.task)):   # a tool's exact phrase ("show my calendar")
             return "tool", self._tool_args(pick)
         scoped, where = browser_tools.scoped(self.task)      # "in YouTube, play a video of C Bum"
         if where and (pick := tool_select.by_rule(scoped)) and pick.tool.domain in ("youtube", "web", "browser", "tabs", "page", "media"):
             return "tool", self._tool_args(pick)
         if self.eyes is not None and screen_question(self.task):   # "what's on my screen", "explain this error"
             return "look", {}
+        if bulk.wants(self.task):                           # "rename these 200 photos": one script, not 200 clicks
+            return "bulk", {}
         if (goal := autopilot.wants(self.task)) and self._autopilot_on():   # "book an uber to …", "order … on amazon"
             return "autopilot", {"goal": goal}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
             return m.skill, m.args
-        if pick := await self._adapter_for(prefetch):        # the app's own scripting beats clicking
+        if pick := self._usable(await self._adapter_for(prefetch)):   # the app's own scripting beats clicking
             return "tool", self._tool_args(pick)
-        if pick := await tool_select.by_laya(self.laya, self.task, LAYA_TOOLS, gemma=self.gemma):   # said differently
+        tools = [t for t in LAYA_TOOLS if t.name not in self.advice.avoid_tools]
+        if pick := await tool_select.by_laya(self.laya, self.task, tools, gemma=self.gemma):   # said differently
             return "tool", self._tool_args(pick)
         if wf := await self._taught_skill_for():             # said differently than the trigger
             return "workflow", {"workflow": wf, "params": {}}
@@ -277,6 +288,49 @@ class AgentLoop:
         log.info("laya route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
         self.trace["laya_route"] = {"choice": d.choice, "confidence": round(d.confidence, 3)}
         return d.choice, {}
+
+    # MARK: memory
+
+    async def _recall(self) -> "Advice":
+        if self.memory is None:
+            return Advice()
+        try:
+            with self.t.stage("recall"):
+                a = await asyncio.wait_for(self.memory.advice(self.task), 2.0)
+        except Exception as e:
+            log.info("memory recall skipped: %s", e)
+            return Advice()
+        if a.recalled:
+            self.trace["memory"] = {"avoid": sorted(a.avoid_tools), "shortcut": a.shortcut.tool if a.shortcut else None,
+                                    "notes": a.notes[:3]}
+        return a
+
+    def _usable(self, pick: tool_select.Pick | None) -> tool_select.Pick | None:
+        """A tool that failed for this request before (memory's reflection) isn't picked again."""
+        if pick is not None and pick.tool.name in self.advice.avoid_tools:
+            log.info("memory: not %s again for %r", pick.tool.name, self.task)
+            self.trace.setdefault("avoided", []).append(pick.tool.name)
+            return None
+        return pick
+
+    def _shortcut(self) -> tool_select.Pick | None:
+        sc = self.advice.shortcut
+        if sc is None or sc.route != "tool" or not (t := tool_registry.find(sc.tool)):
+            return None
+        log.info("memory: shortcut %r -> %s", self.task, t.name)
+        return tool_select.Pick(t, None, "memory", 1.0, args=dict(sc.args))
+
+    async def _remember(self, skill: str | None, ok: bool, summary: str) -> None:
+        if self.memory is None or not skill or skill in ("teach", "train", "rollback", "ask_user"):
+            return
+        picks = self.trace.get("picks") or []
+        tool = picks[0]["tool"] if picks else ""
+        args = picks[0].get("args", {}) if picks else {}
+        try:
+            await asyncio.wait_for(self.memory.remember(self.task, ok, route=skill, tool=tool, args=args,
+                                                        summary=summary, denied=self.denied), 3.0)
+        except Exception as e:
+            log.info("memory write skipped: %s", e)
 
     # MARK: adapters (tier 1: the app's own scripting)
 
@@ -460,15 +514,15 @@ class AgentLoop:
             if self.gemma is None or not hasattr(self.gemma, "tool_calls"):
                 return {}
             await self._progress("Reading your request", bundle)
+            from ..tools.calls import checked_call
             with self.t.stage("tool_args"):
-                calls = await self.gemma.tool_calls(self.task, [t.declaration()])
-            for fn, a in calls:
-                if fn == t.fn:
-                    try:
-                        return t.validate(a, require=False)
-                    except ArgError as e:
-                        log.info("tool args %s rejected: %s", t.name, e)
-            return {}
+                got = await checked_call(self.gemma, self.task, [t])
+            if got.error:                         # still wrong after one retry: say so, and ask for what's missing
+                log.info("tool args %s rejected after a retry: %s", t.name, got.error)
+                if hasattr(self, "trace"):
+                    self.trace.setdefault("tool_errors", []).append(f"{t.name}: {got.error}"[:160])
+                return {}
+            return got.args
 
         ctx = Ctx(task=self.task, match=pick.match, gemma=self.gemma, ask=self._ask, confirm=confirm,
                   progress=lambda activity: self._progress(activity, bundle), control=self.control,
@@ -709,13 +763,29 @@ class AgentLoop:
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         return await self.actor().fill_form(self.task, tree)
 
+    # MARK: big jobs as one script
+
+    async def _do_bulk(self, _args: dict, _prefetch) -> str:
+        from ..terminal import mux
+
+        async def confirm(prompt: str, detail: str | None) -> bool:
+            ok = await self._confirm(prompt, detail, ConfirmRisk.TERMINAL)
+            self.denied = self.denied or not ok
+            return ok
+        if self._budget is not None:                          # a batch can take minutes
+            self._budget.reschedule(asyncio.get_running_loop().time() + bulk.RUN_TIMEOUT + 60)
+        try:
+            return await bulk.run(self.task, self.gemma, mux(), confirm, lambda a: self._progress(a[:40]))
+        except bulk.BulkFailure as e:
+            raise AgentFailure(str(e)[:110])
+
     # MARK: learning
 
     async def _do_teach(self, args: dict, _prefetch) -> str:
         if self.teacher.recording:
             raise AgentFailure("I'm already watching; say “done” when you're finished")
         return await self.teacher.run(self.s, self.laya, self.gemma, args.get("hint", ""), progress=self._progress,
-                                      library=self.skills, on_trained=self.on_trained)
+                                      library=self.skills, on_trained=self.on_trained, ask=lambda q: self._ask(q))
 
     async def _do_train(self, _args: dict, _prefetch) -> str:
         await self._progress("Practicing on your corrections")
@@ -989,6 +1059,20 @@ class AgentLoop:
             steps=lambda steps: self.s.send("task_steps", steps),
             find_app=self.apps.find,
             app_name=self._app_name)
+        # a website goal: Playwright reads the page as text and acts by ref; native apps and pages the
+        # snapshot can't read (canvases) go on to the screenshot Autopilot below
+        if done is None and prefs.get("browser_tool", True) and browser_pilot.wants(goal) and browser_tool.available():
+            try:
+                session = await browser_tool.shared(confirm)
+                await self._progress(f"Browser: {(title or goal)[:30]}")
+                return await browser_pilot.BrowserPilot(session, self.gemma, self.eyes,
+                                                        progress=lambda s: self._progress(s[:40])).run(goal)
+            except autopilot.Finished as f:
+                raise AgentFailure(f.summary)
+            except browser_pilot.NotEnough as e:
+                log.info("browser pilot: %s; using the screen instead", e)
+            except Exception as e:                       # Chrome missing, Playwright broken: the screen way
+                log.warning("browser pilot unavailable (%s); using the screen instead", str(e)[:120])
         pilot = autopilot.Autopilot(self.control, self.eyes, self.gemma, hooks,
                                     driver=str(prefs.get("autopilot_driver", "autm")),
                                     max_actions=int(prefs.get("autopilot_steps", autopilot.MAX_ACTIONS)))

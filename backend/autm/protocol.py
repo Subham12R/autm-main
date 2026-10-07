@@ -137,6 +137,11 @@ class SettingsActionKind(StrEnum):
     SET_AUTOPILOT = "set_autopilot"
     SET_AUTOPILOT_DRIVER = "set_autopilot_driver"
     INSTALL_SKILL = "install_skill"
+    SET_BROWSER_TOOL = "set_browser_tool"
+    SET_BROWSER_CDP = "set_browser_cdp"
+    WIPE_MEMORY = "wipe_memory"
+    FORGET_MEMORY = "forget_memory"
+    SET_MEMORY = "set_memory"
 
 
 class ProviderKind(StrEnum):
@@ -151,6 +156,7 @@ class ProviderKind(StrEnum):
     APPLE = "apple"
     PARAKEET = "parakeet"
     WHISPER = "whisper"
+    WHISTLE = "whistle"
     KOKORO = "kokoro"
     PIPER = "piper"
 
@@ -422,6 +428,10 @@ class SettingsInfo(Model):
     autopilot: bool | None = None  # Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
     autopilot_driver: str | None = None  # autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)
     autopilot_mcp: str | None = None  # computer-use-mcp status: ready, or what's missing
+    browser_tool: bool | None = None  # web goals go through Playwright (text snapshot, act by ref)
+    browser_cdp: bool | None = None  # attach to your running Chrome over CDP (off by default)
+    memory: list[MemoryItem] | None = None
+    memory_on: bool | None = None
 
 
 class ErrorPayload(Model):
@@ -470,6 +480,8 @@ class Transcript(Model):
     text: str
     ms: float | None = None
     error: str | None = None
+    confidence: float | None = None  # 0...1 from the engine (Whistle: mean word probability); absent when the engine gives none
+    engine: str | None = None  # the engine that produced the text
 
 
 class Synthesize(Model):
@@ -515,6 +527,17 @@ class StoreItem(Model):
     symbol: str | None = None  # SF Symbol
     author: str | None = None
     installed: bool
+
+
+class MemoryItem(Model):
+    """One remembered episode (Settings › Privacy › Memory)."""
+    id: str
+    kind: str  # outcome | reflection | shortcut | summary
+    task: str
+    summary: str | None = None
+    ok: bool | None = None
+    count: int | None = None
+    tool: str | None = None
 
 
 class Envelope(Model):

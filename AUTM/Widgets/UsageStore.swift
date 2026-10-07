@@ -354,29 +354,28 @@ nonisolated enum UsageScan {
         return u
     }
 
-    static func claudeCloud() async -> (limits: [UsageLimit], plan: String?)? {
-        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-                                    kSecAttrService as String: "Claude Code-credentials",
-                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let oauth = json["claudeAiOauth"] as? [String: Any], let token = oauth["accessToken"] as? String
-        else { return nil }
+    /// Plan limits with Claude Code's sign-in, held in Autm's own Keychain item (CloudCredential: Touch ID
+    /// once, silent after; asked again only when the token expires or is revoked).
+    static func claudeCloud(retried: Bool = false) async -> (limits: [UsageLimit], plan: String?)? {
+        guard let cred = await CloudCredential.token() else { return nil }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
-        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(cred.accessToken)", forHTTPHeaderField: "Authorization")
         req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         req.timeoutInterval = 10
-        guard let (body, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let usage = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+        guard let (body, resp) = try? await URLSession.shared.data(for: req) else { return nil }
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 401 || status == 403 {              // revoked or signed out: forget it, ask once more
+            CloudCredential.revoked()
+            return retried ? nil : await claudeCloud(retried: true)
+        }
+        guard status == 200, let usage = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
         let names = ["five_hour": "5-hour", "seven_day": "Weekly", "seven_day_opus": "Weekly Opus",
                      "seven_day_sonnet": "Weekly Sonnet"]
         let limits = names.compactMap { key, name -> UsageLimit? in
             guard let w = usage[key] as? [String: Any], let u = (w["utilization"] as? Double) else { return nil }
             return UsageLimit(name: name, used: u / 100, resets: date(w["resets_at"] as? String), asOf: .now)
         }.sorted { $0.name < $1.name }
-        return (limits, (oauth["subscriptionType"] as? String)?.capitalized)
+        return (limits, cred.plan)
     }
 
     /// Copilot quotas with the GitHub CLI's sign-in (`gh auth token`).

@@ -151,24 +151,21 @@ async def by_gemma(gemma: Any, task: str, candidates: list[Tool], options: list[
     candidates (or none), and fills the arguments in the same call. Policy still has the last word."""
     if not candidates or not hasattr(gemma, "tool_calls"):
         return None
-    by_fn = {t.fn: t for t in candidates}
-    calls = await gemma.tool_calls(task, [t.declaration() for t in candidates])
-    log.info("tool gemma over %s: %s", [t.name for t in candidates], calls)
-    for fn, args in calls[:1]:
-        t = by_fn.get(fn)
-        if t is None:
-            return None
-        if why := allowed(t, task):
-            log.info("gemma pick %s refused by policy: %s", t.name, why)
-            return None
-        try:
-            args = t.validate(args, require=False)
-        except Exception:
-            args = {}
-        if not _NUMBERISH.search(task):                    # "decrease the brightness" has no level in it
-            args = {k: v for k, v in args.items() if not isinstance(v, (int, float)) or isinstance(v, bool)}
-        return Pick(t, None, "gemma", laya_probs.get(t.name, 0.0), options=options, args=args)
-    return None
+    from .calls import checked_call
+
+    got = await checked_call(gemma, task, candidates)
+    log.info("tool gemma over %s: %s %s%s", [t.name for t in candidates], got.tool.name if got.tool else None,
+             got.args, f" (invalid: {got.error})" if got.error else "")
+    if got.tool is None:
+        return None
+    t = got.tool
+    if why := allowed(t, task):
+        log.info("gemma pick %s refused by policy: %s", t.name, why)
+        return None
+    args = got.args if not got.error else {}           # still invalid after the retry: the tool asks for what it needs
+    if not _NUMBERISH.search(task):                    # "decrease the brightness" has no level in it
+        args = {k: v for k, v in args.items() if not isinstance(v, (int, float)) or isinstance(v, bool)}
+    return Pick(t, None, "gemma", laya_probs.get(t.name, 0.0), options=options, args=args)
 
 
 # MARK: compound requests ("play lo-fi and start a 25 minute timer")

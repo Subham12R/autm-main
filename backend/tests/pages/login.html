@@ -1,0 +1,9 @@
+<!doctype html><title>Login</title>
+<h1>Sign in</h1>
+<form id=f onsubmit="event.preventDefault(); document.getElementById('f').hidden = true;
+  document.getElementById('out').textContent = (u.value === 'ada' && p.value === 'hunter2!Secret') ? 'Welcome, ada' : 'Wrong password';">
+  <label>Username <input id=u name=username></label>
+  <label>Password <input id=p name=password type=password></label>
+  <button type=submit>Log in</button>
+</form>
+<p id=out role=status></p>

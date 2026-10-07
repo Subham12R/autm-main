@@ -37,7 +37,7 @@ final class AppVolumeStore {
             // helper processes (Safari's WebContent, Chrome Helper) belong to their app
             let bundle = Self.bundleID(id) ?? running?.bundleIdentifier ?? "pid.\(pid)"
             let owner = Self.ownerApp(for: running, bundle: bundle)
-            let name = owner?.localizedName ?? running?.localizedName ?? bundle
+            let name = owner?.localizedName ?? running?.localizedName ?? Self.readable(bundle)
             let key = owner?.bundleIdentifier ?? bundle
             list.append(App(id: id, pid: pid, bundleID: key, name: name, level: levels[key] ?? 1, playing: playing))
         }
@@ -131,7 +131,19 @@ final class AppVolumeStore {
         if bundle == "com.apple.WebKit.WebContent" || bundle.hasPrefix("com.apple.WebKit") {
             return apps.first { $0.bundleIdentifier == "com.apple.Safari" }
         }
-        return apps.first { app in app.bundleIdentifier.map { bundle.hasPrefix($0 + ".") } ?? false }
+        if let app = apps.first(where: { app in app.bundleIdentifier.map { bundle.hasPrefix($0 + ".") } ?? false }) {
+            return app
+        }
+        // a helper with its own id (Dia's "company.thebrowser.browser.helper"): the one app from that vendor
+        let vendor = bundle.split(separator: ".").prefix(2).joined(separator: ".")
+        let same = apps.filter { $0.bundleIdentifier?.hasPrefix(vendor + ".") ?? false }
+        return same.count == 1 ? same[0] : nil
+    }
+
+    /// A name for a process with no app to name it: "company.thebrowser.browser.helper" -> "Browser Helper".
+    static func readable(_ bundle: String) -> String {
+        let parts = bundle.split(separator: ".").dropFirst(2).map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return parts.isEmpty ? bundle : parts.joined(separator: " ")
     }
 }
 

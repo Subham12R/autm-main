@@ -96,3 +96,17 @@ async def test_remove_gemma_unloads_it_first(backend, monkeypatch):
     monkeypatch.setattr(settings, "_delete_download", lambda repo: 2_600_000_000)
     msg = await settings.apply(backend, act(K.REMOVE_GEMMA))
     assert not backend.gemma.loaded and "2.6 GB" in msg
+
+
+async def test_memory_is_listed_forgotten_and_wiped_from_settings(backend, tmp_path):
+    from autm.memory import Memory
+    backend.memory = Memory(tmp_path / "memory.db", dim=256)
+    await backend.memory.remember("show my calendar", True, route="tool", tool="notch.show_calendar")
+    await backend.memory.remember("add manga to my cart", False, route="tool", tool="notch.add_todo", summary="wrong")
+    info = await settings.info(backend)
+    assert {m.kind for m in info.memory} == {"outcome", "reflection"} and info.memory_on
+    one = next(m for m in info.memory if m.kind == "reflection")
+    await settings.apply(backend, act(K.FORGET_MEMORY, name=one.id))
+    assert "reflection" not in {m.kind for m in (await settings.info(backend)).memory}
+    await settings.apply(backend, act(K.WIPE_MEMORY))
+    assert (await settings.info(backend)).memory == []

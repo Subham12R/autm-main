@@ -18,10 +18,11 @@ struct AskWidget: View {
                     Text("Ask anything, or tell Autm what to do.")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(Glass.muted)
-                    HStack(spacing: 6) {
+                    ChipFlow(spacing: 6) {                     // wraps instead of cutting "Set a timer for 5 mi…"
                         ForEach(Self.suggestions, id: \.self) { s in
                             Button(s) { hub.ask(s) }
                                 .buttonStyle(.rich(.zinc, size: .small))
+                                .lineLimit(1)
                                 .disabled(!hub.canSendTasks)
                         }
                     }
