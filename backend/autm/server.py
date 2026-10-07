@@ -27,6 +27,7 @@ from .models.base import ModelWorker
 from .models.eyes import GemmaEyes
 from .models.gemma import GemmaWriter
 from .models.laya import LayaDecider
+from .memory import Memory, laya_embed
 from .protocol import (
     BlobState,
     Envelope,
@@ -91,6 +92,7 @@ class Backend:
         self.teacher = teach.Teacher()
         self.skills = Library()
         self.conversation = Conversation()          # follow-ups ("bit more", "play it") across tasks
+        self.memory = Memory(embed=laya_embed(self.laya)) if settings.load_prefs().get("memory", True) else None
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
@@ -196,7 +198,7 @@ class Backend:
             return
         await AgentLoop(self.session, self.laya, self.writer, self.apps or AppIndex(), decisions=self.decisions,
                         teacher=self.teacher, skills=self.skills, on_trained=self._trained,
-                        conversation=self.conversation, eyes=self.seer).run(text, source=source)
+                        conversation=self.conversation, eyes=self.seer, memory=self.memory).run(text, source=source)
 
     async def _chat(self, session: Session, reply_to: str, payload) -> None:
         from .agent import chat

@@ -32,6 +32,7 @@ from . import osa, policy, rules, terminal
 from . import autopilot, browser_pilot, mcp_client, planner
 from .. import browser as browser_tool
 from .conversation import Conversation
+from ..memory import Advice
 from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
 from .screen import screen_question
@@ -140,8 +141,10 @@ class AgentLoop:
     def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
                  skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None,
-                 eyes: Any = None):
+                 eyes: Any = None, memory: Any = None):
         self.s = session
+        self.memory = memory                      # autm.memory.Memory: what worked and failed before
+        self.advice = Advice()
         self.laya = laya
         self.gemma = gemma
         self.text = TextNeed(gemma)
@@ -181,6 +184,7 @@ class AgentLoop:
             self.task = follow
             self.trace["follow_up"] = follow
         await self.s.send("task_started", TaskStarted(label=text[:60], activity="Thinking"))
+        self.advice = await self._recall()
         prefetch = asyncio.create_task(self._tree("frontmost"))       # observe while we route
         ok, summary = False, "Something went wrong"
         try:
@@ -227,6 +231,7 @@ class AgentLoop:
             log.info("task done ok=%s %r gemma_calls=%d | %s", ok, summary, self.text.calls, self.t.summary())
             self.trace.update(route=skill, ok=ok, summary=summary[:160], denied=self.denied,
                               gemma_calls=self.text.calls, ms=self.t.summary())
+            await self._remember(skill, ok, summary)
             try:
                 log.info("review %s", json.dumps(self.trace, default=str, ensure_ascii=False))
             except Exception:
@@ -246,14 +251,16 @@ class AgentLoop:
             return "routine", {"trigger": r[0], "steps": r[1]}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
+        if pick := self._shortcut():                        # worked the same way several times before
+            return "tool", self._tool_args(pick)
         if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
             return "autopilot", {"goal": autopilot.wants(self.task)}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
             return "chain", {"parts": parts}
         self._prefetch = prefetch
-        if pick := await self._in_browser():                  # "play the first song", "go back", "close this tab"
+        if pick := self._usable(await self._in_browser()):   # "play the first song", "go back", "close this tab"
             return "tool", self._tool_args(pick)
-        if pick := tool_select.by_rule(self.task):          # a tool's exact phrase ("show my calendar")
+        if pick := self._usable(tool_select.by_rule(self.task)):   # a tool's exact phrase ("show my calendar")
             return "tool", self._tool_args(pick)
         scoped, where = browser_tools.scoped(self.task)      # "in YouTube, play a video of C Bum"
         if where and (pick := tool_select.by_rule(scoped)) and pick.tool.domain in ("youtube", "web", "browser", "tabs", "page", "media"):
@@ -264,9 +271,10 @@ class AgentLoop:
             return "autopilot", {"goal": goal}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
             return m.skill, m.args
-        if pick := await self._adapter_for(prefetch):        # the app's own scripting beats clicking
+        if pick := self._usable(await self._adapter_for(prefetch)):   # the app's own scripting beats clicking
             return "tool", self._tool_args(pick)
-        if pick := await tool_select.by_laya(self.laya, self.task, LAYA_TOOLS, gemma=self.gemma):   # said differently
+        tools = [t for t in LAYA_TOOLS if t.name not in self.advice.avoid_tools]
+        if pick := await tool_select.by_laya(self.laya, self.task, tools, gemma=self.gemma):   # said differently
             return "tool", self._tool_args(pick)
         if wf := await self._taught_skill_for():             # said differently than the trigger
             return "workflow", {"workflow": wf, "params": {}}
@@ -278,6 +286,49 @@ class AgentLoop:
         log.info("laya route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
         self.trace["laya_route"] = {"choice": d.choice, "confidence": round(d.confidence, 3)}
         return d.choice, {}
+
+    # MARK: memory
+
+    async def _recall(self) -> "Advice":
+        if self.memory is None:
+            return Advice()
+        try:
+            with self.t.stage("recall"):
+                a = await asyncio.wait_for(self.memory.advice(self.task), 2.0)
+        except Exception as e:
+            log.info("memory recall skipped: %s", e)
+            return Advice()
+        if a.recalled:
+            self.trace["memory"] = {"avoid": sorted(a.avoid_tools), "shortcut": a.shortcut.tool if a.shortcut else None,
+                                    "notes": a.notes[:3]}
+        return a
+
+    def _usable(self, pick: tool_select.Pick | None) -> tool_select.Pick | None:
+        """A tool that failed for this request before (memory's reflection) isn't picked again."""
+        if pick is not None and pick.tool.name in self.advice.avoid_tools:
+            log.info("memory: not %s again for %r", pick.tool.name, self.task)
+            self.trace.setdefault("avoided", []).append(pick.tool.name)
+            return None
+        return pick
+
+    def _shortcut(self) -> tool_select.Pick | None:
+        sc = self.advice.shortcut
+        if sc is None or sc.route != "tool" or not (t := tool_registry.find(sc.tool)):
+            return None
+        log.info("memory: shortcut %r -> %s", self.task, t.name)
+        return tool_select.Pick(t, None, "memory", 1.0, args=dict(sc.args))
+
+    async def _remember(self, skill: str | None, ok: bool, summary: str) -> None:
+        if self.memory is None or not skill or skill in ("teach", "train", "rollback", "ask_user"):
+            return
+        picks = self.trace.get("picks") or []
+        tool = picks[0]["tool"] if picks else ""
+        args = picks[0].get("args", {}) if picks else {}
+        try:
+            await asyncio.wait_for(self.memory.remember(self.task, ok, route=skill, tool=tool, args=args,
+                                                        summary=summary, denied=self.denied), 3.0)
+        except Exception as e:
+            log.info("memory write skipped: %s", e)
 
     # MARK: adapters (tier 1: the app's own scripting)
 

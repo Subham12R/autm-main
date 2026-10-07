@@ -1158,7 +1158,10 @@
         "set_autopilot_driver",
         "install_skill",
         "set_browser_tool",
-        "set_browser_cdp"
+        "set_browser_cdp",
+        "wipe_memory",
+        "forget_memory",
+        "set_memory"
       ]
     },
     "SettingsAction": {
@@ -1304,6 +1307,15 @@
         "browser_cdp": {
           "type": "boolean",
           "description": "attach to your running Chrome over CDP (off by default)"
+        },
+        "memory": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MemoryItem"
+          }
+        },
+        "memory_on": {
+          "type": "boolean"
         }
       }
     },
@@ -1643,6 +1655,39 @@
         },
         "installed": {
           "type": "boolean"
+        }
+      }
+    },
+    "MemoryItem": {
+      "type": "object",
+      "description": "One remembered episode (Settings › Privacy › Memory).",
+      "required": [
+        "id",
+        "kind",
+        "task"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "outcome | reflection | shortcut | summary"
+        },
+        "task": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "tool": {
+          "type": "string"
         }
       }
     }

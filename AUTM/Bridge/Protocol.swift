@@ -109,6 +109,9 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case installSkill = "install_skill"
     case setBrowserTool = "set_browser_tool"
     case setBrowserCdp = "set_browser_cdp"
+    case wipeMemory = "wipe_memory"
+    case forgetMemory = "forget_memory"
+    case setMemory = "set_memory"
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -512,6 +515,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var browserTool: Bool?
     /// attach to your running Chrome over CDP (off by default)
     var browserCdp: Bool?
+    var memory: [MemoryItem]?
+    var memoryOn: Bool?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -529,6 +534,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case autopilotMcp = "autopilot_mcp"
         case browserTool = "browser_tool"
         case browserCdp = "browser_cdp"
+        case memory
+        case memoryOn = "memory_on"
     }
 }
 
@@ -647,6 +654,18 @@ nonisolated struct StoreItem: Codable, Sendable, Equatable {
     var symbol: String?
     var author: String?
     var installed: Bool
+}
+
+/// One remembered episode (Settings › Privacy › Memory).
+nonisolated struct MemoryItem: Codable, Sendable, Equatable {
+    var id: String
+    /// outcome | reflection | shortcut | summary
+    var kind: String
+    var task: String
+    var summary: String?
+    var ok: Bool?
+    var count: Int?
+    var tool: String?
 }
 
 /// Every message, keyed by its wire `type`. Unknown types decode to `.unknown`.

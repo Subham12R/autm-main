@@ -22,7 +22,7 @@ from .learn.adapters import BASE, Adapters
 from .learn.workflow import slug
 from .models import gemma as gemma_mod
 from .models import laya as laya_mod
-from .protocol import ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
+from .protocol import MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
 
 if TYPE_CHECKING:
     from .server import Backend
@@ -90,6 +90,10 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         autopilot=bool(load_prefs().get("autopilot", True)),
         autopilot_driver=str(load_prefs().get("autopilot_driver", "autm")),
         browser_tool=bool(load_prefs().get("browser_tool", True)),
+        memory_on=bool(load_prefs().get("memory", True)),
+        memory=[MemoryItem(id=str(e.id), kind=e.kind, task=e.task, summary=(e.fix if e.kind == "reflection" else e.summary)
+                           or None, ok=e.ok, count=e.count, tool=e.tool or None)
+                for e in (backend.memory.items(60) if getattr(backend, "memory", None) is not None else [])],
         browser_cdp=bool(load_prefs().get("browser_cdp", False)),
         autopilot_mcp=await asyncio.to_thread(mcp_client.status),
         decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
@@ -174,6 +178,26 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             save_prefs(load_prefs() | {"browser_cdp": on})
             return ("Autm will use your Chrome (start it with --remote-debugging-port=9222)" if on
                     else "Autm uses its own browser profile, separate from yours")
+
+        case SettingsActionKind.WIPE_MEMORY:
+            if getattr(backend, "memory", None) is not None:
+                backend.memory.wipe()
+            return "Autm's memory is empty"
+
+        case SettingsActionKind.FORGET_MEMORY:
+            if getattr(backend, "memory", None) is not None and action.name and action.name.isdigit():
+                backend.memory.forget(int(action.name))
+            return "Forgotten"
+
+        case SettingsActionKind.SET_MEMORY:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"memory": on})
+            if on and getattr(backend, "memory", None) is None:
+                from .memory import Memory, laya_embed
+                backend.memory = Memory(embed=laya_embed(backend.laya))
+            elif not on:
+                backend.memory = None
+            return "Autm remembers what worked and what didn't" if on else "Autm won't remember new tasks"
 
         case SettingsActionKind.SET_DECISION_LOG:
             on = bool(action.value)

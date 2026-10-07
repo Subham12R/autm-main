@@ -139,6 +139,9 @@ class SettingsActionKind(StrEnum):
     INSTALL_SKILL = "install_skill"
     SET_BROWSER_TOOL = "set_browser_tool"
     SET_BROWSER_CDP = "set_browser_cdp"
+    WIPE_MEMORY = "wipe_memory"
+    FORGET_MEMORY = "forget_memory"
+    SET_MEMORY = "set_memory"
 
 
 class ProviderKind(StrEnum):
@@ -427,6 +430,8 @@ class SettingsInfo(Model):
     autopilot_mcp: str | None = None  # computer-use-mcp status: ready, or what's missing
     browser_tool: bool | None = None  # web goals go through Playwright (text snapshot, act by ref)
     browser_cdp: bool | None = None  # attach to your running Chrome over CDP (off by default)
+    memory: list[MemoryItem] | None = None
+    memory_on: bool | None = None
 
 
 class ErrorPayload(Model):
@@ -522,6 +527,17 @@ class StoreItem(Model):
     symbol: str | None = None  # SF Symbol
     author: str | None = None
     installed: bool
+
+
+class MemoryItem(Model):
+    """One remembered episode (Settings › Privacy › Memory)."""
+    id: str
+    kind: str  # outcome | reflection | shortcut | summary
+    task: str
+    summary: str | None = None
+    ok: bool | None = None
+    count: int | None = None
+    tool: str | None = None
 
 
 class Envelope(Model):
