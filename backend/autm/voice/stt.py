@@ -7,7 +7,7 @@ to Apple's live transcript when it's below your floor, or on an error). Adding a
 On this Mac (models downloaded on first use, kept loaded while you use them):
   parakeet   NVIDIA Parakeet TDT 0.6B v3 (mlx-audio): ~50 ms per utterance warm, 25 languages
   whisper    Whisper large-v3 turbo (mlx-audio): most languages; your Dictionary terms go in as its prompt
-  whistle    Cactus Whistle (cactus-needle's engine, the one Needle runs on): 16 kHz mono WAV, <= 30 s per
+  whistle    Cactus Whistle (the cactus-needle package's speech model): 16 kHz mono WAV, <= 30 s per
              pass (longer clips stream), 7 languages; terms go in as keywords; confidence = mean word
              probability
 Cloud (your key, sent per request over the app's local socket):
@@ -34,6 +34,8 @@ from ..models.providers import Provider
 from .cache import IdleCache
 
 log = logging.getLogger("autm.stt")
+os.environ.setdefault("NEEDLE_TELEMETRY", "0")      # the speech package's usage counts stay off
+os.environ.setdefault("DO_NOT_TRACK", "1")
 
 LOCAL = {"parakeet": "mlx-community/parakeet-tdt-0.6b-v3", "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16"}
 ON_DEVICE = set(LOCAL) | {"whistle"}
@@ -104,7 +106,8 @@ async def _mlx_audio(path: str, p: Provider, terms: list[str], language: str | N
     return Heard(await run(_local_sync, path, p.kind, p.model, terms, language))
 
 
-WHISTLE_PASS_S = 30          # Whistle's one-pass limit; longer audio goes through needle.stream
+WHISTLE_PASS_S = 30
+_WHISTLE = __import__("concurrent.futures").futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="whistle")          # Whistle's one-pass limit; longer audio goes through needle.stream
 
 
 def _whistle_sync(path: str, terms: list[str], language: str | None, weights: str | None) -> Heard:
@@ -135,8 +138,8 @@ def _whistle_sync(path: str, terms: list[str], language: str | None, weights: st
 
 @engine("whistle")
 async def _whistle(path: str, p: Provider, terms: list[str], language: str | None, worker: Any) -> Heard:
-    from ..models.needle import on_engine          # Needle and Whistle share one engine and one thread
-    return await on_engine(_whistle_sync, path, terms, language, p.model or None)
+    loop = asyncio.get_running_loop()             # the engine is one model per process: one thread for it
+    return await loop.run_in_executor(_WHISTLE, _whistle_sync, path, terms, language, p.model or None)
 
 
 @engine("openai")

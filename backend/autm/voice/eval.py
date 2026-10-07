@@ -3,13 +3,14 @@
     python -m autm.voice.eval synth   [--n 60]     speak Laya-recipe prompts with several voices and speeds,
                                                    then augment (noise, phone-quality mic, quiet/clipped)
     python -m autm.voice.eval record  [--n 15]     you read prompts aloud (ffmpeg, default mic): your held-out set
-    python -m autm.voice.eval run     [--engines apple,whistle] [--weights F.cact]
+    python -m autm.voice.eval run     [--engines apple,whistle]
                                                    transcribe every clip, score WER, send each transcript to
-                                                   Needle with the prompt's tools; the typed prompt is the
+                                                   Autm's tool selector; the typed prompt is the
                                                    baseline. Writes <data>/voice-eval/report.json + .md
 
-Prompts are the command-style rows of the Needle held-out set (learn/needle_data.py: flows, tool picks,
-tool arguments, routing), so the tool-call check uses the same tools and answers as item 1's eval.
+Prompts are the held-out phrasings of the Laya recipe (learn/flows.py and each tool's held-out examples),
+and the tool-call check is Autm's own tool selector (exact phrases, then Laya) on what each engine heard:
+did the same tool get picked as for the typed request.
 Speech is made with macOS `say` (on this Mac, no download): US, UK, Irish, Australian, South African and Indian voices at
 three speeds. Your own voice goes in <data>/voice-eval/real/: <name>.wav (16 kHz mono) + <name>.txt (what
 you said); those clips are scored separately and never used for anything else (held out).
@@ -96,19 +97,21 @@ def say(text: str, voice: str, wpm: int, out: Path) -> None:
 # MARK: corpus
 
 def prompts(n: int, seed: int = 0) -> list[dict]:
-    from ..actor.log import data_dir
-    rows = [json.loads(x) for x in (data_dir() / "needle" / "needle-heldout.jsonl").read_text().splitlines() if x]
-    rows = [r for r in rows if r["kind"] in KINDS and 2 <= len(r["query"].split()) <= 20]
+    """Held-out command phrasings with the tool they should reach, balanced between whole flows and tools."""
+    from ..learn.flows import FLOWS
+    from ..learn.tool_data import laya_tools, phrasings
+    rows = [{"query": t, "kind": "flow", "expect": f.steps[0][0]} for f in FLOWS for t in f.heldout]
+    rows += [{"query": t, "kind": "tool pick", "expect": tool.name} for tool in laya_tools() for t in phrasings(tool)[1]]
+    rows = [r for r in rows if 2 <= len(r["query"].split()) <= 20]
     rng = random.Random(seed)
     rng.shuffle(rows)
-    by_kind: dict[str, list[dict]] = defaultdict(list)
-    for r in rows:
-        by_kind[r["kind"]].append(r)
+    flows = [r for r in rows if r["kind"] == "flow"]
+    tools = [r for r in rows if r["kind"] != "flow"]
     out: list[dict] = []
-    while len(out) < n and any(by_kind.values()):           # balanced across kinds
-        for k in KINDS:
-            if by_kind[k] and len(out) < n:
-                out.append(by_kind[k].pop())
+    while len(out) < n and (flows or tools):
+        for pool in (flows, tools):
+            if pool and len(out) < n:
+                out.append(pool.pop())
     return out
 
 
@@ -128,8 +131,7 @@ def synth(n: int, seed: int = 0) -> list[dict]:
         write(clip, augment(read(raw), how, nrng))
         raw.unlink()
         items.append({"id": f"{i:03d}", "wav": str(clip), "text": r["query"], "voice": voice, "wpm": wpm,
-                      "augment": how, "kind": r["kind"], "tools": r["tools"], "answers": r["answers"],
-                      "contains": r.get("contains") or r["kind"] == "flow"})
+                      "augment": how, "kind": r["kind"], "expect": r["expect"]})
     (folder / "manifest.jsonl").write_text("".join(json.dumps(x) + "\n" for x in items))
     return items
 
@@ -146,8 +148,7 @@ def record(n: int, seconds: float = 5.0) -> int:
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "avfoundation", "-i", ":default", "-t", str(seconds),
                         "-ac", "1", "-ar", str(RATE), "-y", str(folder / f"{name}.wav")], check=True)
         (folder / f"{name}.txt").write_text(r["query"] + "\n")
-        (folder / f"{name}.json").write_text(json.dumps({"tools": r["tools"], "answers": r["answers"],
-                                                         "contains": r.get("contains") or r["kind"] == "flow"}))
+        (folder / f"{name}.json").write_text(json.dumps({"expect": r["expect"]}))
         done += 1
     return done
 
@@ -216,25 +217,20 @@ def whistle(paths: list[str], terms: list[str]) -> dict[str, dict]:
     return out
 
 
-def tool_calls(items: list[dict], texts: dict[str, str], weights: str | None) -> dict[str, bool]:
-    import needle
+async def tool_calls(items: list[dict], texts: dict[str, str], laya) -> dict[str, bool]:
+    """Autm's selector (exact phrases, then Laya) on each text: did it reach the expected tool?"""
+    from ..agent.loop import LAYA_TOOLS
+    from ..tools import select
 
-    from ..learn.needle_eval import calls_ok
-    out = {}
-    for it in items:
-        if "tools" not in it:
-            continue
-        agent = needle.Needle(tools=it["tools"], weights=weights)
-        try:
-            r = agent.complete(texts[it["id"]] or " ")
-            got = r.get("function_calls") or []
-        except Exception:
-            got = []
-        out[it["id"]] = calls_ok(it["answers"], got, bool(it.get("contains")))
-    return out
+    async def pick(text: str) -> str | None:
+        p = select.by_rule(text) or await select.by_laya(laya, text, LAYA_TOOLS, gemma=None)
+        return p.tool.name if p else None
+
+    return {it["id"]: (await pick(texts[it["id"]] or " ")) == it["expect"] for it in items if it.get("expect")}
 
 
-def run(engines: list[str], weights: str | None, terms: list[str]) -> dict:
+async def run(engines: list[str], terms: list[str]) -> dict:
+    laya = await _laya()
     folder = data()
     items = [json.loads(x) for x in (folder / "synth" / "manifest.jsonl").read_text().splitlines() if x] + real()
     paths = [it["wav"] for it in items]
@@ -242,11 +238,11 @@ def run(engines: list[str], weights: str | None, terms: list[str]) -> dict:
     for e in engines:
         res = apple(paths) if e == "apple" else whistle(paths, terms) if e == "whistle" else {}
         heard[e] = {it["id"]: res.get(it["wav"], {"text": ""}) for it in items}
-    typed = tool_calls(items, {it["id"]: it["text"] for it in items}, weights)
+    typed = await tool_calls(items, {it["id"]: it["text"] for it in items}, laya)
     report: dict = {"clips": len(items), "real_clips": sum(it["kind"] == "real" for it in items),
-                    "weights": weights or "base", "typed_tool_call_accuracy": _pct(typed.values()), "engines": {}}
+                    "typed_tool_call_accuracy": _pct(typed.values()), "engines": {}}
     for e in engines:
-        voice = tool_calls(items, {k: v.get("text", "") for k, v in heard[e].items()}, weights)
+        voice = await tool_calls(items, {k: v.get("text", "") for k, v in heard[e].items()}, laya)
         per_aug: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         per_voice: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         edits = refs = 0
@@ -280,6 +276,14 @@ def run(engines: list[str], weights: str | None, terms: list[str]) -> dict:
     return report
 
 
+async def _laya():
+    from ..models.base import ModelWorker
+    from ..models.laya import LayaDecider
+    laya = LayaDecider(ModelWorker())
+    await laya.load()
+    return laya
+
+
 def _pct(vals) -> float | None:
     vals = list(vals)
     return round(sum(vals) / len(vals), 4) if vals else None
@@ -289,7 +293,7 @@ def markdown(r: dict) -> str:
     def p(v):
         return "n/a" if v is None else f"{v:.0%}"
     conds = sorted({c for e in r["engines"].values() for c in e["wer_by_condition"]})
-    lines = [f"Voice eval: {r['clips']} clips ({r['real_clips']} of your own), Needle weights: {r['weights']}", "",
+    lines = [f"Voice eval: {r['clips']} clips ({r['real_clips']} of your own); tool calls by Autm's selector", "",
              "| Engine | WER (synth) | " + " | ".join(f"WER {c}" for c in conds)
              + " | Tool calls, voice | Tool calls, typed | Median ms |",
              "|---|---|" + "---|" * len(conds) + "---|---|---|"]
@@ -304,7 +308,6 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("cmd", choices=["synth", "record", "run"])
     ap.add_argument("--n", type=int, default=60)
     ap.add_argument("--engines", default="apple,whistle")
-    ap.add_argument("--weights", default=None)
     a = ap.parse_args(argv)
     if a.cmd == "synth":
         items = synth(a.n)
@@ -320,7 +323,8 @@ def main(argv: list[str] | None = None) -> None:
                  if isinstance(d, dict) and d.get("term")][:40]
     except Exception:
         pass
-    r = run(a.engines.split(","), a.weights, terms)
+    import asyncio
+    r = asyncio.run(run(a.engines.split(","), terms))
     print(markdown(r))
 
 
