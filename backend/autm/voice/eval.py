@@ -2,6 +2,7 @@
 
     python -m autm.voice.eval synth   [--n 60]     speak Laya-recipe prompts with several voices and speeds,
                                                    then augment (noise, phone-quality mic, quiet/clipped)
+    python -m autm.voice.eval record  [--n 15]     you read prompts aloud (ffmpeg, default mic): your held-out set
     python -m autm.voice.eval run     [--engines apple,whistle] [--weights F.cact]
                                                    transcribe every clip, score WER, send each transcript to
                                                    Needle with the prompt's tools; the typed prompt is the
@@ -131,6 +132,24 @@ def synth(n: int, seed: int = 0) -> list[dict]:
                       "contains": r.get("contains") or r["kind"] == "flow"})
     (folder / "manifest.jsonl").write_text("".join(json.dumps(x) + "\n" for x in items))
     return items
+
+
+def record(n: int, seconds: float = 5.0) -> int:
+    """Show a prompt, record you saying it (Enter to start, stops after `seconds`), save it held out."""
+    folder = data() / "real"
+    folder.mkdir(parents=True, exist_ok=True)
+    have = len(list(folder.glob("*.wav")))
+    done = 0
+    for r in prompts(n, seed=7):
+        name = f"me-{have + done:03d}"
+        input(f"\nSay: “{r['query']}”   (Enter to record {seconds:.0f} s, Ctrl-C to stop) ")
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "avfoundation", "-i", ":default", "-t", str(seconds),
+                        "-ac", "1", "-ar", str(RATE), "-y", str(folder / f"{name}.wav")], check=True)
+        (folder / f"{name}.txt").write_text(r["query"] + "\n")
+        (folder / f"{name}.json").write_text(json.dumps({"tools": r["tools"], "answers": r["answers"],
+                                                         "contains": r.get("contains") or r["kind"] == "flow"}))
+        done += 1
+    return done
 
 
 def real() -> list[dict]:
@@ -282,7 +301,7 @@ def markdown(r: dict) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=["synth", "run"])
+    ap.add_argument("cmd", choices=["synth", "record", "run"])
     ap.add_argument("--n", type=int, default=60)
     ap.add_argument("--engines", default="apple,whistle")
     ap.add_argument("--weights", default=None)
@@ -290,6 +309,9 @@ def main(argv: list[str] | None = None) -> None:
     if a.cmd == "synth":
         items = synth(a.n)
         print(json.dumps({"clips": len(items), "folder": str(data() / "synth")}))
+        return
+    if a.cmd == "record":
+        print(json.dumps({"recorded": record(a.n), "folder": str(data() / "real")}))
         return
     terms: list[str] = []
     try:
