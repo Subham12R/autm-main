@@ -27,7 +27,7 @@ from .models.base import ModelWorker
 from .models.eyes import GemmaEyes
 from .models.gemma import GemmaWriter
 from .models.laya import LayaDecider
-from .models.needle import NeedleActor
+from .models.needle import NeedleActor, NeedleFirst
 from .protocol import (
     BlobState,
     Envelope,
@@ -82,11 +82,12 @@ class Backend:
         self.load_models = load_models
         self.worker = ModelWorker()
         self.laya = LayaDecider(self.worker)
-        self.needle = NeedleActor()              # primary action selector; Laya stays for routing and near-ties
+        self.needle = NeedleActor()              # tool calls and multi-step plans (in place of Gemma's)
         self.gemma = GemmaWriter(self.worker)
         self.eyes = GemmaEyes(self.worker)
         # what writes and what sees: Gemma on this Mac unless you picked a provider (Settings › Models)
-        self.writer: GemmaWriter = self.gemma
+        # Needle makes the tool calls and plans; Gemma writes new text and sees the screen; Laya routes and clicks
+        self.writer: Any = NeedleFirst(self.gemma, self.needle)
         self.seer = self.eyes
         self.apps: AppIndex | None = None
         self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
@@ -200,8 +201,7 @@ class Backend:
             return
         await AgentLoop(self.session, self.laya, self.writer, self.apps or AppIndex(), decisions=self.decisions,
                         teacher=self.teacher, skills=self.skills, on_trained=self._trained,
-                        conversation=self.conversation, eyes=self.seer,
-                        needle=self.needle if self.needle.ready.is_set() else None).run(text, source=source)
+                        conversation=self.conversation, eyes=self.seer).run(text, source=source)
 
     async def _chat(self, session: Session, reply_to: str, payload) -> None:
         from .agent import chat
@@ -221,7 +221,7 @@ class Backend:
         from .models.providers import Provider, RemoteEyes, RemoteWriter
         w, e = Provider.of(payload.writer), Provider.of(payload.eyes)
         terms = list(payload.terms or [])
-        self.writer = RemoteWriter(w, self.gemma, terms) if w.remote else self.gemma
+        self.writer = RemoteWriter(w, self.gemma, terms) if w.remote else NeedleFirst(self.gemma, self.needle)
         self.seer = RemoteEyes(e, self.eyes) if e.remote else self.eyes
         log.info("models: writing %s, seeing %s", w.label() if w.remote else "Gemma on this Mac",
                  e.label() if e.remote else "Gemma on this Mac")

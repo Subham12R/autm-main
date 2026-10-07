@@ -1,12 +1,14 @@
 """Training and eval data for Needle, made from the Laya recipe's own sources.
 
-Needle answers "which tool, with which arguments" for a text prompt and a list of JSON-schema tools, so
-each Laya question becomes a tool call (see docs/NEEDLE.md for the mapping and what had to change):
+Needle takes Gemma's place for tool calls and multi-step plans (Laya stays primary for routing and
+clicks). It answers "which tools, in what order, with which arguments" for a text prompt and JSON-schema
+tools, so each source becomes tool calls (docs/NEEDLE.md has the mapping and what had to change):
 
-  element choice   synth element questions (synth.py)      -> click / toggle / type_into over an enum of
-                                                               the same candidate labels, in the same order;
+  plans            synth element questions (synth.py)      -> the planner's click / type_into / press_key over
+                                                               an enum of what's on screen (agent/planner.py);
                                                                the target removed -> [] (the stall signal)
-  routing          route:* yes/no groups (synth.py)         -> one no-argument tool per skill
+  routing          route:* yes/no groups (synth.py)         -> one no-argument tool per skill (eval only:
+                                                               routing stays Laya's)
   tool pick        tool phrasings (tool_data.phrasings)     -> the tool's real declaration; only tools with
                                                                no arguments (the phrasings carry none)
   tool + args      flows (flows.FLOWS)                      -> every step, in order, with its arguments
@@ -35,6 +37,8 @@ UI_TOOLS = ("click", "toggle", "type_into")
 TOGGLE_KINDS = ("checkbox", "radio", "switch")
 FIELD_KINDS = ("field", "search")
 MAX_SCREEN = 12                       # Laya's MAX_OPTIONS: the matcher's shortlist, best first
+PLAN_SCREEN = 9                       # plan rows: keeps every example under 512 tokens (CPU training cost
+                                      # grows with the longest example); the app lists up to 30
 STALL_SHARE = 0.15                    # element examples asked again without the right element -> []
 
 
@@ -85,25 +89,32 @@ def ui_call(step: str, label: str) -> dict:
     return {"name": "click", "arguments": {"element": label}}
 
 
-def element_rows(examples: Iterable[Example], rng: random.Random) -> list[dict]:
+def element_rows(examples: Iterable[Example], rng: random.Random, plan: bool = True) -> list[dict]:
+    """plan=True: the planner's question (what's left to do, over the whole screen); False: one step's."""
+    from ..agent.planner import needle_tools
     out = []
     for e in examples:
         if e.question.get("type") != "choice" or not e.group.startswith("synth:") or e.target < 0:
             continue
-        labels = [ascii_label(x) for x in e.question["criteria"][:MAX_SCREEN]]
+        labels = [ascii_label(x) for x in e.question["criteria"][:PLAN_SCREEN if plan else MAX_SCREEN]]
         if e.target >= len(labels):
             continue
         s = e.state
         app = s.get("app", "unknown")
-        row = {"query": observation(app, s.get("task", ""), s.get("step", ""), labels),
-               "tools": ui_tools(labels), "answers": [ui_call(s.get("step", ""), labels[e.target])],
-               "kind": "element", "app": app, "group": e.group}
+        step = "the steps still left" if plan else s.get("step", "")
+        tools = needle_tools if plan else ui_tools
+        call = ui_call(s.get("step", ""), labels[e.target])
+        if plan and call["name"] == "toggle":
+            call = {"name": "click", "arguments": {"element": labels[e.target]}}
+        row = {"query": observation(app, s.get("task", ""), step, labels),
+               "tools": tools(labels), "answers": [call], "kind": "plan" if plan else "element", "app": app,
+               "group": e.group}
         out.append(row)
         if len(labels) > 2 and rng.random() < STALL_SHARE:
             rest = [x for i, x in enumerate(labels) if i != e.target]
-            out.append({"query": observation(app, s.get("task", ""), s.get("step", ""), rest),
-                        "tools": ui_tools(rest), "answers": [], "kind": "element stall", "app": app,
-                        "group": e.group})
+            out.append({"query": observation(app, s.get("task", ""), step, rest),
+                        "tools": tools(rest), "answers": [], "kind": "plan stall" if plan else "element stall",
+                        "app": app, "group": e.group})
     return out
 
 
@@ -216,12 +227,28 @@ def args_rows() -> list[dict]:
 
 # MARK: build
 
+TRAIN_CHARS = 1500       # ~500 Needle tokens (4.3 chars each): the batch pads to the longest row, so one long
+                         # screen doubles every step's cost on the CPU
+
+
+def _chars(r: dict) -> int:
+    return len(r["query"]) + len(json.dumps(r["tools"], separators=(",", ":"), ensure_ascii=False)) + \
+        len(json.dumps(r["answers"], ensure_ascii=False))
+
+
+PLAN_TRAIN = 300          # plan rows kept for training: tool calls are the main job now, and CPU training is slow
+
+
 def build(train_file: Path, heldout_file: Path, seed: int = 0) -> tuple[list[dict], list[dict]]:
     rng = random.Random(seed)
     tr_ex, te_ex = split(load(train_file))
     held_apps = load(heldout_file)
-    train = element_rows(tr_ex, rng) + route_rows(tr_ex)
-    held = element_rows(te_ex, rng) + element_rows(held_apps, rng) + route_rows(te_ex) + route_rows(held_apps)
+    plans = [r for r in element_rows(tr_ex, rng) if _chars(r) <= TRAIN_CHARS]
+    rng.shuffle(plans)
+    train = plans[:PLAN_TRAIN]
+    held_plans = element_rows(te_ex, rng) + element_rows(held_apps, rng)
+    rng.shuffle(held_plans)
+    held = held_plans[:150]
     for t, h in (tool_rows(rng), flow_rows(rng)):
         train += t
         held += h

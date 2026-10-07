@@ -108,7 +108,7 @@ def test_server_switches_models_on_config():
     assert isinstance(b.writer, RemoteWriter) and b.seer is b.eyes
     cfg.writer = NS(kind=NS(value="local"), base_url=None, api_key=None, model=None, voice=None)
     b._configure(cfg)
-    assert b.writer is b.gemma
+    assert b.writer._gemma is b.gemma and b.writer.needle is b.needle     # on this Mac: Needle calls, Gemma writes
 
 
 async def test_transcribe_deletes_the_recording_and_rejects_unknown_engines():

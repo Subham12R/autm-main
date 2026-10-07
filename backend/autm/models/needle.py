@@ -143,6 +143,50 @@ class NeedleActor:
         return [list(agent.embed(t)) for t in texts]
 
 
+def _raw(declaration: dict) -> dict:
+    """An OpenAI-style declaration (what Gemma takes) as the plain schema Needle takes."""
+    f = declaration.get("function", declaration)
+    return {"name": f["name"], "description": f.get("description", ""),
+            "parameters": f.get("parameters") or {"type": "object", "properties": {}, "required": []}}
+
+
+class NeedleFirst:
+    """The writer the agent loop gets: Needle 3 makes every tool call (which tools, in what order, with
+    which arguments, and multi-step plans); Gemma keeps only what Needle can't do - writing new text
+    (messages, shell commands, answers) and looking at the screen. Laya still routes and clicks.
+
+    Anything not overridden here goes to Gemma unchanged, so callers keep using one object.
+    """
+
+    def __init__(self, gemma: Any, needle: NeedleActor):
+        self._gemma = gemma
+        self.needle = needle
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._gemma, name)
+
+    @property
+    def needle_ready(self) -> bool:
+        return self.needle.ready.is_set()
+
+    async def tool_calls(self, request: str, declarations: list[dict], context: str = "",
+                         max_tokens: int = 220) -> list[tuple[str, dict]]:
+        """Same contract as GemmaWriter.tool_calls: [(function name, arguments)], [] when nothing fits."""
+        if not self.needle_ready:
+            return await self._gemma.tool_calls(request, declarations, context, max_tokens)
+        query = request if not context else f"{request}\n\n{context}"
+        t = time.perf_counter()
+        try:
+            r = await self.needle.calls(query, [_raw(d) for d in declarations])
+        except Exception as err:                       # engine trouble: Gemma, as before
+            log.warning("needle tool calls failed (%s); asking Gemma", err)
+            return await self._gemma.tool_calls(request, declarations, context, max_tokens)
+        calls = [(c["name"], dict(c.get("arguments") or {})) for c in r.get("function_calls") or []]
+        log.info("needle tool calls in %.0fms (conf %.2f): %s", (time.perf_counter() - t) * 1000,
+                 r.get("confidence") or 0, [c[0] for c in calls])
+        return calls
+
+
 def available() -> bool:
     try:
         import needle  # noqa: F401
