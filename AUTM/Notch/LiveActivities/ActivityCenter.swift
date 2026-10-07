@@ -38,6 +38,11 @@ final class ActivityCenter {
     private(set) var vpn: (name: String, since: Date)?
     /// The Focus that's on ("Do Not Disturb", "Work"), if Autm can read it (Full Disk Access).
     private(set) var focus: String?
+
+    #if DEBUG
+    /// UI audit: a call without a meeting window.
+    func debugSetCall(_ c: (app: String, since: Date)?) { call = c }
+    #endif
     /// The banner showing right now.
     private(set) var banner: ActivityBanner?
 

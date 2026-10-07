@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Autm (no hotkeys, media-key tap, notch panel or indicator) while the real one is running.
     private static var snapshotting: Bool {
         let d = UserDefaults.standard
-        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot"].contains { d.string(forKey: $0) != nil }
+        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot", "AUTMUIAudit"].contains { d.string(forKey: $0) != nil }
     }
 
     private static var uiOnlyDemo: Bool {
@@ -220,6 +220,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 SettingsSnapshot.render(model: settingsModel, voice: voiceSettings, hub: hubSettings, to: URL(fileURLWithPath: dir))
                 NSApp.terminate(nil)
             }
+        }
+        // -AUTMUIAudit <dir>: render every notch state to PNGs for scripts/ui_audit.py, then quit
+        if let dir = UserDefaults.standard.string(forKey: "AUTMUIAudit") {
+            Task { await UIAudit.run(to: URL(fileURLWithPath: dir)) }
         }
         // -AUTMHubTab <tab>: open the notch pinned on a widget tab (UI checks)
         if let tab = UserDefaults.standard.string(forKey: "AUTMHubTab").flatMap(WidgetID.init(rawValue:)) {

@@ -162,6 +162,11 @@ nonisolated enum CodingScan {
         return activity
     }
 
+    /// At most `n` characters, with an ellipsis when cut (a hard cut reads like a rendering bug).
+    static func clip(_ s: String, _ n: Int) -> String {
+        s.count <= n ? s : String(s.prefix(n - 1)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
     private static func activity(tool: String, input: [String: Any]) -> String {
         let file = (input["file_path"] as? String ?? input["path"] as? String).map { ($0 as NSString).lastPathComponent }
         switch tool {
@@ -170,12 +175,12 @@ nonisolated enum CodingScan {
         case "Bash":
             // Claude Code says what each command is for; that reads better than the command
             if let d = (input["description"] as? String)?.trimmingCharacters(in: .whitespaces), !d.isEmpty {
-                return String(d.prefix(60))
+                return Self.clip(d, 60)
             }
             let cmd = (input["command"] as? String ?? "a command")
                 .replacingOccurrences(of: #"^cd\s+\S+\s*&&\s*"#, with: "", options: .regularExpression)
-            return "Running " + String(cmd.prefix(44))
-        case "Grep", "Glob": return "Searching for " + String((input["pattern"] as? String ?? "code").prefix(30))
+            return "Running " + Self.clip(cmd, 44)
+        case "Grep", "Glob": return "Searching for " + Self.clip(input["pattern"] as? String ?? "code", 30)
         case "WebFetch", "WebSearch": return "Looking it up on the web"
         case "Task", "Agent": return "Running a sub-agent"
         default: return tool
@@ -286,7 +291,7 @@ nonisolated enum CodingScan {
                 case ("event_msg", "task_complete"): working = false; s.activity = nil
                 case ("event_msg", "user_message"):
                     s.messages += 1
-                    if let m = p["message"] as? String { s.title = String(m.prefix(90)) }
+                    if let m = p["message"] as? String { s.title = Self.clip(m, 90) }
                 case ("event_msg", "agent_message"):
                     s.messages += 1
                 case ("event_msg", "token_count"):

@@ -36,6 +36,11 @@ final class CalendarStore {
     private(set) var todayEvents: [CalEvent] = []
     private(set) var reminders: [ReminderItem] = []
 
+    #if DEBUG
+    /// UI audit: today's events without touching the calendar.
+    func debugSet(events: [CalEvent]) { todayEvents = events }
+    #endif
+
     @ObservationIgnored private let store = EKEventStore()
     @ObservationIgnored private var observer: NSObjectProtocol?
     @ObservationIgnored private var cal: Calendar { .current }

@@ -20,7 +20,9 @@ struct ConfirmView: View {
                         .font(.system(.title3, weight: .semibold))
                         .tracking(-0.35)
                         .foregroundStyle(Theme.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(2)                       // the warning ("This can't be undone") must show
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let detail = request.detail {
                         Text(detail)
                             .font(request.risk == .terminal ? .system(.subheadline, design: .monospaced) : .system(.subheadline))
