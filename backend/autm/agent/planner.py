@@ -1,4 +1,4 @@
-"""Multi-step requests inside an app: Needle 3 plans the steps (Gemma when Needle can't run), Laya does them.
+"""Multi-step requests inside an app: Gemma plans the steps, Laya does them.
 
 "search for RG, open the chat and say hi" is more than the rule parser can split. Gemma gets the
 request and a compact list of what's on screen (as untrusted data) and writes short step phrases
@@ -60,68 +60,8 @@ def to_steps(phrases: list[str], request: str) -> list[Step]:
     return steps[:MAX_STEPS]
 
 
-NEEDLE_LISTED = 30          # enum entries per tool: keeps the schema inside Needle's context
-KEYS = ["return", "escape", "tab", "space", "down", "up", "cmd+f", "cmd+n", "cmd+l"]
-
-
-def needle_tools(labels: list[str]) -> list[dict]:
-    from ..learn.needle_data import ui_tools
-    tools = [t for t in ui_tools(labels) if t["name"] in ("click", "type_into")]
-    tools.append({"name": "press_key", "description": "Press a key on the keyboard.",
-                  "parameters": {"type": "object", "properties": {"key": {"type": "string", "enum": KEYS}},
-                                 "required": ["key"]}})
-    return tools
-
-
-def phrases_from_calls(calls: list[tuple[str, dict]]) -> list[str]:
-    """Needle's calls as the planner's step phrases ("click “New Chat”", "type “hi” into “Message”")."""
-    out = []
-    for name, a in calls:
-        m = re.match(r'^[^"]*"(.*?)"', str(a.get("element", "")))
-        label = m.group(1) if m else ""
-        if name == "click" and label:
-            out.append(f"click “{label}”")
-        elif name == "type_into" and label and a.get("text"):
-            out.append(f"type “{a['text']}” into “{label}”")
-        elif name == "press_key" and a.get("key"):
-            out.append(f"press {a['key']}")
-    return out
-
-
-async def plan_with_needle(writer, request: str, els: list[Element], app_name: str,
-                           done: list[str] | None = None) -> list[Step] | None:
-    """Needle's ordered calls over what's on screen. [] = nothing fits (a stall: replan, don't guess);
-    None = Needle isn't available, ask Gemma."""
-    from ..learn.needle_data import ascii_label, observation
-
-    if not getattr(writer, "needle_ready", False):
-        return None
-    seen, labels = set(), []
-    for e in sorted((e for e in els if e.label), key=lambda e: _ORDER.get(e.kind, 3)):
-        lab = ascii_label(e.describe())
-        if lab not in seen:
-            seen.add(lab)
-            labels.append(guard.redact(lab)[:90])
-        if len(labels) >= NEEDLE_LISTED:
-            break
-    if not labels:
-        return []
-    query = observation(app_name, request, "the steps still left", labels, "; ".join(done) if done else "nothing yet")
-    try:
-        r = await writer.needle.calls(query, needle_tools(labels))
-    except Exception as err:
-        log.warning("needle plan failed (%s); asking Gemma", err)
-        return None
-    calls = [(c["name"], dict(c.get("arguments") or {})) for c in r.get("function_calls") or []]
-    steps = to_steps(phrases_from_calls(calls), request)
-    log.info("needle plan for %r (conf %.2f): %s", request, r.get("confidence") or 0, [s.describe() for s in steps])
-    return steps
-
-
 async def plan(gemma, request: str, els: list[Element], app_name: str, done: list[str] | None = None) -> list[Step]:
     """The steps still left (empty when it's done or can't be done here)."""
-    if (steps := await plan_with_needle(gemma, request, els, app_name, done)) is not None:
-        return steps
     listing = screen_listing(els)
     so_far = "; ".join(done) if done else "nothing yet"
     user = f"App: {app_name}\nRequest: {request}\nDone so far: {so_far}\n\nOn screen:\n{prompts.screen(listing)}"

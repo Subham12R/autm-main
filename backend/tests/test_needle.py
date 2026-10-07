@@ -104,7 +104,7 @@ def test_element_rows_keep_laya_options_and_add_stalls():
                                                                     "button “Mom” in WhatsApp › List of chats",
                                                                     "button “More” in WhatsApp"]},
                 1, group="synth:WhatsApp:0")
-    rows = needle_data.element_rows([e] * 30, random.Random(0), plan=False)
+    rows = needle_data.element_rows([e] * 30, random.Random(0))
     acts = [r for r in rows if r["kind"] == "element"]
     stalls = [r for r in rows if r["kind"] == "element stall"]
     assert acts[0]["answers"] == [{"name": "click", "arguments": {"element": 'button "Mom" in WhatsApp > List of chats'}}]
@@ -125,77 +125,3 @@ def test_eval_scoring():
     assert not needle_eval.calls_ok(want, [])
     assert needle_eval.calls_ok(want, [{"name": "web_open", "arguments": {"site": "youtube.com"}}], contains=True)
     assert needle_eval.calls_ok([], [])
-
-
-# MARK: Needle in place of Gemma for tool calls and plans (Laya stays primary)
-
-from autm.agent import planner
-from autm.models.needle import NeedleFirst
-
-
-class FakeGemma:
-    loaded = True
-
-    def __init__(self):
-        self.tool_calls_asked = 0
-
-    async def tool_calls(self, request, declarations, context="", max_tokens=220):
-        self.tool_calls_asked += 1
-        return [("gemma_tool", {})]
-
-    async def compose(self, task, context=None):
-        return "written by gemma"
-
-    async def generate_json(self, skill, user, max_tokens=120):
-        return {"steps": ["click “Gemma”"]}
-
-
-class FakeNeedleEngine:
-    def __init__(self, calls, ready=True):
-        self.ready = asyncio.Event()
-        if ready:
-            self.ready.set()
-        self._calls = calls
-        self.queries: list[tuple[str, list]] = []
-
-    async def calls(self, query, tools):
-        self.queries.append((query, tools))
-        return {"function_calls": self._calls, "confidence": 0.9}
-
-
-DECL = {"type": "function", "function": {"name": "notch_start_timer", "description": "Start a timer.",
-                                         "parameters": {"type": "object", "properties": {"seconds": {"type": "integer"}},
-                                                        "required": ["seconds"]}}}
-
-
-async def test_needle_makes_the_tool_calls_and_gemma_still_writes():
-    g = FakeGemma()
-    w = NeedleFirst(g, FakeNeedleEngine([{"name": "notch_start_timer", "arguments": {"seconds": 300}}]))
-    assert await w.tool_calls("five minute timer", [DECL]) == [("notch_start_timer", {"seconds": 300})]
-    assert g.tool_calls_asked == 0
-    assert await w.compose("say hi") == "written by gemma"           # free text is Gemma's
-    assert w.needle.queries[0][1][0]["name"] == "notch_start_timer"  # plain schema, not OpenAI's wrapper
-
-
-async def test_gemma_makes_tool_calls_while_needle_cant_run():
-    g = FakeGemma()
-    w = NeedleFirst(g, FakeNeedleEngine([], ready=False))
-    assert await w.tool_calls("five minute timer", [DECL]) == [("gemma_tool", {})] and g.tool_calls_asked == 1
-
-
-async def test_needle_plans_multi_step_tasks():
-    els = [Element("f1", "field", "Message", "Conversation"), Element("b1", "button", "New Chat", "Toolbar"),
-           Element("s1", "search", "Search", "Sidebar")]
-    calls = [{"name": "click", "arguments": {"element": 'button "New Chat" in Toolbar'}},
-             {"name": "type_into", "arguments": {"element": 'field "Message" in Conversation', "text": "hi"}},
-             {"name": "press_key", "arguments": {"key": "return"}}]
-    w = NeedleFirst(FakeGemma(), FakeNeedleEngine(calls))
-    steps = await planner.plan(w, "start a new chat and say hi", els, "WhatsApp")
-    assert [s.verb for s in steps] == ["press", "type", "key"]
-    assert steps[1].text == "hi"
-
-
-async def test_an_empty_needle_plan_is_a_stall_not_gemma():
-    w = NeedleFirst(FakeGemma(), FakeNeedleEngine([]))
-    els = [Element("b1", "button", "New Chat", "Toolbar")]
-    assert await planner.plan(w, "order a pizza", els, "WhatsApp") == []

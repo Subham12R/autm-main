@@ -1,10 +1,10 @@
 """The actor: observe -> match -> decide -> act -> verify, one step at a time.
 
-Laya decides every element (the matcher's encoder term and the near-tie yes/no, decide.py). When the
-tree is thin (web views, canvases), on-screen text joins the candidates, and Gemma's eyes on a
-screenshot are the last resort. Needle can be given the per-step choice too (`needle=`; off in the
-app: Laya stays primary, Needle plans multi-step tasks in agent/planner.py); then an empty call is a
-stall: look again once, then stop with a reason, never a guess.
+Routing per step, on what the accessibility tree shows:
+  tree sufficient            -> Needle picks the element from the matcher's shortlist (models/needle.py)
+  Needle unsure (ambiguous)  -> Laya's near-tie yes/no, then you, as before (decide.py)
+  Needle stall (no call)     -> look again (OCR), re-ask once, then stop with a reason: never a guess
+  tree thin (web views, canvases) -> on-screen text, and Gemma's eyes on a screenshot as the last resort
 Gemma writes only through `TextNeed`, for words that don't exist yet. Every decision goes to the
 decision log, and its outcome follows.
 """
