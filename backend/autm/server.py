@@ -27,7 +27,6 @@ from .models.base import ModelWorker
 from .models.eyes import GemmaEyes
 from .models.gemma import GemmaWriter
 from .models.laya import LayaDecider
-from .models.needle import NeedleActor
 from .protocol import (
     BlobState,
     Envelope,
@@ -82,7 +81,6 @@ class Backend:
         self.load_models = load_models
         self.worker = ModelWorker()
         self.laya = LayaDecider(self.worker)
-        self.needle = NeedleActor()              # primary action selector; Laya stays for routing and near-ties
         self.gemma = GemmaWriter(self.worker)
         self.eyes = GemmaEyes(self.worker)
         # what writes and what sees: Gemma on this Mac unless you picked a provider (Settings › Models)
@@ -104,8 +102,6 @@ class Backend:
             await self.laya.load()
         except Exception:
             log.exception("laya failed to load")
-        if settings.load_prefs().get("needle", True):
-            await self.needle.load()             # logs and stays off if the engine can't run here
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Only `/ws?token=<token>` may upgrade; everything else gets 403."""
@@ -200,8 +196,7 @@ class Backend:
             return
         await AgentLoop(self.session, self.laya, self.writer, self.apps or AppIndex(), decisions=self.decisions,
                         teacher=self.teacher, skills=self.skills, on_trained=self._trained,
-                        conversation=self.conversation, eyes=self.seer,
-                        needle=self.needle if self.needle.ready.is_set() else None).run(text, source=source)
+                        conversation=self.conversation, eyes=self.seer).run(text, source=source)
 
     async def _chat(self, session: Session, reply_to: str, payload) -> None:
         from .agent import chat
