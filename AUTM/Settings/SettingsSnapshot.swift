@@ -28,6 +28,20 @@ enum SettingsSnapshot {
             }
         }
         UserDefaults.standard.set(saved, forKey: "AUTMSettingsPage")
+        // the robot's customizer in full (it sits below the fold on Appearance)
+        let mascot = GlassSection(title: "The mascot") { RobotPicker() }
+            .environment(\.settingsSnapshot, true)
+            .environment(\.colorScheme, .dark)
+            .padding(24)
+            .frame(width: 560)
+            .background(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        let renderer = ImageRenderer(content: mascot)
+        renderer.scale = 2
+        if let image = renderer.nsImage, let tiff = image.tiffRepresentation,
+           let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+            try? png.write(to: dir.appendingPathComponent("\(prefix)-mascot.png"))
+            names.append("\(prefix)-mascot")
+        }
         return names
     }
 }

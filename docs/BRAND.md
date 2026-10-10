@@ -13,6 +13,17 @@ pulses with Autm's own, thinking sweeps a bright arc around the rim, done pops, 
 dims. Palettes (Settings › Appearance › The orb, `AUTMAgentColor`): Nebula (the default and the brand: white core,
 blue-violet rim), Aurora, Ember, Rose, Violet, Solar, Ice, Mono. The menu-bar icon is a ring with a core.
 
+## In the app, the mascot is a robot head (since 2026-10-10)
+
+The notch, Home, Settings and onboarding draw a glossy TV-headed robot by default (`AUTM/Agents/Robot/`, a Swift
+port of [robot-heads](https://github.com/fayazara/robot-heads) by Fayaz Ahmed, MIT): a lit 3D shell, knob ears, a
+springy antenna whose light follows the state, and an LED face per state (listening shows an equaliser that follows
+the mic, speaking a mouth, thinking dots, alert red X eyes, sleep z's; wink and done are Autm's own). Settings ›
+Appearance › The mascot switches between Robot and Orb and customizes the robot: shape (rectangle, square, circle,
+hexagon), shell, trim and screen colors (presets or any color), antenna, speed (`AUTMMascot`, `AUTMRobot*`). Below
+28 pt (the closed notch) it drops the antenna's stem and keeps the knob. Autm's cursor and the Home card take the
+robot's colors. The app icon, logo and banner are still the orb.
+
 ## App icon, logo and banner
 
 <img src="brand/autm-app-icon.png" width="220" alt="Autm app icon: the orb centered on a night-blue tile"> <img src="brand/autm-logo.png" width="220" alt="Autm logo">
