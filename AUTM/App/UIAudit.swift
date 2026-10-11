@@ -206,7 +206,7 @@ enum UIAudit {
                 }
             }.padding(16).background(Color(white: 0.82))
             let host2 = NSHostingView(rootView: row)
-            host2.frame = CGRect(x: 0, y: 0, width: 90 * AgentStyle.all.count + 32, height: 100)
+            host2.frame = CGRect(x: 0, y: 0, width: 58 * AgentStyle.all.count + 32, height: 72)
             window.setContentSize(host2.frame.size)
             window.contentView = host2
             try? await Task.sleep(for: .milliseconds(500))

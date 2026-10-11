@@ -19,7 +19,7 @@ final class AgentCursor {
     private var panel: NSPanel?
     private let model = CursorModel()
     private var hide: Task<Void, Never>?
-    static let size = CGSize(width: 56, height: 56)
+    static let size = CGSize(width: 40, height: 40)
     static let glide: Double = 0.22                 // seconds to travel; the action waits for it
 
     /// Show the cursor at `point` (accessibility/top-left screen coordinates) doing `kind`. Returns once
@@ -55,7 +55,7 @@ final class AgentCursor {
     /// Top-left screen point -> the panel's bottom-left origin, with the arrow's tip on the point.
     static func origin(for point: CGPoint) -> CGPoint {
         let height = NSScreen.screens.first?.frame.height ?? 0
-        return CGPoint(x: point.x - 6, y: height - point.y - size.height + 6)
+        return CGPoint(x: point.x - 4, y: height - point.y - size.height + 4)
     }
 
     private func ensurePanel() -> NSPanel {
@@ -80,7 +80,8 @@ final class CursorModel {
     var pulse = 0
 }
 
-/// The pointer itself: an arrow in the mascot's colors, a ripple on each action, a caret while typing.
+/// The pointer itself: a small, sharp arrow in the mascot's colors with a soft glow, a quick ring on each
+/// action, and a slim caret pill while typing.
 struct AgentCursorView: View {
     let model: CursorModel
     var palette: String?                               // a fixed palette (UI audit); else the orb's
@@ -92,49 +93,47 @@ struct AgentCursorView: View {
     var body: some View {
         let style = palette.map { AgentStyle.named($0) } ?? AgentStyle.current(mascot: mascot, orb: orb, robot: robot.value)
         ZStack(alignment: .topLeading) {
-            Circle()
-                .stroke(style.rim, lineWidth: 2)
-                .frame(width: 26, height: 26)
-                .scaleEffect(ripple ? 1.6 : 0.4)
-                .opacity(ripple ? 0 : 0.9)
+            Circle()                                                   // the tap: a thin ring from the tip
+                .stroke(style.rim.opacity(0.9), lineWidth: 1.2)
+                .frame(width: 14, height: 14)
+                .scaleEffect(ripple ? 1.7 : 0.3)
+                .opacity(ripple ? 0 : 1)
                 .offset(x: -7, y: -7)
             CursorArrow()
-                .fill(LinearGradient(colors: [style.core, style.rim], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(CursorArrow().stroke(.white.opacity(0.95), lineWidth: 1.4))
-                .frame(width: 18, height: 24)
-                .shadow(color: style.deep.opacity(0.6), radius: 4, y: 2)
+                .fill(LinearGradient(colors: [style.core, style.rim, style.deep], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(CursorArrow().stroke(.white.opacity(0.9), style: StrokeStyle(lineWidth: 0.9, lineJoin: .round)))
+                .frame(width: 11, height: 15)
+                .shadow(color: style.rim.opacity(0.75), radius: 4)            // glow
+                .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)        // crisp edge on light pages
             if model.kind == .type || model.kind == .key {
-                Image(systemName: model.kind == .type ? "character.cursor.ibeam" : "keyboard")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(3)
-                    .background(Circle().fill(style.rim))
-                    .offset(x: 16, y: 20)
+                Capsule()
+                    .fill(style.rim)
+                    .overlay(Capsule().stroke(.white.opacity(0.8), lineWidth: 0.6))
+                    .frame(width: model.kind == .type ? 2.5 : 8, height: model.kind == .type ? 11 : 2.5)
+                    .shadow(color: style.rim.opacity(0.8), radius: 3)
+                    .offset(x: 13, y: 12)
                     .transition(.scale.combined(with: .opacity))
             }
         }
         .frame(width: AgentCursor.size.width, height: AgentCursor.size.height, alignment: .topLeading)
-        .padding(.leading, 6).padding(.top, 6)
+        .padding(.leading, 4).padding(.top, 4)
         .onChange(of: model.pulse) { _, _ in
             ripple = false
-            withAnimation(.easeOut(duration: 0.55)) { ripple = true }
+            withAnimation(.easeOut(duration: 0.45)) { ripple = true }
         }
-        .animation(.spring(duration: 0.25), value: model.kind == .type)
+        .animation(.spring(duration: 0.22), value: model.kind == .type)
     }
 }
 
-/// The classic arrow, a little rounder.
+/// A slim, slightly swept arrow (sharper than the system one).
 struct CursorArrow: Shape {
     func path(in r: CGRect) -> Path {
         var p = Path()
         let w = r.width, h = r.height
         p.move(to: CGPoint(x: 0, y: 0))
-        p.addLine(to: CGPoint(x: 0, y: h * 0.82))
-        p.addLine(to: CGPoint(x: w * 0.30, y: h * 0.62))
-        p.addLine(to: CGPoint(x: w * 0.52, y: h))
-        p.addLine(to: CGPoint(x: w * 0.68, y: h * 0.93))
-        p.addLine(to: CGPoint(x: w * 0.47, y: h * 0.56))
-        p.addLine(to: CGPoint(x: w, y: h * 0.56))
+        p.addLine(to: CGPoint(x: w * 0.06, y: h))
+        p.addQuadCurve(to: CGPoint(x: w * 0.42, y: h * 0.66), control: CGPoint(x: w * 0.2, y: h * 0.78))
+        p.addLine(to: CGPoint(x: w, y: h * 0.62))
         p.closeSubpath()
         return p
     }
