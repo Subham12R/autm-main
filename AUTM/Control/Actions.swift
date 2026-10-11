@@ -218,7 +218,7 @@ nonisolated enum Actions {
         }
     }
 
-    private static func key(_ combo: String) throws {
+    static func key(_ combo: String) throws {
         var flags: CGEventFlags = []
         var code: CGKeyCode?
         for part in combo.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {

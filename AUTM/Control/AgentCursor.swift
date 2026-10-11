@@ -80,15 +80,17 @@ final class CursorModel {
     var pulse = 0
 }
 
-/// The pointer itself: an arrow in the orb's colors, a ripple on each action, a caret while typing.
+/// The pointer itself: an arrow in the mascot's colors, a ripple on each action, a caret while typing.
 struct AgentCursorView: View {
     let model: CursorModel
     var palette: String?                               // a fixed palette (UI audit); else the orb's
     @AppStorage(AgentStyle.storageKey) private var orb = AgentStyle.default.name
+    @AppStorage(Mascot.storageKey) private var mascot = Mascot.robot
+    private var robot = SavedRobotLook()
     @State private var ripple = false
 
     var body: some View {
-        let style = AgentStyle.named(palette ?? orb)
+        let style = palette.map { AgentStyle.named($0) } ?? AgentStyle.current(mascot: mascot, orb: orb, robot: robot.value)
         ZStack(alignment: .topLeading) {
             Circle()
                 .stroke(style.rim, lineWidth: 2)

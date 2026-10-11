@@ -332,6 +332,8 @@ private struct CardBackdrop: View {
     let card: HomeCard
     let hub: HubModel
     @AppStorage(AgentStyle.storageKey) private var orb = AgentStyle.default.name
+    @AppStorage(Mascot.storageKey) private var mascot = Mascot.robot
+    private var robot = SavedRobotLook()
 
     var body: some View {
         ZStack {
@@ -347,7 +349,7 @@ private struct CardBackdrop: View {
                         .transition(.opacity)
                 }
             case .agent:
-                RadialGradient(colors: [AgentStyle.named(orb).rim.opacity(0.22), .clear], center: UnitPoint(x: 0.15, y: 0.2),
+                RadialGradient(colors: [AgentStyle.current(mascot: mascot, orb: orb, robot: robot.value).rim.opacity(0.22), .clear], center: UnitPoint(x: 0.15, y: 0.2),
                                startRadius: 0, endRadius: 170)
             default:
                 RadialGradient(colors: [card.tint.opacity(0.12), .clear], center: .topTrailing, startRadius: 0, endRadius: 180)

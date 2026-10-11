@@ -36,6 +36,12 @@ struct DictationPage: View {
             }
         }
 
+        GlassSection(title: "Screen", footer: "Reads the text in the window you're in (Accessibility; a screenshot only if that has too little). It stays on this Mac: replies are written by the model on this Mac. Say “reply to this”, or “write back saying I'm free Friday”, and the draft is pasted into the reply box. Autm never presses Send.") {
+            GlassRow(title: "Use what's on screen", detail: "Fixes names and terms you say; drafts replies", symbol: "rectangle.and.text.magnifyingglass") {
+                Toggle("", isOn: $s.screenAware).toggleStyle(GlassToggleStyle())
+            }
+        }
+
         GlassSection(title: "Indicator", footer: "The preview shows while this page is open.") {
             preview
             RowDivider()

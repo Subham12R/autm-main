@@ -1,9 +1,10 @@
 #if DEBUG
 import SwiftUI
 
-/// Every state side by side, plus an A -> B morph check. Open the preview in Xcode.
+/// Every state side by side, plus an A -> B morph check. Open the preview in Xcode. Without a `style` it shows
+/// the mascot chosen in Settings (the robot by default).
 struct BlobDevBoard: View {
-    var style = AgentStyle.all[0]
+    var style: AgentStyle?
 
     @State private var from: BlobState = .idle
     @State private var to: BlobState = .alert

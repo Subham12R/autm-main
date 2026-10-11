@@ -257,17 +257,49 @@ class Backend:
         await session.send("transcript", r, reply_to=reply_to)
 
     async def _polish(self, session: Session, reply_to: str, payload) -> None:
-        """Dictation cleanup with the writer you chose; the words stay yours (checked), or the plain cleanup."""
+        """Dictation cleanup with the writer you chose; the words stay yours (checked), or the plain cleanup.
+        With the screen: a spoken reply request is drafted from the visible thread (always by the local model,
+        so what's on your screen never leaves this Mac), and otherwise names on screen fix the spelling."""
         from .protocol import Transcript
-        from .voice import polish
+        from .voice import polish, screen
         t = time.perf_counter()
+        terms = list(payload.terms or [])
         try:
-            text = await polish.polish(self.writer, payload.text, list(payload.terms or []), payload.app)
-            r = Transcript(text=text, ms=round((time.perf_counter() - t) * 1000))
+            on_screen = (payload.screen or "").strip()
+            gist = screen.reply_request(payload.text) if (on_screen or payload.look) else None
+            if gist is not None:
+                if len(on_screen) < screen.MIN_SCREEN_CHARS and payload.look:
+                    on_screen = (on_screen + "\n" + await self._read_screen(session)).strip()
+                if len(on_screen) < 20:
+                    r = Transcript(text="", error="I couldn't read anything on screen to reply to",
+                                   ms=round((time.perf_counter() - t) * 1000))
+                else:
+                    text = await screen.draft(self.gemma, payload.text, gist, on_screen, payload.field,
+                                              payload.app, payload.name)
+                    r = Transcript(text=text, draft=True, ms=round((time.perf_counter() - t) * 1000),
+                                   error=None if text else "the draft came back empty")
+            else:
+                text = payload.text
+                if on_screen:
+                    text = screen.fix_spelling(text, screen.screen_terms(on_screen) + terms)
+                if not payload.spell_only:
+                    text = await polish.polish(self.writer, text, terms + screen.screen_terms(on_screen)[:30], payload.app)
+                r = Transcript(text=text, ms=round((time.perf_counter() - t) * 1000))
         except Exception as e:
             log.warning("polish failed: %s", type(e).__name__)
             r = Transcript(text=polish.tidy(payload.text), error=str(e)[:160])
         await session.send("polished", r, reply_to=reply_to)
+
+    async def _read_screen(self, session: Session) -> str:
+        """The tree had too little text: OCR the front window and let Gemma's eyes describe the thread."""
+        from .control import Control
+        from .perception import eyes
+        st = await Control(session).screen_text("window", keep_image=True)
+        if not st.path:
+            return ""
+        seen = eyes.as_text(st)
+        described = await self.seer.look(st.path, "Quote the visible message or email thread: who wrote what, in order.", seen)
+        return described or seen
 
     async def _synthesize(self, session: Session, reply_to: str, payload) -> None:
         from .models.providers import Provider

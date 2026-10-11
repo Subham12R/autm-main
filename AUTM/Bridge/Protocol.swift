@@ -602,6 +602,10 @@ nonisolated struct Transcript: Codable, Sendable, Equatable {
     var confidence: Double?
     /// the engine that produced the text
     var engine: String?
+    /// a reply written from the screen, to paste and review, never send
+    var draft: Bool?
+    /// a short thing to tell the user (e.g. the draft is on the clipboard)
+    var note: String?
 }
 
 /// Talk back with a voice that isn't Apple's.
@@ -618,12 +622,33 @@ nonisolated struct AudioClip: Codable, Sendable, Equatable {
     var error: String?
 }
 
-/// Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words
+/// Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply
 nonisolated struct Polish: Codable, Sendable, Equatable {
     var text: String
     var terms: [String]?
     /// the app it goes into, for tone
     var app: String?
+    /// visible text of the focused window (Accessibility), untrusted data
+    var screen: String?
+    /// what the focused field is, e.g. Message body
+    var field: String?
+    /// the screen text was thin: read a screenshot instead
+    var look: Bool?
+    /// the user's name, for sign-offs
+    var name: String?
+    /// only fix spellings from the screen; no cleanup by the model
+    var spellOnly: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case text
+        case terms
+        case app
+        case screen
+        case field
+        case look
+        case name
+        case spellOnly = "spell_only"
+    }
 }
 
 nonisolated struct TaskStep: Codable, Sendable, Equatable {

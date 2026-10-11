@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The agent: a living orb (Orb.metal). Without an explicit `style` it uses the palette chosen in
+/// The agent: the robot head (Robot/) or the living orb (Orb.metal), whichever Settings › Appearance
+/// picked; an explicit `style` always draws the orb in that palette. Without one the orb uses the palette chosen in
 /// Settings. Each frame: the pose for the current state, morphed from the previous state's last
 /// frame, plus idle life (breath, drift). Its highlight leans toward the mouse pointer; `level`
 /// (0...1, the mic or its own voice) makes it swell while listening or speaking.
@@ -16,8 +17,18 @@ struct BlobView: View {
     @State private var clock = Clock()
     @State private var anchor = ScreenAnchor()
     @AppStorage(AgentStyle.storageKey) private var chosen = AgentStyle.default.name
+    @AppStorage(Mascot.storageKey) private var mascot = Mascot.robot
+    @Environment(\.settingsSnapshot) private var snapshot      // ImageRenderer can't draw the AppKit anchor
 
     var body: some View {
+        if style == nil && mascot == .robot {
+            RobotHeadView(size: size, mood: RobotMood(state), paused: paused, level: level, followsPointer: followsPointer)
+        } else {
+            orb
+        }
+    }
+
+    private var orb: some View {
         // 30 fps while it moves; 12 fps once it has settled at rest, so the always-visible
         // notch orb costs little
         TimelineView(Pace(clock: clock, paused: paused)) { ctx in
@@ -37,7 +48,7 @@ struct BlobView: View {
                 .offset(x: (p.dx + f.life.driftX * 0.5) * size / 2, y: (p.dy + f.life.driftY * 0.5) * size / 2)
         }
         .frame(width: size, height: size)
-        .background { if followsPointer { AnchorView(anchor: anchor) } }
+        .background { if followsPointer && !snapshot { AnchorView(anchor: anchor) } }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -155,10 +166,18 @@ final class ScreenAnchor {
         let y = -atan2(Double(mouse.y - frame.midY), Self.reach) / (.pi / 2)
         return CGPoint(x: max(-1, min(1, x * 1.6)), y: max(-1, min(1, y * 1.6)))
     }
+
+    /// Points from `point` (in the view, y down) to the pointer, x right and y down; nil while not on screen.
+    func pointer(from point: CGPoint) -> CGPoint? {
+        guard let view, let window = view.window else { return nil }
+        let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let mouse = NSEvent.mouseLocation                      // screen coordinates, y up
+        return CGPoint(x: mouse.x - (frame.minX + point.x), y: (frame.maxY - point.y) - mouse.y)
+    }
 }
 
 /// An empty, click-through AppKit view that gives `ScreenAnchor` the orb's place on screen.
-private struct AnchorView: NSViewRepresentable {
+struct AnchorView: NSViewRepresentable {
     let anchor: ScreenAnchor
 
     func makeNSView(context: Context) -> NSView {
