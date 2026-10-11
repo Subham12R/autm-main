@@ -293,7 +293,8 @@ final class VoiceController {
         let heard = DictionaryStore.shared.correct(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         defer { resetDictation() }
         guard !tooShort, !heard.isEmpty else {
-            FileLog.write("dictation", "nothing heard")
+            FileLog.write("dictation", "nothing heard after \(String(format: "%.1f", seconds))s")
+            if seconds < 2 { showHint("Keep holding the dictation key while you talk") }
             return
         }
         var text = heard
@@ -301,7 +302,12 @@ final class VoiceController {
         var ctx: ScreenContext?
         if let read = screenRead { ctx = await read.value }
         screenRead = nil
+        if s.screenAware {
+            FileLog.write("dictation", ctx.map { "screen: \($0.app ?? "?") field=\($0.field ?? "-") text_box=\($0.fieldIsText) one_line=\($0.fieldIsSingleLine) \($0.text.count) chars" }
+                          ?? "screen: not read (Accessibility off, or Autm itself in front)")
+        }
         if let ctx, let screenPolish, let r = await screenPolish(heard, ctx, s.mindCleanup) {
+            FileLog.write("dictation", r.draft == true ? "reply request: drafting from the screen" : "plain dictation (not a reply request)")
             if r.draft == true {
                 guard !r.text.isEmpty else {
                     showHint(r.error ?? "Couldn't draft a reply")

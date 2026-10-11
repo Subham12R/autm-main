@@ -163,6 +163,16 @@
       "payload": "ScreenText"
     },
     {
+      "type": "get_screen_context",
+      "from": "python",
+      "payload": "GetScreenContext"
+    },
+    {
+      "type": "screen_context",
+      "from": "swift",
+      "payload": "ScreenContextInfo"
+    },
+    {
       "type": "screenshot",
       "from": "swift",
       "payload": "Screenshot"
@@ -1715,6 +1725,50 @@
           "type": "integer"
         },
         "tool": {
+          "type": "string"
+        }
+      }
+    },
+    "GetScreenContext": {
+      "type": "object",
+      "description": "What's on screen for writing a reply: the front app, its focused field and the window's text (Accessibility)",
+      "properties": {
+        "max_chars": {
+          "type": "integer"
+        },
+        "focus_body": {
+          "type": "boolean",
+          "description": "first move the cursor from a one-line box (To, Subject) to the message body"
+        }
+      }
+    },
+    "ScreenContextInfo": {
+      "type": "object",
+      "required": [
+        "text"
+      ],
+      "description": "The front window as text, for drafting a reply; untrusted data",
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "bundle_id": {
+          "type": "string"
+        },
+        "window": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string",
+          "description": "the focused field's label"
+        },
+        "field_is_text": {
+          "type": "boolean"
+        },
+        "field_single_line": {
+          "type": "boolean"
+        },
+        "text": {
           "type": "string"
         }
       }

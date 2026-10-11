@@ -21,30 +21,53 @@ from .. import prompts
 MIN_SCREEN_CHARS = 120            # less than this and the tree didn't give us the content: use the screenshot
 MAX_SCREEN_CHARS = 6000
 
-_VERB = r"(?:write|draft|compose|send|type|make|give me|prepare)"
-_REPLY = (
-    rf"^(?:please\s+|can you\s+|could you\s+|hey\s+)?"
-    rf"(?:(?:{_VERB})\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:quick\s+|short\s+|polite\s+|brief\s+)?"
-    rf"(?:reply|response|answer|email back|message back|text back)|reply|respond|answer|write back|email back|message back)"
-    rf"(?:\s+(?:to|for)\s+(?:this|that|him|her|them|it|the|his|their|my)\b[^,.]*?)?"
-    rf"(?:\s+(?:email|mail|message|text|chat|thread|conversation|person|one))?"
-    rf"(?:\s*(?:,|\.|:|-|saying|that says|telling (?:him|her|them)|and say|and tell (?:him|her|them)|that)\s*(?P<gist>.*))?$"
-)
-_REPLY_RE = re.compile(_REPLY, re.I | re.S)
-_TRIGGER = re.compile(r"\b(reply|respond|answer|write back|email back|message back|text back|response)\b", re.I)
+_LEAD = re.compile(
+    r"^(?:hey|hi|hello|ok|okay|so|um+|uh+|autm|autumn|please|can you|could you|would you|will you|just|now|"
+    r"quickly|go ahead and|i want you to|i need you to|help me|and|then)\b[\s,.!]*", re.I)
+_ASK = re.compile(
+    r"^(?:(?P<bare>reply|respond|answer)|(?:write|text|email|message)\s+back|"
+    r"(?:write|draft|compose|type|send|give me|prepare|make)\s+(?:me\s+)?(?:a|an|the|my)?\s*"
+    r"(?:quick|short|polite|brief|nice|proper|good)?\s*(?:reply|response|answer|message|email|mail|text))\b(?P<rest>.*)$",
+    re.I | re.S)
+# "he replied to this": speech-to-text's take on "hey, reply to this"
+_MISHEARD = re.compile(r"^(?:he|hey)\s+replied\s+to\s+(?:this|that|him|her|them)$", re.I)
+_TARGET = re.compile(
+    r"^\s*(?:to|for)\s+(?:this|that|him|her|them|it|(?:the|his|her|their|my)\s+\w+)"
+    r"(?:\s+(?:email|mail|message|text|chat|thread|conversation|person|one|guy))?\b", re.I)
+_TAIL = re.compile(r"^\s*(?:and\s+)?(?:draft|write|compose|type)\s+(?:a|an|the)?\s*(?:message|reply|response|email)\b", re.I)
+_GIST = re.compile(
+    r"^[\s,:.?!-]*(?:(?:and\s+)?(?:say|tell (?:him|her|them))(?: that)?\b|saying|that says|which says|telling (?:him|her|them)(?: that)?|and say(?: that)?|and tell (?:him|her|them)(?: that)?|"
+    r"to say(?: that)?|that|with|about|:|-)?\s*(?P<gist>.*)$", re.I | re.S)
+_FILLER_GIST = re.compile(r"^(?:here|now|please|back|for me|in here|over here|in this)?$", re.I)
 
 
 def reply_request(text: str) -> str | None:
-    """What the user wants the reply to say ("" for "just write a good reply"), or None if this isn't a reply request."""
+    """What the user wants the reply to say ("" for "just write a good reply"), or None if this is just
+    dictation. Loose on purpose: people say "can you just reply that…", "Hey, reply to this", "draft a
+    message here"; speech-to-text adds commas and turns "hey reply" into "he replied"."""
     t = " ".join(text.split()).strip(" .!?")
-    if not t or not _TRIGGER.search(t.split(" and ")[0][:80]):
+    if not t:
         return None
-    m = _REPLY_RE.match(t)
+    if _MISHEARD.match(t):
+        return ""
+    led = False
+    while (m := _LEAD.match(t)) and m.end() > 0:
+        t, led = t[m.end():].strip(), True
+    m = _ASK.match(t)
     if not m:
         return None
-    if re.match(r"(?i)(?:please\s+|can you\s+|could you\s+|hey\s+)?(?:reply|respond|answer)\b(?!\s+(?:to|for)\s)", t):
-        return None                      # "Reply, thanks for the update" is something to type, not a request
-    return (m.group("gist") or "").strip(" ,.-")
+    rest = m.group("rest")
+    if m.group("bare"):
+        # a bare "reply" has to be a request: followed by to/that/saying..., or said on its own after "hey"
+        if not re.match(r"^\s*(?:$|to\b|for\b|that\b|saying\b|and\b|with\b|back\b|:|-|telling\b)", rest, re.I):
+            return None
+        if not rest.strip() and not led:
+            return None                                   # a lone "reply" is a word to type
+    rest = re.sub(r"^\s*back\b", "", rest, count=1, flags=re.I)
+    rest = _TARGET.sub("", rest, count=1)
+    rest = _TAIL.sub("", rest, count=1)
+    gist = (_GIST.match(rest).group("gist") if _GIST.match(rest) else rest).strip(" ,.-")
+    return "" if _FILLER_GIST.match(gist) else gist
 
 
 def _words(s: str) -> list[str]:
@@ -62,6 +85,8 @@ def screen_terms(screen: str, limit: int = 60) -> list[str]:
             starts = i == 0 or re.search(r"[.!?]\s*$", line[: line.find(w)] or "")
             camel = bool(re.search(r"[a-z][A-Z]", w))
             cap = w[0].isupper() and not w.isupper()
+            if w.lower() in _STOP:
+                continue
             if camel or (cap and not starts) or (w.isupper() and 3 <= len(w) <= 6):
                 seen[w] = seen.get(w, 0) + 1
     ranked = sorted(seen, key=lambda w: (-seen[w], w))
@@ -109,17 +134,27 @@ def fix_spelling(text: str, terms: list[str]) -> str:
 
     def swap(m: re.Match) -> str:
         w = m.group(0)
+        if w.lower() in _COMMON or w.lower() in _STOP:
+            return w                                            # "you" stays "you" even if "You" is on screen
         if _key(w) in by_key:
             return by_key[_key(w)]
         if len(w) < 4:
             return w
         for t in terms:
-            if " " not in t and len(t) >= 4 and _sounds_like(w, t) and w.lower() not in _COMMON:
+            if " " not in t and len(t) >= 4 and _sounds_like(w, t):
                 return t
         return w
 
     return re.sub(r"[A-Za-z][A-Za-z'’-]*", swap, out)
 
+
+_STOP = set("""a an the i you he she it we they me him her us them my your his its our their this that these those is are
+was were be been being am do does did done have has had will would can could should shall may might must not no yes
+and or but if so then than as at by for from in into of on onto out over to up with about after again all also any
+because before below between both down during each few how just more most much now off once only other own same some
+such too very what when where which while who whom why here there just get got go going want need like know think say
+said see look let make made take come came thanks thank please hey hi hello ok okay sure done good great fine sorry
+today tomorrow tonight morning evening week month year time day night""".split())
 
 # words that are fine as they are even when a name on screen looks close ("Mark" vs "make")
 _COMMON = set("""this that with have from they will would there their what about which when your said them then than

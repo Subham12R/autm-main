@@ -547,6 +547,23 @@ class MemoryItem(Model):
     tool: str | None = None
 
 
+class GetScreenContext(Model):
+    """What's on screen for writing a reply: the front app, its focused field and the window's text (Accessibility)"""
+    max_chars: int | None = None
+    focus_body: bool | None = None  # first move the cursor from a one-line box (To, Subject) to the message body
+
+
+class ScreenContextInfo(Model):
+    """The front window as text, for drafting a reply; untrusted data"""
+    app: str | None = None
+    bundle_id: str | None = None
+    window: str | None = None
+    field: str | None = None  # the focused field's label
+    field_is_text: bool | None = None
+    field_single_line: bool | None = None
+    text: str
+
+
 class Envelope(Model):
     """Wire envelope: {v, id, reply_to, type, ts, payload}."""
     v: int = PROTOCOL_VERSION
@@ -582,6 +599,8 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "voice_state": VoiceStatus,
     "tree": Tree,
     "screen_text": ScreenText,
+    "get_screen_context": GetScreenContext,
+    "screen_context": ScreenContextInfo,
     "screenshot": Screenshot,
     "act_result": ActResult,
     "permission_status": Permissions,
@@ -604,8 +623,8 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "polished": Transcript,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'task_steps', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error', 'polished'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error', 'polish'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'task_steps', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'get_screen_context', 'provider_result', 'transcript', 'audio_clip', 'error', 'polished'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screen_context', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error', 'polish'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:

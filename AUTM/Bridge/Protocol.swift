@@ -693,6 +693,40 @@ nonisolated struct MemoryItem: Codable, Sendable, Equatable {
     var tool: String?
 }
 
+/// What's on screen for writing a reply: the front app, its focused field and the window's text (Accessibility)
+nonisolated struct GetScreenContext: Codable, Sendable, Equatable {
+    var maxChars: Int?
+    /// first move the cursor from a one-line box (To, Subject) to the message body
+    var focusBody: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case maxChars = "max_chars"
+        case focusBody = "focus_body"
+    }
+}
+
+/// The front window as text, for drafting a reply; untrusted data
+nonisolated struct ScreenContextInfo: Codable, Sendable, Equatable {
+    var app: String?
+    var bundleId: String?
+    var window: String?
+    /// the focused field's label
+    var field: String?
+    var fieldIsText: Bool?
+    var fieldSingleLine: Bool?
+    var text: String
+
+    enum CodingKeys: String, CodingKey {
+        case app
+        case bundleId = "bundle_id"
+        case window
+        case field
+        case fieldIsText = "field_is_text"
+        case fieldSingleLine = "field_single_line"
+        case text
+    }
+}
+
 /// Every message, keyed by its wire `type`. Unknown types decode to `.unknown`.
 nonisolated enum Message: Sendable, Equatable {
     case helloAck(HelloAck)
@@ -719,6 +753,8 @@ nonisolated enum Message: Sendable, Equatable {
     case voiceState(VoiceStatus)
     case tree(Tree)
     case screenText(ScreenText)
+    case getScreenContext(GetScreenContext)
+    case screenContext(ScreenContextInfo)
     case screenshot(Screenshot)
     case actResult(ActResult)
     case permissionStatus(Permissions)
@@ -767,6 +803,8 @@ nonisolated enum Message: Sendable, Equatable {
         case .voiceState: "voice_state"
         case .tree: "tree"
         case .screenText: "screen_text"
+        case .getScreenContext: "get_screen_context"
+        case .screenContext: "screen_context"
         case .screenshot: "screenshot"
         case .actResult: "act_result"
         case .permissionStatus: "permission_status"
@@ -848,6 +886,8 @@ nonisolated struct Envelope: Codable, Sendable {
         case "voice_state": message = .voiceState(try c.decode(VoiceStatus.self, forKey: .payload))
         case "tree": message = .tree(try c.decode(Tree.self, forKey: .payload))
         case "screen_text": message = .screenText(try c.decode(ScreenText.self, forKey: .payload))
+        case "get_screen_context": message = .getScreenContext(try c.decode(GetScreenContext.self, forKey: .payload))
+        case "screen_context": message = .screenContext(try c.decode(ScreenContextInfo.self, forKey: .payload))
         case "screenshot": message = .screenshot(try c.decode(Screenshot.self, forKey: .payload))
         case "act_result": message = .actResult(try c.decode(ActResult.self, forKey: .payload))
         case "permission_status": message = .permissionStatus(try c.decode(Permissions.self, forKey: .payload))
@@ -904,6 +944,8 @@ nonisolated struct Envelope: Codable, Sendable {
         case .voiceState(let payload): try c.encode(payload, forKey: .payload)
         case .tree(let payload): try c.encode(payload, forKey: .payload)
         case .screenText(let payload): try c.encode(payload, forKey: .payload)
+        case .getScreenContext(let payload): try c.encode(payload, forKey: .payload)
+        case .screenContext(let payload): try c.encode(payload, forKey: .payload)
         case .screenshot(let payload): try c.encode(payload, forKey: .payload)
         case .actResult(let payload): try c.encode(payload, forKey: .payload)
         case .permissionStatus(let payload): try c.encode(payload, forKey: .payload)

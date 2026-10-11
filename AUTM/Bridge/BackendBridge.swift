@@ -219,7 +219,7 @@ final class BackendBridge {
             args.removeValue(forKey: "confirmed")          // Python can't approve its own actions
             perform(.act(Act(action: act.action, args: args)), replyTo: env.id)
 
-        case .getTree, .getScreenshot, .getScreenText:
+        case .getTree, .getScreenshot, .getScreenText, .getScreenContext:
             perform(env.message, replyTo: env.id)
 
         case .recordStart:
@@ -231,7 +231,7 @@ final class BackendBridge {
 
         case .settingsInfo(let info):
             onSettingsInfo?(info)
-        case .providerResult, .transcript, .audioClip, .polished:
+        case .providerResult, .transcript, .audioClip, .polished, .screenContext:
             break                                          // a reply that came after request(_:) gave up
 
         case .widget(let w):

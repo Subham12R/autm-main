@@ -36,6 +36,7 @@ from ..memory import Advice
 from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
 from .screen import screen_question
+from ..voice import screen as screen_reply
 from .apps import notch
 from ..tools import registry as tool_registry
 from ..tools import select as tool_select
@@ -47,7 +48,7 @@ from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
 
-GEMMA_SKILLS = {"compose_text", "terminal", "teach", "bulk"}
+GEMMA_SKILLS = {"compose_text", "terminal", "teach", "bulk", "screen_reply"}
 TERMINAL_APPS = {"com.mitchellh.ghostty": "Ghostty", "com.googlecode.iterm2": "iTerm", "dev.warp.Warp-Stable": "Warp",
                  "com.apple.Terminal": "Terminal"}     # preference order when you just say "the terminal"
 NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
@@ -91,7 +92,7 @@ def _verb_conflict(task: str, action: Tool | Intent) -> str | None:
     offered = set(re.findall(r"[a-z]+", f"{key} {action.description}".lower()))
     missing = said - offered
     return min(missing) if said and missing == said else None   # form_fill, ui_action and workflows make no Gemma calls
-SKILL_P = 0.70          # Laya yes/no needed to run a taught skill whose trigger wasn't said verbatim
+SKILL_P = 0.80          # Laya yes/no needed to run a taught skill whose trigger wasn't said verbatim
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 
 FRIENDLY = {
@@ -111,6 +112,23 @@ WHOLE_FLOW_TOOLS = {"sheets.create", "sheets.fill", "docs.write", "gmail.draft",
                     "media.new_playlist", "prompter.write", "youtube.search"}
 
 # a long voice request that asks something of Autm ("so maybe you can remove the event…") is a request
+_STOPWORDS = frozenset("""a an the to my me i you it this that these those here there of in on for with and or
+please can could would will just now some something it's is are be do get go make put add open find set""".split())
+
+
+def _content_words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z][a-z']+", re.sub(r"\{\w+\}", " ", text.lower())) if w not in _STOPWORDS]
+
+
+def _full_name() -> str | None:
+    """Your name for an email sign-off (the Mac account's full name)."""
+    try:
+        import pwd
+        return (pwd.getpwuid(os.getuid()).pw_gecos or "").split(",")[0] or None
+    except Exception:
+        return None
+
+
 _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i want you to|i need you to|for me|"
                         r"maybe you can|you can|help me|let'?s)\b|^(?:(?:in|on) (?:the |my )?[\w ]{1,25}?,?\s+)?(?:write|open|turn|set|add|remove|delete|play|"
                         r"show|find|start|stop|move|make|create|search|send|message|close|put|take)\b", re.I)
@@ -188,7 +206,7 @@ class AgentLoop:
         prefetch = asyncio.create_task(self._tree("frontmost"))       # observe while we route
         ok, summary = False, "Something went wrong"
         try:
-            if source == "voice" and not await self._sounds_like_a_request():
+            if source == "voice" and screen_reply.reply_request(text) is None and not await self._sounds_like_a_request():
                 raise AgentFailure("That sounded like conversation, so I left it")
             with self.t.stage("route"):
                 skill, args = await self._route(prefetch)
@@ -251,6 +269,10 @@ class AgentLoop:
             return "routine", {"trigger": r[0], "steps": r[1]}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
+        # "reply to this", "write back saying …", "draft a message here": written from the screen, pasted where
+        # the cursor is. Before every guesser, so it never becomes a button hunt or someone's taught skill.
+        if (gist := screen_reply.reply_request(self.trace.get("said") or self.task)) is not None:
+            return "screen_reply", {"gist": gist}
         if pick := self._shortcut():                        # worked the same way several times before
             return "tool", self._tool_args(pick)
         if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
@@ -276,7 +298,7 @@ class AgentLoop:
         if pick := self._usable(await self._adapter_for(prefetch)):   # the app's own scripting beats clicking
             return "tool", self._tool_args(pick)
         tools = [t for t in LAYA_TOOLS if t.name not in self.advice.avoid_tools]
-        if pick := await tool_select.by_laya(self.laya, self.task, tools, gemma=self.gemma):   # said differently
+        if pick := self._usable(await tool_select.by_laya(self.laya, self.task, tools, gemma=self.gemma)):   # said differently
             return "tool", self._tool_args(pick)
         if wf := await self._taught_skill_for():             # said differently than the trigger
             return "workflow", {"workflow": wf, "params": {}}
@@ -306,7 +328,11 @@ class AgentLoop:
         return a
 
     def _usable(self, pick: tool_select.Pick | None) -> tool_select.Pick | None:
-        """A tool that failed for this request before (memory's reflection) isn't picked again."""
+        """A tool that failed for this request before (memory's reflection) isn't picked again. Gmail tools
+        only when you said Gmail or email (a "draft a message" in Discord isn't a Gmail draft)."""
+        if pick is not None and pick.tool.name.startswith("gmail.") and not re.search(r"\b(?:g?mail|e-?mails?|inbox)\b", self.task, re.I):
+            log.info("not %s: the request doesn't mention Gmail or email", pick.tool.name)
+            return None
         if pick is not None and pick.tool.name in self.advice.avoid_tools:
             log.info("memory: not %s again for %r", pick.tool.name, self.task)
             self.trace.setdefault("avoided", []).append(pick.tool.name)
@@ -585,6 +611,12 @@ class AgentLoop:
         skills = self.skills.all()
         if not skills or not self.laya.ready.is_set() or not hasattr(self.laya, "yes_no"):
             return None
+        # a skill only runs when the request shares a real word with it ("draft a message here" once ran
+        # "Add to Amazon cart" in Discord at 0.90): Laya's yes/no alone isn't enough
+        said = set(_content_words(self.task))
+        skills = [wf for wf in skills if said & set(_content_words(" ".join([wf.name, *wf.triggers])))]
+        if not skills:
+            return None
         probs = await self.laya.yes_no({"request": self.task}, [
             prompts.laya_runs_skill(wf.name, wf.description) for wf in skills])
         best = max(range(len(skills)), key=lambda i: probs[i])
@@ -658,6 +690,48 @@ class AgentLoop:
             await self.control.type_text(text, app=await self._front_app(_prefetch))
         return f"Typed “{text[:40]}”"
 
+    async def _do_screen_reply(self, args: dict, prefetch) -> str:
+        """Read the window (Accessibility, OCR when that's thin), have Gemma on this Mac write the reply, paste it
+        into the focused box. Never clicks, never presses Return, never sends: you review and send."""
+        await self._progress("Reading the conversation")
+        try:
+            ctx = await self.control.screen_context()
+        except ControlError as e:
+            log.info("screen reply: no screen context (%s)", e.code)
+            ctx = None
+        if ctx is not None and ctx.bundle_id == "com.apple.mail" and not ctx.field_is_text:
+            await self.control.key("cmd+r", app="com.apple.mail")          # Mail's own Reply opens the box
+            await asyncio.sleep(1.4)
+            ctx = await self.control.screen_context()
+        if ctx is not None and ctx.field_single_line:
+            ctx = await self.control.screen_context(focus_body=True)        # Mail's To field -> the body
+        text = (ctx.text if ctx else "").strip()
+        if len(text) < screen_reply.MIN_SCREEN_CHARS:
+            with self.t.stage("look"):
+                try:
+                    st = await self.control.screen_text("window")
+                    text = (text + "\n" + eyes.as_text(st)).strip()
+                except ControlError:
+                    pass
+        log.info("screen reply: app=%s field=%r text_field=%s one_line=%s screen=%d chars gist=%s",
+                 ctx.app if ctx else None, ctx.field if ctx else None, ctx.field_is_text if ctx else None,
+                 ctx.field_single_line if ctx else None, len(text), bool(args.get("gist")))
+        if len(text) < 20:
+            raise AgentFailure("I couldn't read anything on screen to reply to")
+        if ctx is None or not ctx.field_is_text or ctx.field_single_line:
+            raise AgentFailure("Click in the reply box, then ask me again")
+        await self._progress("Writing the reply")
+        with self.t.stage("gemma_reply"):
+            draft = await screen_reply.draft(self.gemma, self.task, args.get("gist") or "", text, ctx.field, ctx.app,
+                                             os.environ.get("AUTM_USER_NAME") or _full_name())
+        if not draft.strip():
+            raise AgentFailure("I couldn't come up with a reply")
+        if not screen_reply.is_email(ctx.app, text):
+            draft = " ".join(draft.split())                                 # a chat reply is one message
+        with self.t.stage("type"):
+            await self.control.paste(draft, app=ctx.bundle_id)
+        return "Drafted a reply. Check it, then send it yourself"
+
     async def _do_compose_text(self, _args: dict, prefetch) -> str:
         steps = intents.parse(self.task).steps
         if any(st.verb != "type" for st in steps):
@@ -689,12 +763,15 @@ class AgentLoop:
         # ending processes only when you said to: "mute the browser" once became `killall -9 Safari`
         if re.search(r"\b(?:killall|pkill|kill)\b", cmd) and not re.search(r"\b(?:kill|quit|close|stop|end|force)\b", self.task, re.I):
             raise AgentFailure("That would have closed an app, which isn't what you asked, so I didn't run it")
+        # "remove Chrome from my Dock" became `defaults delete com.google.Chrome`: a Dock request must touch the Dock
+        if re.search(r"\bdock\b", self.task, re.I) and re.search(r"\bdefaults\b", cmd) and "com.apple.dock" not in cmd:
+            raise AgentFailure("That command would change the app's own settings, not the Dock, so I didn't run it")
         check = policy.check_command(cmd)
         log.info("command %r -> %s (%s)", cmd, check.verdict, check.reason)
         if check.verdict is Verdict.BLOCK:
             raise AgentFailure(f"I won't run that: it {check.reason}")
         if check.verdict is Verdict.CONFIRM:
-            if not await self._confirm("Run this command?", cmd, ConfirmRisk.TERMINAL):
+            if not await self._confirm("Run this command?", f"{cmd}  ({check.reason})", ConfirmRisk.TERMINAL):
                 raise AgentFailure("Okay, I didn't run it")
         if visible:
             return await self._run_visibly(cmd, *visible)

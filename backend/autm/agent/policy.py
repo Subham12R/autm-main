@@ -87,6 +87,13 @@ def check_command(cmd: str) -> CommandCheck:
     for pattern, reason in BLOCK_PATTERNS:
         if re.search(pattern, cmd):
             return CommandCheck(Verdict.BLOCK, reason)
+    # say plainly what these do: "defaults delete com.google.Chrome" was approved as "Remove Chrome from my Dock"
+    if m := re.search(r"\bdefaults\s+delete\s+(\S+)\s*$", cmd):
+        return CommandCheck(Verdict.CONFIRM, f"erases every setting of {m.group(1)}")
+    if re.search(r"\bdefaults\s+(delete|write|import|rename)\b", cmd):
+        return CommandCheck(Verdict.CONFIRM, "changes an app's settings")
+    if re.search(r"\bkillall\s+(-\w+\s+)*(Dock|Finder|SystemUIServer|WindowServer|loginwindow)\b", cmd):
+        return CommandCheck(Verdict.CONFIRM, "restarts part of macOS")
     if "`" in cmd or "$(" in cmd or "<(" in cmd or ">(" in cmd:
         return CommandCheck(Verdict.CONFIRM, "runs a nested command")
     if "\n" in cmd or "\r" in cmd:

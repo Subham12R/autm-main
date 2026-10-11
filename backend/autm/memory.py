@@ -74,6 +74,30 @@ class Advice:
     recalled: list[Episode] = field(default_factory=list)
 
 
+# a tool that "ran" but said it didn't do the job is a failure, not a success to repeat
+_FAILED = re.compile(r"\b(?:didn't|did not|couldn't|could not|can't|failed|no such file|not found|isn't there|"
+                     r"I don't see|try double-clicking|try again|nothing happened)\b", re.I)
+# not worth remembering at all: we didn't understand (often misheard speech) or you stopped it
+_NOISE = re.compile(r"not sure what you mean|sounded like conversation|try saying|^stopped$|^okay, I (?:stopped|left)|"
+                    r"inappropriate language", re.I)
+_STOP = frozenset("""a an the to my me i you it this that these those here there of in on for with and or please can
+could would will just now some it's is are be do get go""".split())
+
+
+def _words(task: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z][a-z']+", task.lower()) if w not in _STOP}
+
+
+def overlap(a: str, b: str) -> float:
+    """Share of content words two requests have in common (Jaccard)."""
+    wa, wb = _words(a), _words(b)
+    return len(wa & wb) / len(wa | wb) if wa and wb else 0.0
+
+
+SAME_WORDS = 0.5            # recall also needs this much word overlap: Laya's vectors put 37% of unrelated
+                            # requests within NEAR ("reply to this" ~ "hide all the windows" 0.05)
+
+
 def norm(task: str) -> str:
     return re.sub(r"[^\w\s]", "", task.lower()).strip()
 
@@ -146,7 +170,8 @@ class Memory:
             rows = self.db.execute(
                 "select e.*, v.distance from vectors v join episodes e on e.id = v.rowid "
                 "where v.embedding match ? and k = ? order by v.distance", (vec, k)).fetchall()
-        out = [self._row(r[:-1], r[-1]) for r in rows if r[-1] <= near]
+        out = [e for e in (self._row(r[:-1], r[-1]) for r in rows if r[-1] <= near)
+               if norm(e.task) == norm(task) or overlap(e.task, task) >= SAME_WORDS]
         now = time.time()
         return sorted(out, key=lambda e: (e.distance, -e.weight(now)))
 
@@ -160,6 +185,11 @@ class Memory:
         a.recalled = eps
         for e in eps:
             if e.kind == "reflection":
+                # a failure steers only the same request: one "reply to this" failing mustn't ban compose for
+                # "summarise my emails"; a similar request just gets the note
+                if norm(e.task) != norm(task):
+                    a.notes.append(f"Last time, for “{e.task[:40]}”: {e.cause}")
+                    continue
                 if e.tool:
                     a.avoid_tools.add(e.tool)
                 if e.route and not e.tool:
@@ -180,6 +210,11 @@ class Memory:
         PROMOTE identical successes. A step you said no to isn't the agent's failure: no reflection."""
         if not task.strip():
             return
+        if _NOISE.search(summary or ""):
+            log.info("memory: not kept (%s)", (summary or "")[:40])
+            return
+        if ok and _FAILED.search(summary or ""):
+            ok = False                                      # "Found it, but Spotify didn't start it"
         async with self._lock:
             vec = await self._vector(task)
             n = norm(task)
@@ -201,8 +236,12 @@ class Memory:
                     self._add("shortcut", task, vec, route=route, tool=tool, args=args, ok=True,
                               summary=f"worked {count} times via {tool or route}")
                     log.info("memory: %r is now a shortcut to %s", task, tool or route)
-            elif not denied:
-                fix = f"don't use {tool}; try another way" if tool else f"don't route it to {route}; try another way"
+            elif not denied and not self.db.execute(
+                    "select 1 from episodes where kind='reflection' and norm=? and route=? and tool=?",
+                    (n, route, tool)).fetchone():
+                # says what actually went wrong; it only steers this same request (see `advice`)
+                way = tool or route
+                fix = f"{way} failed for this ({summary or 'no reason given'}); try a different way"
                 self._add("reflection", task, vec, route=route, tool=tool, ok=False, cause=summary or "it failed",
                           fix=fix)
                 log.info("memory: reflection for %r: %s", task, fix)

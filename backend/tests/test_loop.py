@@ -70,6 +70,15 @@ class FakeControl:
         self.calls.append(("click", node_id))
     async def scroll(self, **kw): self.calls.append(("scroll", kw))
 
+    screen = None                    # a ScreenContextInfo for "reply to this"
+
+    async def screen_context(self, max_chars=6000, focus_body=False):
+        self.calls.append(("screen_context", focus_body))
+        return self.screen
+
+    async def paste(self, text, app=None):
+        self.calls.append(("paste", text))
+
 
 class FakeLaya:
     def __init__(self, route="ui_action", conf=0.9, yes=None):
@@ -102,6 +111,12 @@ class FakeGemma:
     async def compose(self, task, context=None):
         self.calls.append("compose")
         return self.text
+
+    async def generate(self, skill, user, max_tokens=0):
+        self.calls.append(skill)
+        class G: pass
+        g = G(); g.text = self.text
+        return g
 
     async def answer(self, q, out):
         self.calls.append("answer")
@@ -308,11 +323,26 @@ async def test_form_fill_uses_no_gemma():
     assert ("click", "f4") not in c.calls                         # never the password
 
 
-async def test_write_a_reply_clicks_reply_then_gemma_writes_only_the_text():
-    body = el("body", "AXTextArea", "Message body", "Compose", focused=True)
+async def test_write_a_reply_reads_the_screen_and_pastes_without_clicking():
+    from autm.protocol import ScreenContextInfo
     s, g = FakeSession(), FakeGemma(text="I'll be about 10 minutes late.")
-    c = FakeControl([mail(), mail(), mail(extra=[body]), mail(extra=[body])])
+    c = FakeControl([mail()])
+    c.screen = ScreenContextInfo(app="Slack", bundle_id="com.tinyspeck.slackmacgap", field="Message #team",
+                                 field_is_text=True, field_single_line=False,
+                                 text="Priya: are you joining the standup? we're starting in 5\n" * 4)
     await loop(s, FakeLaya(route="compose_text"), g, c).run("write a reply saying I'll be late")
-    assert [x for k, x in c.calls if k == "click"] == ["tb1", "body"]
-    assert ("type", "I'll be about 10 minutes late.") in c.calls
-    assert g.calls == ["compose"] and s.finished().ok
+    assert not [x for k, x in c.calls if k in ("click", "key", "type")]      # no button hunt, no Return
+    assert ("paste", "I'll be about 10 minutes late.") in c.calls
+    assert g.calls == ["reply"] and s.finished().ok
+
+
+async def test_a_reply_with_no_text_box_asks_you_to_click_one():
+    from autm.protocol import ScreenContextInfo
+    s, g = FakeSession(), FakeGemma()
+    c = FakeControl([mail()])
+    c.screen = ScreenContextInfo(app="Discord", bundle_id="com.hnc.Discord", field="Seek slider", field_is_text=False,
+                                 text="devesh: are we still on for saturday?\n" * 5)
+    await loop(s, FakeLaya(route="compose_text"), g, c).run("Hey, can you reply to this?")
+    assert not [x for k, x in c.calls if k in ("click", "paste", "type")]
+    assert "reply box" in s.finished().summary
+

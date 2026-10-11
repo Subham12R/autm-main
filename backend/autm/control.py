@@ -39,6 +39,18 @@ class Control:
         assert isinstance(reply, ScreenText)
         return reply
 
+    async def screen_context(self, max_chars: int = 6000, focus_body: bool = False) -> "ScreenContextInfo":
+        """The front window as text (Accessibility): its app, focused field and visible thread. `focus_body`
+        first moves the cursor from a one-line box (Mail's To) to the message body."""
+        from .protocol import GetScreenContext, ScreenContextInfo
+        reply = await self._request("get_screen_context", GetScreenContext(max_chars=max_chars, focus_body=focus_body or None), 6)
+        assert isinstance(reply, ScreenContextInfo)
+        return reply
+
+    async def paste(self, text: str, app: str | None = None) -> None:
+        """Paste into the focused field (a newline can't press Send the way typed Return would)."""
+        await self.act(ActionKind.TYPE, False, text=text, app=app, paste=True)
+
     async def screenshot(self, target: str = "window", scale: float = 1.0) -> str:
         return (await self.screenshot_info(target, scale))[0]
 

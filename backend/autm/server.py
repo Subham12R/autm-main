@@ -267,6 +267,7 @@ class Backend:
         try:
             on_screen = (payload.screen or "").strip()
             gist = screen.reply_request(payload.text) if (on_screen or payload.look) else None
+            log.info("dictation: app=%s screen=%d chars reply_request=%s", payload.app, len(on_screen), gist is not None)
             if gist is not None:
                 if len(on_screen) < screen.MIN_SCREEN_CHARS and payload.look:
                     on_screen = (on_screen + "\n" + await self._read_screen(session)).strip()

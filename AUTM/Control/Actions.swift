@@ -27,7 +27,11 @@ nonisolated enum Actions {
         case .type:
             try requireTrust()
             guard let text = args["text"]?.text else { throw Failure(code: .invalidArgs, message: "type needs text") }
-            type(await MainActor.run { SnippetStore.shared.expand(text) })   // your snippets, in anything Autm types
+            if args["paste"]?.bool == true {                     // a drafted reply: pasted, so a newline can't press Send
+                try await MainActor.run { try paste(text) }
+            } else {
+                type(await MainActor.run { SnippetStore.shared.expand(text) })   // your snippets, in anything Autm types
+            }
         case .key:
             try requireTrust()
             guard let combo = args["combo"]?.text else { throw Failure(code: .invalidArgs, message: "key needs combo") }
@@ -294,4 +298,5 @@ nonisolated enum Actions {
 nonisolated extension JSONValue {
     var text: String? { if case .string(let s) = self { s } else { nil } }
     var number: Double? { if case .number(let n) = self { n } else { nil } }
+    var bool: Bool? { if case .bool(let b) = self { b } else { nil } }
 }

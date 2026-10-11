@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 
@@ -41,6 +42,18 @@ nonisolated enum ControlService {
         case .getScreenText(let req):
             return await run(timeout: 40) {          // the first read may still be loading the recognizer
                 .screenText(try await ScreenCapture.text(target: req.target, keepImage: req.keepImage ?? false))
+            }
+        case .getScreenContext(let req):
+            return await run(timeout: 5) {
+                guard AXIsProcessTrusted() else { throw AXTree.Failure.notTrusted }
+                if req.focusBody == true, let front = NSWorkspace.shared.frontmostApplication {
+                    _ = ScreenContext.focusBody(pid: front.processIdentifier)
+                    usleep(250_000)
+                }
+                guard let c = ScreenContext.read(maxChars: req.maxChars ?? 6000) else { throw AXTree.Failure.appNotFound }
+                return .screenContext(ScreenContextInfo(app: c.app, bundleId: c.bundleID, window: c.window, field: c.field,
+                                                        fieldIsText: c.fieldIsText, fieldSingleLine: c.fieldIsSingleLine,
+                                                        text: c.text))
             }
         default:
             return .error(ErrorPayload(code: .invalidArgs, message: "\(message.type) isn't a control request"))
