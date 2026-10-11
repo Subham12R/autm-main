@@ -25,6 +25,11 @@ final class VoiceController {
     private var dictationApp: String?
     /// Dictation cleanup by Mind (the writer model): text and the app it goes into -> cleaned text.
     var polish: ((String, String?) async -> String?)?
+    /// Screen-aware dictation: the words, what's on screen, and whether Mind cleans up too -> the text to paste
+    /// (a spelling-fixed dictation, or a reply drafted from the screen when `draft` is set).
+    var screenPolish: ((String, ScreenContext, Bool) async -> Transcript?)?
+    /// The screen as it was when dictation started (the field you're in, the thread you're looking at).
+    private var screenRead: Task<ScreenContext?, Never>?
     private static let maxDictation: Double = 300
     private let capture = AudioCapture()
     private let transcriber = makeTranscriber()
@@ -249,6 +254,9 @@ final class VoiceController {
         guard state.voice == .armed else { return }
         dictating = true
         dictationApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        screenRead = s.screenAware
+            ? Task.detached(priority: .userInitiated) { ScreenContext.read() }
+            : nil
         state.dictating = true
         state.dictationInNotch = s.style == .notch
         let live = DictationLive.shared
@@ -262,6 +270,15 @@ final class VoiceController {
         } else {
             resetDictation()                                   // couldn't listen (permission, paused...)
         }
+    }
+
+    /// Live check (-AUTMScreenDemo): run a dictation as if `text` had been spoken, into whatever is in front.
+    func debugDictate(_ text: String) async {
+        dictating = true
+        dictationApp = NSWorkspace.shared.frontmostApplication?.localizedName
+        screenRead = Task.detached(priority: .userInitiated) { ScreenContext.read() }
+        DictationLive.shared.started = .now
+        await finishDictation(text, tooShort: false)
     }
 
     private func dictateUp() {
@@ -280,14 +297,32 @@ final class VoiceController {
             return
         }
         var text = heard
-        if s.mindCleanup, let polish, let cleaned = await polish(heard, dictationApp), !cleaned.isEmpty {
+        var drafted = false
+        var ctx: ScreenContext?
+        if let read = screenRead { ctx = await read.value }
+        screenRead = nil
+        if let ctx, let screenPolish, let r = await screenPolish(heard, ctx, s.mindCleanup) {
+            if r.draft == true {
+                guard !r.text.isEmpty else {
+                    showHint(r.error ?? "Couldn't draft a reply")
+                    FileLog.write("dictation", "reply draft failed: \(r.error ?? "empty")")
+                    return
+                }
+                text = r.text
+                drafted = true
+            } else if !r.text.isEmpty {
+                text = r.text
+                if !s.mindCleanup, s.removeFillers { text = Dictation.tidy(text) }
+            } else if s.removeFillers { text = Dictation.tidy(heard) }
+        } else if s.mindCleanup, let polish, let cleaned = await polish(heard, dictationApp), !cleaned.isEmpty {
             text = cleaned
         } else if s.removeFillers {
             text = Dictation.tidy(heard)
         }
-        text = SnippetStore.shared.expand(text)
+        if !drafted { text = SnippetStore.shared.expand(text) }
         guard !text.isEmpty else { return }
-        let insert = s.insert
+        if drafted, let ctx, !(await prepareReplyField(ctx, text)) { return }
+        let insert = drafted ? DictationSettings.Insert.paste : s.insert
         let ok = await Task.detached(priority: .userInitiated) {
             do {
                 if insert == .paste { try await MainActor.run { try Actions.paste(text) } } else { try Actions.insert(text) }
@@ -295,8 +330,43 @@ final class VoiceController {
             } catch { return false }
         }.value
         if !ok { showHint("Allow Accessibility for Autm to type what you dictate") }
-        FileLog.write("dictation", "\(text.split(separator: " ").count) words in \(String(format: "%.1f", seconds))s into \(dictationApp ?? "?")")
+        if drafted { showHint("Reply drafted. Check it, then send it yourself") }
+        FileLog.write("dictation", "\(drafted ? "reply draft, " : "")\(text.split(separator: " ").count) words in \(String(format: "%.1f", seconds))s into \(dictationApp ?? "?")")
         DictationHistory.shared.add(.init(text: text, raw: heard, app: dictationApp, date: .now, seconds: seconds))
+    }
+
+    /// A reply is about to be pasted. In Mail's message view there's no field yet, so open Mail's own Reply (⌘R);
+    /// anywhere else without a text field the draft goes on the clipboard instead. Returns false when nothing
+    /// should be pasted. Nothing here ever presses Send.
+    private func prepareReplyField(_ ctx: ScreenContext, _ draft: String) async -> Bool {
+        if ctx.fieldIsText {
+            guard ctx.fieldIsSingleLine else { return true }
+            // a one-line box (Mail's To) is focused: a reply goes in the body, or nowhere
+            let moved = await Task.detached(operation: { ScreenContext.focusBody(pid: ctx.pid) }).value
+            FileLog.write("dictation", "one-line field in front; moved to the body: \(moved)")
+            if moved {
+                try? await Task.sleep(for: .milliseconds(250))
+                return true
+            }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(draft, forType: .string)
+            showHint("Click the reply box and paste. The draft is on your clipboard")
+            return false
+        }
+        if ctx.bundleID == "com.apple.mail" {
+            do { try Actions.key("cmd+r") } catch { return false }
+            try? await Task.sleep(for: .milliseconds(1400))        // the reply window opens with the cursor in the body
+            let now = await Task.detached { ScreenContext.read(maxChars: 200, maxNodes: 300, seconds: 0.5) }.value
+            if now?.fieldIsText == true { return true }
+        }
+        // the tree may have filled in since dictation started: look again before giving up
+        if let now = await Task.detached(operation: { ScreenContext.read(maxChars: 200, maxNodes: 300, seconds: 0.5) }).value,
+           now.pid == ctx.pid, now.fieldIsText, !now.fieldIsSingleLine { return true }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(draft, forType: .string)
+        FileLog.write("dictation", "reply draft put on the clipboard: no reply box in \(ctx.app ?? "?")")
+        showHint("No reply box is open. The draft is on your clipboard")
+        return false
     }
 
     private func resetDictation() {

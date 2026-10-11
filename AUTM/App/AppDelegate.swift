@@ -82,6 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let e = t.error { FileLog.write("dictation", "cleanup failed: \(e)") }
             return t.text
         }
+        voice.screenPolish = { [bridge] text, ctx, mind in           // dictation that knows what's on screen
+            let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: ctx.app, screen: ctx.text.isEmpty ? nil : ctx.text,
+                             field: ctx.field, look: ctx.isThin, name: NSFullUserName(), spellOnly: !mind)
+            guard case .polished(let t)? = await bridge.request(.polish(req), timeout: 60) else { return nil }
+            if let e = t.error { FileLog.write("dictation", "screen cleanup: \(e)") }
+            return t
+        }
         // which models write and see: sent on every (re)connect and whenever Settings changes them
         bridge.onConnected = { [bridge] in bridge.send(.providerConfig(ModelSettings.shared.config())) }
         ModelSettings.shared.onChange = { [bridge, notch] in
@@ -232,6 +239,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     FileLog.write("cursor", "at \(Int(p.x)),\(Int(p.y))")
                     try? await Task.sleep(for: .milliseconds(700))
                 }
+                NSApp.terminate(nil)
+            }
+        }
+        // -AUTMScreenDemo "<what to say>" -AUTMScreenDelay <s>: after the delay (focus an app), dictate that text into it
+        if let said = UserDefaults.standard.string(forKey: "AUTMScreenDemo") {
+            Task { @MainActor [voice] in
+                let delay = UserDefaults.standard.double(forKey: "AUTMScreenDelay")
+                try? await Task.sleep(for: .seconds(max(delay, 5)))
+                if let id = UserDefaults.standard.string(forKey: "AUTMScreenApp") {     // bring that app forward first
+                    NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.activate()
+                    try? await Task.sleep(for: .seconds(2))
+                }
+                if let c = await Task.detached(operation: { ScreenContext.read() }).value {
+                    FileLog.write("screendemo", "app=\(c.app ?? "?") window=\(c.window ?? "?") field=\(c.field ?? "-") text=\(c.fieldIsText) chars=\(c.text.count) thin=\(c.isThin)")
+                    FileLog.write("screendemo", "screen: \(c.text.prefix(200)) … \(c.text.suffix(300))".replacingOccurrences(of: "\n", with: " | "))
+                }
+                await voice.debugDictate(said)
+                try? await Task.sleep(for: .seconds(3))
                 NSApp.terminate(nil)
             }
         }

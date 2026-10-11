@@ -482,6 +482,8 @@ class Transcript(Model):
     error: str | None = None
     confidence: float | None = None  # 0...1 from the engine (Whistle: mean word probability); absent when the engine gives none
     engine: str | None = None  # the engine that produced the text
+    draft: bool | None = None  # a reply written from the screen, to paste and review, never send
+    note: str | None = None  # a short thing to tell the user (e.g. the draft is on the clipboard)
 
 
 class Synthesize(Model):
@@ -498,10 +500,15 @@ class AudioClip(Model):
 
 
 class Polish(Model):
-    """Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words"""
+    """Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply"""
     text: str
     terms: list[str] | None = None
     app: str | None = None  # the app it goes into, for tone
+    screen: str | None = None  # visible text of the focused window (Accessibility), untrusted data
+    field: str | None = None  # what the focused field is, e.g. Message body
+    look: bool | None = None  # the screen text was thin: read a screenshot instead
+    name: str | None = None  # the user's name, for sign-offs
+    spell_only: bool | None = None  # only fix spellings from the screen; no cleanup by the model
 
 
 class TaskStep(Model):

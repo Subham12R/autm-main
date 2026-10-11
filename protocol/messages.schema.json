@@ -1498,6 +1498,14 @@
         "engine": {
           "type": "string",
           "description": "the engine that produced the text"
+        },
+        "draft": {
+          "type": "boolean",
+          "description": "a reply written from the screen, to paste and review, never send"
+        },
+        "note": {
+          "type": "string",
+          "description": "a short thing to tell the user (e.g. the draft is on the clipboard)"
         }
       }
     },
@@ -1543,7 +1551,7 @@
       "required": [
         "text"
       ],
-      "description": "Dictation: clean up what was said (fillers, false starts, punctuation) without changing the words",
+      "description": "Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply",
       "properties": {
         "text": {
           "type": "string"
@@ -1557,6 +1565,26 @@
         "app": {
           "type": "string",
           "description": "the app it goes into, for tone"
+        },
+        "screen": {
+          "type": "string",
+          "description": "visible text of the focused window (Accessibility), untrusted data"
+        },
+        "field": {
+          "type": "string",
+          "description": "what the focused field is, e.g. Message body"
+        },
+        "look": {
+          "type": "boolean",
+          "description": "the screen text was thin: read a screenshot instead"
+        },
+        "name": {
+          "type": "string",
+          "description": "the user's name, for sign-offs"
+        },
+        "spell_only": {
+          "type": "boolean",
+          "description": "only fix spellings from the screen; no cleanup by the model"
         }
       }
     },

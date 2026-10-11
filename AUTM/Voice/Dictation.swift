@@ -22,6 +22,8 @@ final class DictationSettings {
     var insert: Insert { didSet { save("insert", insert.rawValue) } }
     var removeFillers: Bool { didSet { save("removeFillers", removeFillers) } }
     var mindCleanup: Bool { didSet { save("mindCleanup", mindCleanup) } }
+    /// Read the screen while you dictate: names on it fix spelling, and "reply to this" drafts a reply from it.
+    var screenAware: Bool { didSet { save("screenAware", screenAware) } }
     var style: Style { didSet { save("style", style.rawValue) } }
     var theme: Theme { didSet { save("theme", theme.rawValue) } }
     var visibility: Visibility { didSet { save("visibility", visibility.rawValue) } }
@@ -49,6 +51,7 @@ final class DictationSettings {
         insert = pick("insert", Insert.paste)
         removeFillers = d.object(forKey: "dictation.removeFillers") as? Bool ?? true
         mindCleanup = d.bool(forKey: "dictation.mindCleanup")
+        screenAware = d.object(forKey: "dictation.screenAware") as? Bool ?? true
         style = pick("style", Style.overlay)
         theme = pick("theme", Theme.classic)
         visibility = pick("visibility", Visibility.dictating)
