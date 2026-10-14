@@ -222,9 +222,10 @@ class Backend:
         w, e = Provider.of(payload.writer), Provider.of(payload.eyes)
         terms = list(payload.terms or [])
         self.writer = RemoteWriter(w, self.gemma, terms) if w.remote else self.gemma
-        self.seer = RemoteEyes(e, self.eyes) if e.remote else self.eyes
+        seeing_remote = e.remote and not e.is_cli           # screenshots never go through a command line
+        self.seer = RemoteEyes(e, self.eyes) if seeing_remote else self.eyes
         log.info("models: writing %s, seeing %s", w.label() if w.remote else "Gemma on this Mac",
-                 e.label() if e.remote else "Gemma on this Mac")
+                 e.label() if seeing_remote else "Gemma on this Mac")
 
     async def _test_provider(self, session: Session, reply_to: str, payload) -> None:
         from .models.providers import Provider, test

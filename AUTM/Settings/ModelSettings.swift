@@ -3,12 +3,15 @@ import Observation
 
 /// Where a text model comes from (Settings › Models). OpenAI-compatible presets only fill in the address.
 enum TextPreset: String, CaseIterable, Identifiable, Codable {
-    case onDevice, openai, anthropic, groq, openrouter, gemini, lmstudio, ollama, custom
+    case onDevice, claudeCLI, codexCLI, geminiCLI, openai, anthropic, groq, openrouter, gemini, lmstudio, ollama, custom
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .onDevice: "On this Mac (Gemma)"
+        case .claudeCLI: "Claude sign-in (Claude Code)"
+        case .codexCLI: "ChatGPT sign-in (Codex)"
+        case .geminiCLI: "Google sign-in (Gemini CLI)"
         case .openai: "OpenAI"
         case .anthropic: "Claude (Anthropic)"
         case .groq: "Groq"
@@ -23,6 +26,9 @@ enum TextPreset: String, CaseIterable, Identifiable, Codable {
     var kind: ProviderKind {
         switch self {
         case .onDevice: .local
+        case .claudeCLI: .claudeCli
+        case .codexCLI: .codexCli
+        case .geminiCLI: .geminiCli
         case .anthropic: .anthropic
         case .groq: .groq
         case .gemini: .gemini
@@ -48,10 +54,12 @@ enum TextPreset: String, CaseIterable, Identifiable, Codable {
         case .openrouter: "openai/gpt-4o-mini"
         case .gemini: "gemini-2.5-flash"
         case .lmstudio, .ollama, .custom: ""
-        case .onDevice: ""
+        case .onDevice, .claudeCLI, .codexCLI, .geminiCLI: ""
         }
     }
-    var needsKey: Bool { ![.onDevice, .lmstudio, .ollama].contains(self) }
+    /// Uses a command line you're signed in to on this Mac: your subscription, no key, text only.
+    var isCLI: Bool { self == .claudeCLI || self == .codexCLI || self == .geminiCLI }
+    var needsKey: Bool { ![.onDevice, .lmstudio, .ollama].contains(self) && !isCLI }
     var isLocalServer: Bool { self == .lmstudio || self == .ollama }
 }
 

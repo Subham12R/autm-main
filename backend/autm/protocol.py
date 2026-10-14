@@ -157,6 +157,9 @@ class ProviderKind(StrEnum):
     WHISTLE = "whistle"
     KOKORO = "kokoro"
     PIPER = "piper"
+    CLAUDE_CLI = "claude_cli"
+    CODEX_CLI = "codex_cli"
+    GEMINI_CLI = "gemini_cli"
 
 
 class TaskStepState(StrEnum):
