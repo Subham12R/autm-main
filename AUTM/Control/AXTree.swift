@@ -30,6 +30,8 @@ nonisolated enum AXTree {
         "AXDateField", "AXStepper", "AXDockItem",
     ]
 
+    static let dockPrefix = "dock"
+
     /// `app` is "frontmost" or a bundle id.
     static func snapshot(app: String, maxDepth: Int, maxNodes: Int, includeMenus: Bool = false,
                          register: Bool = true) throws -> (bundleID: String, nodes: [AXNode]) {
@@ -40,7 +42,9 @@ nonisolated enum AXTree {
         AXUIElementSetMessagingTimeout(root, 1.0)        // a hung app must not stall us
         Unlock.ensure(root, pid: running.processIdentifier)
 
-        var emitter = Emitter(budget: min(max(1, maxNodes), nodeCap))
+        // the Dock's ids get their own prefix and sit beside the frontmost app's in the registry
+        let isDock = running.bundleIdentifier == "com.apple.dock"
+        var emitter = Emitter(budget: min(max(1, maxNodes), nodeCap), prefix: isDock ? dockPrefix : "n")
         // windows only (focused first); the menu bar is opt-in
         var windows = (copy(root, kAXWindowsAttribute) as? [AXUIElement]) ?? []
         if let focused = copy(root, kAXFocusedWindowAttribute) {
@@ -50,7 +54,7 @@ nonisolated enum AXTree {
         }
         // the Dock (and other window-less UI like it) has no windows: its icons hang off the app element
         // itself (an AXList of AXDockItems). Reading only windows is why the agent couldn't see the Dock.
-        if windows.isEmpty, running.bundleIdentifier == "com.apple.dock" {
+        if windows.isEmpty, isDock {
             windows = ((copy(root, kAXChildrenAttribute) as? [AXUIElement]) ?? []).filter {
                 (copy($0, kAXRoleAttribute) as? String) != "AXMenuBar"
             }
@@ -70,7 +74,13 @@ nonisolated enum AXTree {
         if includeMenus, let menus = Menus.flatten(root, budget: emitter.budget) {
             if let node = emitter.emit(menus) { nodes.append(node) }
         }
-        if register { NodeRegistry.shared.replace(with: emitter.registry) }
+        if register {
+            if isDock {
+                NodeRegistry.shared.replace(prefix: dockPrefix, with: emitter.registry)
+            } else {
+                NodeRegistry.shared.replace(with: emitter.registry)
+            }
+        }
         return (running.bundleIdentifier ?? app, nodes)
     }
 
@@ -113,14 +123,18 @@ nonisolated enum AXTree {
         var budget: Int
         var registry: [String: AXUIElement] = [:]
         private var nextID = 0
+        private let prefix: String
 
-        init(budget: Int) { self.budget = budget }
+        init(budget: Int, prefix: String = "n") {
+            self.budget = budget
+            self.prefix = prefix
+        }
 
         mutating func emit(_ built: Built) -> AXNode? {
             guard budget > 0 else { return nil }
             budget -= 1
             var node = built.node
-            node.id = "n\(nextID)"
+            node.id = "\(prefix)\(nextID)"
             nextID += 1
             registry[node.id] = built.element
             var kids: [AXNode] = []

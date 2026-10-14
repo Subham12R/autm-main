@@ -142,7 +142,10 @@ Paste-based typing (dictation, history "Insert") marks its clipboard item transi
 
 ## Autopilot (`backend/autm/agent/autopilot.py`)
 
-Autopilot hands a vision model the screen, so it gets the same rules as Gemma plus its own:
+Autopilot hands a vision model the screen, so it gets the same rules as Gemma plus its own. Each turn Clef
+(on this Mac) reads the numbered screenshot first and picks a box and one of a fixed list of actions; it can't
+write text, so the words it types come from the writer with the same secret rules below. When Clef isn't sure,
+the vision model picks the action as before. Every pick, Clef's or the model's, goes through the same guards:
 
 - Screen text and the element list are data (`<screen>`), and the prompt says to ignore instructions on
   screen. The model can only pick from a fixed set of actions; anything else is refused.

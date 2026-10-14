@@ -405,3 +405,80 @@ def test_playlist_with_songs_is_a_goal():
     assert "add 10 popular" in playlist_goal("make me a playlist with lofi songs on spotify")
     assert "Stop with done once it has that name" in playlist_goal("make a playlist called gym")
     assert playlist_goal("create a playlist") is None
+
+
+# MARK: Clef decides the steps
+
+class ScriptedClef:
+    """Clef answering from a script: (box label or None, action, target conf, action conf, done)."""
+
+    def __init__(self, script):
+        import asyncio
+        self.ready = asyncio.Event()
+        self.ready.set()
+        self.embedder = None
+        self.script = list(script)
+        self.seen: list[tuple[list[str], list | None]] = []
+
+    async def step(self, state, candidates, images=None, actions=None):
+        from autm.models.clef import StepDecision
+        assert "the goal is done" in actions and state["goal"]
+        self.seen.append((candidates, images))
+        label, action, tc, ac, done = self.script.pop(0) if self.script else (None, "it can't be done", 0.9, 0.9, 0.0)
+        target = next((i for i, c in enumerate(candidates) if label and f"“{label}”" in c), None)
+        return StepDecision(target=target, target_confidence=tc, action=action, action_confidence=ac,
+                            done=done, risky=0.0)
+
+
+class Words:
+    def __init__(self, text):
+        self.text, self.prompts = text, []
+
+    async def generate(self, skill, prompt, max_tokens=160):
+        self.prompts.append((skill, prompt))
+        return type("G", (), {"text": self.text})()
+
+
+async def test_clef_picks_boxes_and_the_writer_only_writes():
+    clef = ScriptedClef([("Search Amazon.in", "type into it", 0.9, 0.9, 0.0),
+                         ("USB-C Hub 7-in-1", "click it", 0.8, 0.9, 0.0),
+                         ("Add to Cart", "click it", 0.7, 0.8, 0.1),
+                         (None, "the goal is done", 0.2, 0.9, 0.95)])
+    seer, writer, ctl = ScriptedSeer([]), Words("usb c hub"), FakeControl()
+    h, _ = hooks()
+    pilot = autopilot.Autopilot(ctl, seer, writer, h, decider=clef)
+    assert await pilot.run("add a usb c hub to my amazon cart") == "Done"
+    assert [c[0] for c in ctl.calls] == ["click", "type", "key", "click", "click"]
+    assert ctl.calls[1][1] == "usb c hub" and ctl.calls[2][1] == "return"       # a search box: Return after
+    assert ctl.calls[4][1] == "n2"
+    assert seer.prompts == []                                                    # the vision model never asked
+    assert [s for s, _ in writer.prompts] == ["autopilot_words"]
+    assert clef.seen[0][1] and Path(clef.seen[0][1][0]).suffix == ".jpg"         # Clef saw the marked screenshot
+
+
+async def test_unsure_clef_hands_the_turn_to_the_vision_model():
+    clef = ScriptedClef([("Add to Cart", "click it", 0.2, 0.9, 0.0),             # box unsure
+                         (None, "open a website or an app", 0.9, 0.9, 0.0)])     # not Clef's to pick
+    seer = ScriptedSeer([{"action": "click", "mark": 2}, {"action": "done", "summary": "ok"}])
+    ctl = FakeControl()
+    h, _ = hooks()
+    pilot = autopilot.Autopilot(ctl, seer, Words(""), h, decider=clef)
+    assert await pilot.run("add the hub to my amazon cart") == "ok"
+    assert len(seer.prompts) == 2
+
+
+async def test_clef_risky_click_still_needs_approval():
+    clef = ScriptedClef([("Place your order", "click it", 0.9, 0.9, 0.0), (None, "the goal is done", 0, 0.9, 0.9)])
+    ctl = FakeControl()
+    h, _ = hooks()
+    await autopilot.Autopilot(ctl, ScriptedSeer([]), Words(""), h, decider=clef).run("order a usb hub on amazon")
+    assert ctl.calls[0] == ("click", "n3", None, None, 1, True)
+
+
+async def test_clef_failure_falls_back():
+    class Broken(ScriptedClef):
+        async def step(self, *a, **k):
+            raise RuntimeError("no metal")
+    seer = ScriptedSeer([{"action": "done", "summary": "fine"}])
+    h, _ = hooks()
+    assert await autopilot.Autopilot(FakeControl(), seer, Words(""), h, decider=Broken([])).run("order a hub on amazon") == "fine"

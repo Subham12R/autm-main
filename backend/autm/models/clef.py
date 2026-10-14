@@ -166,7 +166,8 @@ class ClefDecider:
         a = r["answers"]["pick"]
         return Decision(a["choice"], a["answer_confidence"], a["probabilities"])
 
-    async def step(self, state: dict, candidates: list[str], images: list | None = None) -> StepDecision:
+    async def step(self, state: dict, candidates: list[str], images: list | None = None,
+                   actions: list[str] | None = None) -> StepDecision:
         """One batched call: which element, which action, done?, risky? With a screenshot when given."""
         labels = list(candidates) + [NONE_OF_THESE]
         r = await self.predict(state, {
@@ -175,7 +176,7 @@ class ClefDecider:
                        "criteria": labels},
             "action": {"type": "choice",
                        "instructions": "What should happen next?",
-                       "criteria": ACTIONS},
+                       "criteria": list(actions or ACTIONS)},
             "done": {"type": "noul", "instructions": "The task is already complete."},
             "risky": {"type": "noul",
                       "instructions": "The next step sends, deletes, buys, submits or changes something that cannot be undone."},

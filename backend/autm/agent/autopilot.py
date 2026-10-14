@@ -7,8 +7,11 @@ Each turn:
   observe  the frontmost app's accessibility tree (every usable element with its frame), on-device
            OCR when the tree shows too little (web views, Electron, canvases), and a screenshot of the
            main screen with a numbered box on everything usable (set-of-marks)
-  decide   a vision model (Settings › Models › Seeing; Gemma 4 on this Mac by default) picks ONE
-           action as JSON: click box 7, type into box 3, a key, scroll, open a URL, ask you, done
+  decide   Clef (the decider) reads the numbered screenshot and the list and picks the box and the kind
+           of action in one pass (~1-2 s): click box 7, type into box 3, scroll, Return, back, done.
+           The writer only supplies words (what to type). When Clef isn't sure, or the step needs
+           something it can't pick from the screen (a web address, an app, a question for you), the
+           vision model (Settings › Models › Seeing; Gemma 4 by default) picks ONE action as JSON
   guard    clicks on Buy / Place order / Book / Pay / Send…, risky keys, Return after a message and
            typing anything that looks like a secret stop for your OK in the notch; the model never
            types passwords, card numbers or OTPs it wasn't given
@@ -58,6 +61,15 @@ DOCK_MARKS = 30              # of those, the Dock's icons
 IMAGE_EDGE = 1280            # long edge of the screenshot the model sees
 SETTLE_S = 0.9               # after an action, before looking again
 SETTLE_OPEN_S = 2.2          # after opening a page or an app
+
+# Clef's turn: what it may pick, and how sure it must be before its pick is used as is
+CLEF_ACTIONS = ["click it", "type into it", "scroll down", "scroll up", "press Return", "go back",
+                "open a website or an app", "wait for the page to load", "ask the user", "the goal is done",
+                "it can't be done"]
+CLEF_TARGET_FLOOR = 0.40     # the box
+CLEF_ACTION_FLOOR = 0.45     # the kind of action
+CLEF_DONE = 0.80             # P(the goal is done) that ends the run
+CLEF_MAX_BOXES = 40          # more boxes than this: the ones closest to the goal, by the small encoder
 
 # Final steps that spend money, book, order or send: always your OK (on top of the shared risk words).
 FINAL = re.compile(
@@ -170,8 +182,9 @@ class Turn:
 
 class Autopilot:
     def __init__(self, control: Control, seer: Any, writer: Any, hooks: Hooks, driver: str = "autm",
-                 max_actions: int = MAX_ACTIONS, max_seconds: float = MAX_SECONDS):
+                 max_actions: int = MAX_ACTIONS, max_seconds: float = MAX_SECONDS, decider: Any = None):
         self.control, self.seer, self.writer, self.hooks = control, seer, writer, hooks
+        self.decider = decider                   # Clef; None: the vision model decides every turn
         self.driver = driver if driver in ("autm", "mcp") else "autm"
         self.max_actions, self.max_seconds = max_actions, max_seconds
         self.turns: list[Turn] = []
@@ -200,7 +213,8 @@ class Autopilot:
                 await self._show(active="Looking at the screen")
                 d = await self.decide(view, note)
                 step = str(d.get("step") or self._describe(d, view))[:60]
-                log.info("autopilot %d: %s | %s", i + 1, json.dumps({k: v for k, v in d.items() if k != "thought"},
+                log.info("autopilot %d (%s): %s | %s", i + 1, d.pop("_by", "model"),
+                         json.dumps({k: v for k, v in d.items() if k != "thought"},
                                                                      ensure_ascii=False)[:200], guard.redact(str(d.get("thought", "")))[:120])
                 await self._show(active=step)
                 await self.hooks.progress(step)
@@ -395,6 +409,86 @@ class Autopilot:
     # MARK: decide
 
     async def decide(self, view: View, note: str) -> dict:
+        if (d := await self._clef(view, note)) is not None:
+            return d
+        return await self._model_decide(view, note)
+
+    async def _clef(self, view: View, note: str) -> dict | None:
+        """Clef picks the box and the kind of action from the screenshot and the list. None hands the turn
+        to the vision model: Clef unsure, no boxes, or a step it can't pick from the screen."""
+        if self.decider is None or not view.marks or not getattr(self.decider, "ready", None) \
+                or not self.decider.ready.is_set():
+            return None
+        boxes = await self._shortlist(view.marks)
+        state = {"goal": self.goal,
+                 "app": self.hooks.app_name(view.app).title() if view.app else "nothing",
+                 "window": guard.redact(view.title)[:80],
+                 "done so far": [t.did for t in self.turns[-8:]] or "nothing yet"}
+        if note:
+            state["note"] = note
+        try:
+            s = await self.decider.step(state, [f"[{m.n}] {m.kind} “{guard.redact(m.label)[:70]}”" for m in boxes],
+                                        [view.image] if view.image and self.vision_ok else None, actions=CLEF_ACTIONS)
+        except Exception as e:                           # Clef failed to load or run: the model carries on
+            log.warning("clef step failed (%s: %s)", type(e).__name__, str(e)[:120])
+            return None
+        log.info("clef: box %s (%.2f) %s (%.2f) done %.2f", None if s.target is None else boxes[s.target].n,
+                 s.target_confidence, s.action, s.action_confidence, s.done)
+        if s.done >= CLEF_DONE or (s.action == "the goal is done" and s.action_confidence >= CLEF_ACTION_FLOOR):
+            return {"action": "done", "summary": "Done", "_by": "clef"}
+        if s.action_confidence < CLEF_ACTION_FLOOR:
+            return None
+        mark = boxes[s.target] if s.target is not None and s.target_confidence >= CLEF_TARGET_FLOOR else None
+        a = s.action
+        if a == "click it" and mark:
+            return {"action": "click", "mark": mark.n, "_by": "clef"}
+        if a == "type into it" and mark and mark.kind in ("field", "search"):
+            text = await self._words(mark, view)
+            if not text:
+                return None
+            enter = mark.kind == "search" or "search" in mark.label.lower()
+            return {"action": "type", "mark": mark.n, "text": text, "enter": enter, "_by": "clef"}
+        if a in ("scroll down", "scroll up"):
+            return {"action": "scroll", "direction": a.split()[1], **({"mark": mark.n} if mark else {}), "_by": "clef"}
+        if a == "press Return":
+            return {"action": "key", "keys": "return", "_by": "clef"}
+        if a == "go back":
+            return {"action": "key", "keys": "cmd+[", "_by": "clef"}
+        if a == "wait for the page to load":
+            return {"action": "wait", "seconds": 2, "_by": "clef"}
+        return None                                      # open, ask, can't be done, or no box: the model's call
+
+    async def _shortlist(self, marks: list[Mark]) -> list[Mark]:
+        """At most CLEF_MAX_BOXES, in screen order: every text field, then the boxes closest to the goal."""
+        if len(marks) <= CLEF_MAX_BOXES or getattr(self.decider, "embedder", None) is None:
+            return marks[:CLEF_MAX_BOXES * 2]
+        try:
+            import numpy as np
+            v = await self.decider.embed([self.goal] + [m.label for m in marks])
+            score = v[1:] @ v[0]
+        except Exception as e:
+            log.info("no shortlist (%s); first boxes only", e)
+            return marks[:CLEF_MAX_BOXES]
+        keep = {i for i, m in enumerate(marks) if m.kind in ("field", "search")}
+        for i in np.argsort(-score):
+            if len(keep) >= CLEF_MAX_BOXES:
+                break
+            keep.add(int(i))
+        return [m for i, m in enumerate(marks) if i in keep]
+
+    async def _words(self, mark: Mark, view: View) -> str:
+        """What to type into a field: the writer's words, nothing else."""
+        history = "; ".join(t.did for t in self.turns[-6:]) or "nothing yet"
+        prompt = prompts.autopilot_words(self.goal, mark.label, self.hooks.app_name(view.app) if view.app else "", history)
+        try:
+            g = await self.writer.generate("autopilot_words", prompt, 60)
+        except Exception as e:
+            log.info("writer failed on the words to type: %s", e)
+            return ""
+        text = str(getattr(g, "text", g) or "").strip().strip('"“”').splitlines()[0:1]
+        return text[0].strip()[:200] if text else ""
+
+    async def _model_decide(self, view: View, note: str) -> dict:
         listing = "\n".join(f"[{m.n}] {m.kind} “{guard.redact(m.label)[:70]}”" for m in view.marks) or "(nothing readable)"
         app = self.hooks.app_name(view.app).title() if view.app else "nothing"
         context = (f"In front: {app}" + (f" — {guard.redact(view.title)[:80]}" if view.title else "")

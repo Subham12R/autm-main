@@ -210,6 +210,11 @@ _GEMMA_SKILLS: dict[str, str] = {
         "screen. Pick the next action toward the goal in the format the request describes.\n"
         "Reply with ONE JSON object only."
     ),
+    "autopilot_words": (
+        "Job: Autopilot is about to type into a field on screen. Write exactly what goes in that field to move "
+        "toward the goal: a search query, a destination, a name. Never a password, card number or code the goal "
+        "doesn't give. Reply with the words only, one line, no quotes."
+    ),
     "bulk": (
         "Job: write ONE script that does the user's whole batch job on this Mac (macOS, zsh, python3 with the "
         "standard library only). Prefer Python. Work only on the files, folders or data the request names; never "
@@ -315,6 +320,12 @@ def autopilot(goal: str, context: str, listing: str, history: str, note: str = "
     extra = f"\n\nNote: {note}" if note else ""
     return (f"Goal: {goal}\n{context}\n\nDone so far:\n{history or 'nothing yet'}{extra}\n\n"
             f"What you can use (number, kind, label):\n{screen(listing)}\n\nYour next action, as JSON:")
+
+
+def autopilot_words(goal: str, field: str, app: str, history: str) -> str:
+    """What Autopilot types into the field Clef picked."""
+    return (f"Goal: {goal}\nApp: {app or 'unknown'}\nDone so far: {history}\n"
+            f"Field: {screen(field)}\nWhat to type:")
 
 
 # Browser Autopilot (agent/browser_pilot.py): the page as text, acted on by ref.
