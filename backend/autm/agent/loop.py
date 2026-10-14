@@ -1097,7 +1097,8 @@ class AgentLoop:
                 log.warning("browser pilot unavailable (%s); using the screen instead", str(e)[:120])
         pilot = autopilot.Autopilot(self.control, self.eyes, self.gemma, hooks,
                                     driver=str(prefs.get("autopilot_driver", "autm")),
-                                    max_actions=int(prefs.get("autopilot_steps", autopilot.MAX_ACTIONS)))
+                                    max_actions=int(prefs.get("autopilot_steps", autopilot.MAX_ACTIONS)),
+                                    decider=self.decider)
         await self._progress(f"Autopilot: {(title or goal)[:28]}")
         try:
             summary = await pilot.run(goal, done)
