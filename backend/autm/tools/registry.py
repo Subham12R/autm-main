@@ -2,7 +2,7 @@
 and a risk level, plus the new domains (Mac, organize, content, agent skills, teleprompter).
 
 Wrapped tools keep their trigger phrases and descriptions unchanged, so routing stays exactly as
-it was and Laya's training on the notch descriptions still applies.
+it was and Clef reads the same notch descriptions.
 """
 
 from __future__ import annotations
@@ -57,7 +57,7 @@ NEEDS: dict[str, str] = {
     "mac.mute": r"\b(?:mute|unmute|silence|sound off|sound on|kill the sound)",
     "mac.dark_mode": r"\b(?:dark|light) ?(?:mode|theme|appearance)|\btheme\b|\bappearance\b",
     "mac.shortcut": r"\bshortcut",
-    # app actions Laya picks inside an app must say what they do ("create a playlist" isn't "play")
+    # app actions Clef picks inside an app must say what they do ("create a playlist" isn't "play")
     "spotify.play": r"\b(?:play|resume|start|continue|unpause)\b", "music.play": r"\b(?:play|resume|start|continue|unpause)\b",
     "spotify.pause": r"\b(?:pause|stop|halt)\b", "music.pause": r"\b(?:pause|stop|halt)\b",
     "spotify.next": r"\b(?:next|skip)\b", "music.next": r"\b(?:next|skip)\b",
@@ -65,7 +65,7 @@ NEEDS: dict[str, str] = {
     "spotify.liked": r"\b(?:liked|likes|saved|favou?rite)", "music.favourites": r"\b(?:liked|loved|favou?rite)",
     "spotify.search": r"\b(?:play|put on|listen|search)\b", "spotify.volume": r"\b(?:volume|louder|quieter|turn)",
 }
-# actions that only read their regex groups (they can't parse a paraphrase themselves): when Laya
+# actions that only read their regex groups (they can't parse a paraphrase themselves): when Clef
 # picked them, Gemma fills the arguments first and anything still missing is asked for
 PREFILL = {"whatsapp.message", "whatsapp.open_chat", "whatsapp.message_open"}
 

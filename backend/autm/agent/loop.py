@@ -1,7 +1,7 @@
 """The agent loop (spec 8): route, then observe -> decide -> act -> verify.
 
-Rules first (~0 ms), Laya for every decision (~20 ms), Gemma only to write words. The click and
-form paths run through the Laya-first actor (autm.actor); its only path to Gemma is TextNeed.
+Rules first (~0 ms), Clef for every decision (~0.5 s), Gemma only to write words. The click and
+form paths run through the Clef-first actor (autm.actor); its only path to Gemma is TextNeed.
 Every task narrates itself in the notch and logs per-stage timings.
 """
 
@@ -21,7 +21,7 @@ from ..actor.actor import Actor, ActorFailure
 from ..actor.log import DecisionLog
 from ..actor.text_need import TextNeed
 from ..control import Control, ControlError
-from ..learn import jobs, teach
+from ..learn import teach
 from ..learn import workflow as workflows
 from ..learn.workflow import Library
 from ..models.base import Timings
@@ -54,7 +54,7 @@ TERMINAL_APPS = {"com.mitchellh.ghostty": "Ghostty", "com.googlecode.iterm2": "i
                  "com.apple.Terminal": "Terminal"}     # preference order when you just say "the terminal"
 NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
 
-# verbs that change *which kind* of thing happens: if the request says one and Laya's pick among an
+# verbs that change *which kind* of thing happens: if the request says one and Clef's pick among an
 # app's actions doesn't, the pick is wrong ("close Spotify" once became "pause the music")
 _CONTROL_VERBS = {"close", "quit", "exit", "kill", "hide", "minimize", "minimise", "uninstall", "delete",
                   "remove", "open", "launch", "send", "message", "text", "call", "share", "download", "install"}
@@ -93,7 +93,7 @@ def _verb_conflict(task: str, action: Tool | Intent) -> str | None:
     offered = set(re.findall(r"[a-z]+", f"{key} {action.description}".lower()))
     missing = said - offered
     return min(missing) if said and missing == said else None   # form_fill, ui_action and workflows make no Gemma calls
-SKILL_P = 0.70          # Laya yes/no needed to run a taught skill whose trigger wasn't said verbatim
+SKILL_P = 0.70          # Clef yes/no needed to run a taught skill whose trigger wasn't said verbatim
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 
 FRIENDLY = {
@@ -118,12 +118,12 @@ _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i wan
                         r"show|find|start|stop|move|make|create|search|send|message|close|put|take)\b", re.I)
 
 
-# Tools Laya may pick for a request no exact phrase covered: global ones (widgets, the Mac, the new
+# Tools Clef may pick for a request no exact phrase covered: global ones (widgets, the Mac, the new
 # domains). App actions get their own app-aware choice (_adapter_for); the agent's skills (apps,
 # clicking, typing, the terminal, answers) keep their own rungs of the ladder.
 # Browser keys (back, close tab...) only make sense with a browser in front: _in_browser picks them.
-LAYA_TOOLS = [t for t in tool_registry.TOOLS
-              if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer", "browser")]
+DECIDER_TOOLS = [t for t in tool_registry.TOOLS
+                 if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer", "browser")]
 
 
 async def _app_processes(name: str) -> list[int]:
@@ -140,14 +140,14 @@ class AgentFailure(Exception):
 
 
 class AgentLoop:
-    def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
+    def __init__(self, session: Any, decider: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
-                 skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None,
+                 skills: Library | None = None, conversation: Conversation | None = None,
                  eyes: Any = None, memory: Any = None, answerer: Answerer | None = None):
         self.s = session
         self.memory = memory                      # autm.memory.Memory: what worked and failed before
         self.advice = Advice()
-        self.laya = laya
+        self.decider = decider
         self.gemma = gemma
         self.text = TextNeed(gemma)
         self.apps = apps
@@ -155,7 +155,6 @@ class AgentLoop:
         self.decisions = decisions or DecisionLog()
         self.teacher = teacher or teach.Teacher()
         self.skills = skills or Library()
-        self.on_trained = on_trained
         self.task = ""
         self.t = Timings()
         self.conversation = conversation or Conversation()
@@ -169,7 +168,7 @@ class AgentLoop:
         self._budget: Any = None                  # the task's time limit (Autopilot extends it)
 
     def actor(self) -> Actor:
-        return Actor(self.control, self.laya, self.text, decisions=self.decisions, ask=self._ask,
+        return Actor(self.control, self.decider, self.text, decisions=self.decisions, ask=self._ask,
                      confirm=lambda prompt, detail: self._confirm(prompt, detail, ConfirmRisk.DESTRUCTIVE),
                      progress=self._progress, timings=self.t, app_name=self._app_name)
 
@@ -246,10 +245,6 @@ class AgentLoop:
     async def _route(self, prefetch: asyncio.Task) -> tuple[str, dict]:
         if (hint := teach.is_teach(self.task)) is not None:  # "learn this" / "learn how to X"
             return "teach", {"hint": hint}
-        if teach.is_train(self.task):
-            return "train", {}
-        if teach.is_rollback(self.task):
-            return "rollback", {}
         if (r := teach.routine(self.task)) is not None:    # "when I say start dev, open Cursor and …"
             return "routine", {"trigger": r[0], "steps": r[1]}
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
@@ -283,8 +278,8 @@ class AgentLoop:
             return m.skill, m.args
         if pick := self._usable(await self._adapter_for(prefetch)):   # the app's own scripting beats clicking
             return "tool", self._tool_args(pick)
-        tools = [t for t in LAYA_TOOLS if t.name not in self.advice.avoid_tools]
-        if pick := await tool_select.by_laya(self.laya, self.task, tools, gemma=self.gemma):   # said differently
+        tools = [t for t in DECIDER_TOOLS if t.name not in self.advice.avoid_tools]
+        if pick := await tool_select.by_decider(self.decider, self.task, tools, gemma=self.gemma):   # said differently
             return "tool", self._tool_args(pick)
         if wf := await self._taught_skill_for():             # said differently than the trigger
             return "workflow", {"workflow": wf, "params": {}}
@@ -292,11 +287,11 @@ class AgentLoop:
             return "answer", {}                                     # "how big is my downloads folder" still can
         if h := rules.hint(self.task):                        # strong keywords
             return h, {}
-        if not self.laya.ready.is_set():
+        if not self.decider.ready.is_set():
             await self._progress("Getting ready…")
-        d = await self.laya.route(self.task)                  # yes/no per skill, ~20 ms
-        log.info("laya route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
-        self.trace["laya_route"] = {"choice": d.choice, "confidence": round(d.confidence, 3)}
+        d = await self.decider.route(self.task)                  # yes/no per skill, one call
+        log.info("decider route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
+        self.trace["decider_route"] = {"choice": d.choice, "confidence": round(d.confidence, 3)}
         return d.choice, {}
 
     # MARK: memory
@@ -331,7 +326,7 @@ class AgentLoop:
         return tool_select.Pick(t, None, "memory", 1.0, args=dict(sc.args))
 
     async def _remember(self, skill: str | None, ok: bool, summary: str) -> None:
-        if self.memory is None or not skill or skill in ("teach", "train", "rollback", "ask_user"):
+        if self.memory is None or not skill or skill in ("teach", "ask_user"):
             return
         if not ok and summary == "Something went wrong":     # a crash says nothing about whether the route was right
             return
@@ -372,17 +367,17 @@ class AgentLoop:
                     return tool_select.Pick(tool_registry.for_intent(intent), m, "rule", 1.0,
                                             args={k: v for k, v in m.groupdict().items() if v})
         scoped = [a for a in candidates if not a.always]
-        if not scoped or not self.laya.ready.is_set():
+        if not scoped or not self.decider.ready.is_set():
             return None
         options: dict[str, Tool] = {}
-        for a in scoped:                                      # Laya picks within a small, closed set:
+        for a in scoped:                                      # Clef picks within a small, closed set:
             for t in tool_registry.for_app(a):                # the app's actions and the tools for it
                 if t.named_only and a not in named:
                     continue
                 label = t.description.split(": ", 1)[-1]
                 options.setdefault(label if len(scoped) == 1 else f"{a.name}: {label}", t)
-        d = await self.laya.choose({"request": self.task, "app": ", ".join(a.name for a in scoped)},
-                                   prompts.LAYA_WHICH_INTENT, list(options) + ["something else"])
+        d = await self.decider.choose({"request": self.task, "app": ", ".join(a.name for a in scoped)},
+                                      prompts.DECIDER_WHICH_INTENT, list(options) + ["something else"])
         log.info("adapter choice %r (%.2f)", d.choice, d.confidence)
         if d.choice in options and d.confidence >= 0.5:
             t = options[d.choice]
@@ -392,7 +387,7 @@ class AgentLoop:
             if why := tool_select.allowed(t, self.task):
                 log.info("adapter choice %s refused by policy: %s", t.name, why)
                 return None
-            return tool_select.Pick(t, None, "laya", d.confidence, options=list(options))
+            return tool_select.Pick(t, None, "decider", d.confidence, options=list(options))
         return None
 
     async def _in_browser(self) -> tool_select.Pick | None:
@@ -441,7 +436,7 @@ class AgentLoop:
             self.trace.setdefault("picks", []).append({"tool": pick.tool.name, "how": pick.how,
                                                        "confidence": round(pick.confidence, 3), "args": dict(pick.args)})
         options = [o for o in pick.options if o != pick.tool.description] + [pick.tool.description] \
-            if pick.how in ("laya", "gemma") and pick.options else [pick.tool.description]
+            if pick.how in ("decider", "gemma") and pick.options else [pick.tool.description]
         self.notch_ref = self.decisions.route(kind="tool", task=self.task, options=options,
                                               choice=options.index(pick.tool.description), how=pick.how,
                                               confidence=pick.confidence, tool=pick.tool.name, domain=pick.tool.domain)
@@ -595,10 +590,10 @@ class AgentLoop:
 
     async def _taught_skill_for(self) -> workflows.Workflow | None:
         skills = self.skills.all()
-        if not skills or not self.laya.ready.is_set() or not hasattr(self.laya, "yes_no"):
+        if not skills or not self.decider.ready.is_set() or not hasattr(self.decider, "yes_no"):
             return None
-        probs = await self.laya.yes_no({"request": self.task}, [
-            prompts.laya_runs_skill(wf.name, wf.description) for wf in skills])
+        probs = await self.decider.yes_no({"request": self.task}, [
+            prompts.decider_runs_skill(wf.name, wf.description) for wf in skills])
         best = max(range(len(skills)), key=lambda i: probs[i])
         log.info("taught skill check: %s (%.2f)", skills[best].name, probs[best])
         return skills[best] if probs[best] >= SKILL_P else None
@@ -634,9 +629,9 @@ class AgentLoop:
         """Dictation guard: long voice input that isn't an instruction (e.g. you talking about Autm)."""
         if _ADDRESSED.search(self.task) or tool_select.by_rule(self.task):
             return True
-        if len(self.task.split()) <= 12 or not self.laya.ready.is_set():
+        if len(self.task.split()) <= 12 or not self.decider.ready.is_set():
             return True
-        p = await self.laya.check({"request": self.task}, prompts.LAYA_IS_INSTRUCTION)
+        p = await self.decider.check({"request": self.task}, prompts.DECIDER_IS_INSTRUCTION)
         log.info("dictation guard: P(instruction)=%.2f for %d words", p, len(self.task.split()))
         return p >= 0.5
 
@@ -645,7 +640,7 @@ class AgentLoop:
     async def _do_open_app(self, args: dict, _prefetch) -> str:
         bid, name = args.get("bundle_id"), args.get("name")
         if not bid:
-            d = await self.laya.choose({"task": self.task}, prompts.LAYA_WHICH_APP, self.apps.names())
+            d = await self.decider.choose({"task": self.task}, prompts.DECIDER_WHICH_APP, self.apps.names())
             if d.confidence < policy.MAYBE:
                 raise AgentFailure("I'm not sure which app you mean")
             name, bid = d.choice, self.apps.apps[d.choice]
@@ -799,18 +794,8 @@ class AgentLoop:
     async def _do_teach(self, args: dict, _prefetch) -> str:
         if self.teacher.recording:
             raise AgentFailure("I'm already watching; say “done” when you're finished")
-        return await self.teacher.run(self.s, self.laya, self.gemma, args.get("hint", ""), progress=self._progress,
-                                      library=self.skills, on_trained=self.on_trained, ask=lambda q: self._ask(q))
-
-    async def _do_train(self, _args: dict, _prefetch) -> str:
-        await self._progress("Practicing on your corrections")
-        from ..actor.log import data_dir
-        data = sorted((data_dir() / "skills").glob("*.examples.jsonl"))
-        # keep what synthetic data taught (notch widgets, in-app navigation) while learning from you
-        data += [p for p in (data_dir() / "synth" / "synth-train.jsonl",) if p.exists()]
-        with self.t.stage("train"):
-            result = await jobs.train_and_swap(self.laya, data, from_log=True)
-        return jobs.summary(result)
+        return await self.teacher.run(self.s, self.gemma, args.get("hint", ""), progress=self._progress,
+                                      library=self.skills, ask=lambda q: self._ask(q))
 
     async def _do_look(self, _args: dict, _prefetch) -> str:
         """Eyes: screenshot the front window, read it (OCR), and let Gemma's vision answer."""
@@ -854,10 +839,6 @@ class AgentLoop:
         if len(said) > 120:
             await self.s.send("chat_reply", ChatReply(text=said, task=False))
         return said
-
-    async def _do_rollback(self, _args: dict, _prefetch) -> str:
-        name = await jobs.rollback(self.laya)
-        return "Back to my original skills" if name == "base" else f"Back to {name}"
 
     async def _do_routine(self, args: dict, _prefetch) -> str:
         """Save a spoken routine: its steps are requests, run in order like a chain when you say it."""
@@ -991,7 +972,7 @@ class AgentLoop:
         self.routed = (skill, getattr(adapter, "name", None), getattr(intent, "key", None))
 
     async def _do_ui_action(self, args: dict, prefetch) -> str:
-        """Laya's clicks; a longer request they can't finish goes to Autopilot (vision + accessibility)."""
+        """Clef's clicks; a longer request they can't finish goes to Autopilot (vision + accessibility)."""
         try:
             return await self._ui_action(args, prefetch)
         except (AgentFailure, ActorFailure) as e:
@@ -1001,7 +982,7 @@ class AgentLoop:
             raise
 
     async def _ui_action(self, _args: dict, prefetch) -> str:
-        """Laya-first: rules split the request into steps; each is matched, decided and verified."""
+        """Clef-first: rules split the request into steps; each is matched, decided and verified."""
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         steps = intents.parse(self.task).steps
         if steps and all(s.implied for s in steps):
@@ -1030,7 +1011,7 @@ class AgentLoop:
             raise AgentFailure("That took too long, so I stopped")
 
     async def _plan_and_act(self, tree: Tree) -> str:
-        """Gemma plans what's left from the live screen; Laya does each step; repeat until done
+        """Gemma plans what's left from the live screen; Clef does each step; repeat until done
         (Gemma returns no steps), up to 3 rounds. Return after typing a message always asks first."""
         actor = self.actor()
         app, name = tree.app, self._app_name(tree.app).title()

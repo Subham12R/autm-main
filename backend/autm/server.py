@@ -22,22 +22,21 @@ from .agent.answer import Answerer
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
 from .agent.rules import AppIndex
-from .learn import jobs, teach
+from .learn import teach
 from .learn.workflow import Library
 from .models.base import ModelWorker
 from .models.eyes import GemmaEyes
 from .models.gemma import GemmaWriter
-from .models.laya import LayaDecider
-from .memory import Memory, laya_embed
+from .models.clef import ClefDecider
+from .models.embedder import Embedder
+from .memory import Memory, encoder_embed
 from .protocol import (
-    BlobState,
     Envelope,
     ErrorCode,
     ErrorPayload,
     HelloAck,
     Model,
     TaskQueued,
-    UiState,
     make,
     parse,
 )
@@ -82,7 +81,8 @@ class Backend:
         self.demo = demo
         self.load_models = load_models
         self.worker = ModelWorker()
-        self.laya = LayaDecider(self.worker)
+        self.embedder = Embedder(self.worker)              # small sentence encoder: shortlists, matcher, memory
+        self.decider = ClefDecider(self.worker, self.embedder)
         self.gemma = GemmaWriter(self.worker)
         self.eyes = GemmaEyes(self.worker)
         # what writes and what sees: Gemma on this Mac unless you picked a provider (Settings › Models)
@@ -94,18 +94,18 @@ class Backend:
         self.skills = Library()
         self.conversation = Conversation()          # follow-ups ("bit more", "play it") across tasks
         self.answerer = Answerer()                  # spoken questions and their follow-ups ("and in euros?")
-        self.memory = Memory(embed=laya_embed(self.laya)) if settings.load_prefs().get("memory", True) else None
+        self.memory = Memory(embed=encoder_embed(self.decider)) if settings.load_prefs().get("memory", True) else None
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
     async def start_models(self) -> None:
-        """Laya stays loaded (decisions on every step); Gemma loads on demand."""
+        """Clef and the encoder stay loaded (decisions on every step); Gemma loads on demand."""
         self.apps = await asyncio.to_thread(AppIndex)
         log.info("indexed %d apps", len(self.apps.apps))
         try:
-            await self.laya.load()
+            await self.decider.load()
         except Exception:
-            log.exception("laya failed to load")
+            log.exception("clef failed to load")
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Only `/ws?token=<token>` may upgrade; everything else gets 403."""
@@ -198,8 +198,8 @@ class Backend:
     async def _run_task(self, text: str, source: str) -> None:
         if self.session is None:
             return
-        await AgentLoop(self.session, self.laya, self.writer, self.apps or AppIndex(), decisions=self.decisions,
-                        teacher=self.teacher, skills=self.skills, on_trained=self._trained,
+        await AgentLoop(self.session, self.decider, self.writer, self.apps or AppIndex(), decisions=self.decisions,
+                        teacher=self.teacher, skills=self.skills,
                         conversation=self.conversation, eyes=self.seer, memory=self.memory,
                         answerer=self.answerer).run(text, source=source)
 
@@ -325,13 +325,6 @@ class Backend:
         if not st.path:
             return "I couldn't see the screen. Allow Screen Recording for Autm in Privacy & Security"
         return await self.seer.look(st.path, question, eyes.as_text(st)) or "I looked, but couldn't make sense of it"
-
-    async def _trained(self, result: dict) -> None:
-        """Background training finished: say so in the notch."""
-        if self.session is not None:
-            state = BlobState.HAPPY if result.get("accepted") else BlobState.IDLE
-            await self.session.send("ui_state", UiState(agent_id="main", state=state,
-                                                        label=jobs.summary(result)[:80], expand=True))
 
     async def _notify_queued(self, label: str, position: int) -> None:
         if self.session is not None:

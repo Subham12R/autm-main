@@ -1,9 +1,9 @@
-"""Actor benchmark over snapshot fixtures: `python -m autm.actor.bench [--laya] [--verbose]`.
+"""Actor benchmark over snapshot fixtures: `python -m autm.actor.bench [--decider] [--verbose]`.
 
 For every case, each planned step is ranked exactly as the actor ranks it. Reports:
   - top-1: the matcher alone
   - near-ties caught: wrong top-1s that the gap flagged for a double-check
-  - with double-check: top-1 after the near-tie check (Laya yes/no with --laya; otherwise an
+  - with double-check: top-1 after the near-tie check (Clef yes/no with --decider; otherwise an
     oracle that assumes the check succeeds whenever the right element is in the top 3)
   - latency per decision (match + decide), p50 / p95
   - Gemma calls (must be 0: none of these steps write text)
@@ -18,7 +18,7 @@ import statistics
 import time
 
 from ..perception import snapshot
-from . import decide as decider
+from . import decide
 from .actor import candidates_for, query_for, rank_step
 from .fixtures import Fixture, builtin, load_dir
 from .intent import parse
@@ -39,7 +39,7 @@ def pct(xs: list[float], p: float) -> float:
     return xs[min(len(xs) - 1, int(round(p * (len(xs) - 1))))] if xs else 0.0
 
 
-async def run(fixtures: list[Fixture], laya=None, verbose: bool = False) -> dict:
+async def run(fixtures: list[Fixture], decider=None, verbose: bool = False) -> dict:
     gemma_calls = TextNeed(None)
     n = top1 = checked_ok = ties = caught = wrong = 0
     ms: list[float] = []
@@ -51,13 +51,13 @@ async def run(fixtures: list[Fixture], laya=None, verbose: bool = False) -> dict
                 t = time.perf_counter()
                 cands = candidates_for(step, els)
                 sim = None
-                if laya is not None:
-                    sim = cosine(await laya.embed(embed_texts(query_for(step), cands)))
+                if decider is not None:
+                    sim = cosine(await decider.embed(embed_texts(query_for(step), cands)))
                 ranking = rank_step(step, cands, sim)
-                tie = ranking.gap < decider.GAP
-                if laya is not None:
-                    choice = await decider.decide(step.describe(), cands, ranking, yes_no=laya.yes_no,
-                                                  state={"task": case.request, "step": step.describe()})
+                tie = ranking.gap < decide.GAP
+                if decider is not None:
+                    choice = await decide.decide(step.describe(), cands, ranking, yes_no=decider.yes_no,
+                                                 state={"task": case.request, "step": step.describe()})
                     final = choice.element
                 else:
                     best = cands[ranking.order[0]] if ranking.order else None
@@ -79,22 +79,24 @@ async def run(fixtures: list[Fixture], laya=None, verbose: bool = False) -> dict
                           f"gap {ranking.gap:.2f}{' TIE' if tie else ''}; top {top}")
     return {"n": n, "top1": top1 / max(1, n), "with_check": checked_ok / max(1, n), "near_ties": ties,
             "caught": f"{caught}/{wrong}", "p50_ms": statistics.median(ms) if ms else 0.0, "p95_ms": pct(ms, 0.95),
-            "gemma_calls": gemma_calls.calls, "mode": "laya" if laya is not None else "oracle"}
+            "gemma_calls": gemma_calls.calls, "mode": "decider" if decider is not None else "oracle"}
 
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--laya", action="store_true", help="load Laya for embeddings and the yes/no check (Mac)")
+    ap.add_argument("--decider", action="store_true", help="load Clef for embeddings and the yes/no check (Mac)")
     ap.add_argument("--verbose", "-v", action="store_true")
     args = ap.parse_args()
     fixtures = builtin() + load_dir(data_dir() / "fixtures")
-    laya = None
-    if args.laya:
+    decider = None
+    if args.decider:
         from ..models.base import ModelWorker
-        from ..models.laya import LayaDecider
-        laya = LayaDecider(ModelWorker())
-        await laya.load()
-    r = await run(fixtures, laya, args.verbose)
+        from ..models.clef import ClefDecider
+        from ..models.embedder import Embedder
+        w = ModelWorker()
+        decider = ClefDecider(w, Embedder(w))
+        await decider.load()
+    r = await run(fixtures, decider, args.verbose)
     print(f"\n{r['n']} steps over {len(fixtures)} fixtures ({r['mode']} double-check)")
     print(f"  top-1 (matcher alone)   {r['top1']:.0%}")
     print(f"  with double-check       {r['with_check']:.0%}   (target >= 85%)")

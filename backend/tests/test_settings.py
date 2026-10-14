@@ -7,19 +7,14 @@ import pytest
 from autm import settings
 from autm.actor.log import DecisionLog
 from autm.actor.matcher import Element
-from autm.learn.adapters import Adapters
 from autm.learn.workflow import Library, Workflow
 from autm.protocol import SettingsAction, SettingsActionKind as K
 
 
-class Laya:
+class Loaded:
     def __init__(self):
         self.ready = asyncio.Event()
         self.ready.set()
-        self.adapter = "v1"
-
-    async def use_adapter(self, path, name="base"):
-        self.adapter = name
 
 
 class Gemma:
@@ -31,7 +26,7 @@ class Gemma:
 
 class Backend:
     def __init__(self, folder):
-        self.laya, self.gemma = Laya(), Gemma()
+        self.decider, self.embedder, self.gemma = Loaded(), Loaded(), Gemma()
         self.skills = Library(folder / "skills")
         self.decisions = DecisionLog(folder / "decisions.jsonl")
 
@@ -43,7 +38,7 @@ def backend(tmp_path, monkeypatch):
     b = Backend(tmp_path)
     b.skills.save(Workflow(name="Send weekly report", description="Mail the report", triggers=["send the report"],
                            steps=[]))
-    (tmp_path / "skills" / "send-weekly-report.examples.jsonl").write_text("{}\n")
+    (tmp_path / "skills" / "send-weekly-report.examples.jsonl").write_text("{}\n")   # left by older versions
     return b
 
 
@@ -55,8 +50,9 @@ async def test_snapshot_lists_skills_models_and_storage(backend, tmp_path):
     info = await settings.info(backend)
     assert [s.name for s in info.skills] == ["Send weekly report"]
     assert info.skills[0].triggers == ["send the report"]
-    assert [(m.name, m.size_bytes > 0, m.loaded) for m in info.models] == [("Laya", True, True), ("Gemma", False, True)]
-    assert info.data_dir == str(tmp_path) and info.decision_log and info.training_version is None
+    assert [(m.name, m.size_bytes > 0, m.loaded) for m in info.models] == \
+        [("Clef", True, True), ("Encoder", False, True), ("Gemma", False, True)]
+    assert info.data_dir == str(tmp_path) and info.decision_log
 
 
 async def test_delete_skill_removes_workflow_and_its_training_data(backend, tmp_path):
@@ -75,14 +71,10 @@ async def test_turning_the_decision_log_off_stops_writes_and_is_remembered(backe
     assert (tmp_path / "settings.json").stat().st_mode & 0o077 == 0
 
 
-async def test_forget_learning_drops_skills_and_training_and_resets_laya(backend, tmp_path):
-    adapters = Adapters()
-    adapters.folder.mkdir(parents=True)
-    adapters.path("v1").write_bytes(b"x")
-    adapters.set_current("v1")
+async def test_forget_learning_drops_every_taught_skill(backend, tmp_path):
     msg = await settings.apply(backend, act(K.FORGET_LEARNING))
-    assert "Forgot" in msg and backend.laya.adapter == "base"
-    assert not adapters.folder.exists() and not list((tmp_path / "skills").glob("*.yaml"))
+    assert "Forgot" in msg and not list((tmp_path / "skills").glob("*.yaml"))
+    assert (await settings.info(backend)).skills == []
 
 
 async def test_clear_decisions(backend, tmp_path):

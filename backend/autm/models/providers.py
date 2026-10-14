@@ -1,6 +1,6 @@
 """Bring-your-own models for writing and seeing (Settings › Models).
 
-Laya always runs on this Mac and makes every decision (which tool, which element, approvals). What
+Clef always runs on this Mac and makes every decision (which tool, which element, approvals). What
 can move off device, by your choice, per area:
 
   writer  compose, answers, chat, scripts, sheets and docs, tool arguments, planning

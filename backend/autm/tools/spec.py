@@ -1,9 +1,10 @@
-"""What a tool is: a typed capability Laya can pick and Gemma can fill.
+"""What a tool is: a typed capability Clef can pick and Gemma can fill.
 
-Every capability is a `Tool` with a name, a one-line description (Laya's yes/no wording and
+Every capability is a `Tool` with a name, a one-line description (the option Clef reads and
 Gemma's function description), typed parameters, a risk level the policy acts on, exact trigger
-phrases, and training phrasings. Gemma 4 sees tools as native function declarations and answers
-with `<|tool_call>call:name{key:value,...}<tool_call|>`; `parse_calls` reads that back.
+phrases, and example phrasings (train / held-out). Gemma 4 sees tools as native function
+declarations and answers with `<|tool_call>call:name{key:value,...}<tool_call|>`; `parse_calls`
+reads that back.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ class Tool:
     params: list[Param] = field(default_factory=list)
     risk: str = "read"
     confirm: str = "never"                               # never | if_inferred | always
-    needs: str | None = None                             # a Laya pick must contain this (the verb that makes it a change)
+    needs: str | None = None                             # a Clef pick must contain this (the verb that makes it a change)
     triggers: list[str] = field(default_factory=list)    # exact phrases; named groups become args
     examples: tuple[list[str], list[str]] = ((), ())     # (training phrasings, held-out phrasings)
     app: "AppAdapter | None" = None                      # the app it acts on (scoping, progress, bundle id)

@@ -1,9 +1,9 @@
-"""Multi-step requests inside an app: Gemma plans the steps, Laya does them.
+"""Multi-step requests inside an app: Gemma plans the steps, Clef does them.
 
 "search for RG, open the chat and say hi" is more than the rule parser can split. Gemma gets the
 request and a compact list of what's on screen (as untrusted data) and writes short step phrases
 ("click “New Chat”", "type “hi” into “Message”", "press return"). Each phrase goes through the
-same parser and the same Laya actor as a spoken step, so every element is still matched against
+same parser and the same Clef actor as a spoken step, so every element is still matched against
 the live screen, risky steps still need your OK, and each step is verified before the next.
 """
 

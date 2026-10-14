@@ -11,7 +11,7 @@ from autm.actor.log import NullLog
 from autm.memory import FLOOR, Memory
 from autm.tools import registry
 from autm.tools.domains.common import WidgetFailure
-from tests.test_teach import Control, Laya, Session
+from tests.test_teach import Control, Session, StubDecider
 
 
 @pytest.fixture
@@ -62,6 +62,22 @@ async def test_old_entries_fade_and_can_be_inspected_and_wiped(mem):
     assert mem.stats() == {} and await mem.recall("open spotify") == []
 
 
+async def test_vectors_of_another_size_are_rebuilt_and_re_embedded(tmp_path):
+    """A memory.db from the old 1024-d encoder: the vectors table is rebuilt at the new size and every
+    stored task is re-embedded before the first recall, so nothing remembered is lost."""
+    old = Memory(tmp_path / "memory.db", dim=1024)
+    await old.remember("show my calendar", True, route="tool", tool="notch.show_calendar")
+    await old.remember("add milk to my to-dos", False, route="tool", tool="notch.add_reminder", summary="wrong list")
+    old.db.close()
+    new = Memory(tmp_path / "memory.db")                   # the encoder's 384
+    assert "float[384]" in new.db.execute("select sql from sqlite_master where name='vectors'").fetchone()[0]
+    assert new.db.execute("select count(*) from vectors").fetchone()[0] == 0          # until first use
+    a = await new.advice("add milk to my to-dos")
+    assert "notch.add_reminder" in a.avoid_tools
+    assert new.db.execute("select count(*) from vectors").fetchone()[0] == 3          # 2 outcomes + 1 reflection
+    assert [e.task for e in await new.recall("show my calendar")][:1] == ["show my calendar"]
+
+
 async def test_nothing_secret_is_kept(mem):
     await mem.remember("log in with password hunter2 and key sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345", False,
                        route="ui_action", summary="token sk-ant-api03-abcdefghijklmnopqrstuvwxyz012345 rejected")
@@ -81,7 +97,7 @@ async def test_a_failure_on_run_1_changes_what_run_2_does(monkeypatch, tmp_path)
     memory = Memory(tmp_path / "memory.db", dim=256)
 
     def loop():
-        return AgentLoop(Session(), Laya(), None, AppIndex({}), control=Control(), decisions=NullLog(), memory=memory)
+        return AgentLoop(Session(), StubDecider(), None, AppIndex({}), control=Control(), decisions=NullLog(), memory=memory)
 
     first = loop()
     await first.run("attach to the build session")

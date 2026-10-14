@@ -1,12 +1,13 @@
-"""Which tool a request is for: exact phrase, else Laya over a shortlist, then policy.
+"""Which tool a request is for: exact phrase, else Clef over a shortlist, then policy.
 
 1. Rule      anchored trigger phrases of the widget and new tools ("set a timer for 5 minutes").
              App tools (Spotify, WhatsApp...) keep the loop's app-aware matching (named app, the
              app in front, apps that claim the request) and are converted to tools there.
-2. Shortlist Laya's encoder ranks every tool's description and examples against the request and
-             keeps the closest few, so one Laya call stays small as the catalog grows.
-3. Laya      one batched call: a yes/no per shortlisted tool ("This request asks to <tool>."), plus
-             the notch gate when a widget tool is in play; the best must clear 0.5 and lead by 0.15.
+2. Shortlist the small sentence encoder ranks every tool's description and examples against the
+             request and keeps the closest SHORTLIST, so one Clef call stays small (~0.6 s) as the
+             catalog grows.
+3. Clef      ONE choice over the shortlist plus "none" (measured better than a yes/no per tool):
+             the pick must clear YES_FLOOR and lead the runner-up by MARGIN; "none" leaves it alone.
 4. Policy    the pick has to fit the request: the verb a change needs, no change from a question,
              nothing a tool never does (send, buy, delete) for the quiet tools.
 """
@@ -24,11 +25,11 @@ from .spec import Tool
 
 log = logging.getLogger("autm.tools")
 
-YES_FLOOR = 0.5
-MARGIN = 0.15
-GATE_FLOOR = 0.5
-SHORTLIST = 0           # 0: Laya scores every tool (the encoder shortlist dropped the right tool too often)
-ASK_GEMMA_FLOOR = 0.12  # Laya unsure but something plausible: let Gemma choose among its top few
+YES_FLOOR = 0.45        # a calibrated softmax over ~13 options: the pick must hold this much of it
+MARGIN = 0.15           # and lead the runner-up ("none" included) by this much
+SHORTLIST = 12          # tools Clef chooses between (0: all of them, ~4 s)
+NONE = "none"
+ASK_GEMMA_FLOOR = 0.12  # Clef unsure but something plausible: let Gemma choose among its top few
 ASK_GEMMA_TOP = 5
 
 # what a quiet tool never does, when the request leads with it ("send the notes to Priya"); the
@@ -55,9 +56,9 @@ _NUMBERISH = re.compile(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|t
 class Pick:
     tool: Tool
     match: re.Match | None
-    how: str                                  # "rule" | "laya" | "gemma"
+    how: str                                  # "rule" | "decider" | "gemma" | "memory"
     confidence: float
-    options: list[str] = field(default_factory=list)   # what Laya chose between (decision log)
+    options: list[str] = field(default_factory=list)   # what Clef chose between (decision log)
     args: dict[str, Any] = field(default_factory=dict)
 
 
@@ -76,7 +77,7 @@ def by_rule(task: str, tools: list[Tool] | None = None) -> Pick | None:
 
 
 def allowed(t: Tool, task: str) -> str | None:
-    """Why a Laya pick can't be acted on, or None if policy allows it."""
+    """Why a Clef pick can't be acted on, or None if policy allows it."""
     if t.risk == "never":
         return None                                   # the refusal tool explains itself
     m = FORBIDDEN.search(task)
@@ -91,14 +92,14 @@ def allowed(t: Tool, task: str) -> str | None:
     return None
 
 
-async def shortlist(laya: Any, task: str, tools: list[Tool], k: int | None = None) -> list[Tool]:
-    """The `k` tools closest to the request by Laya's encoder (all of them without one)."""
+async def shortlist(decider: Any, task: str, tools: list[Tool], k: int | None = None) -> list[Tool]:
+    """The `k` tools closest to the request by the sentence encoder (all of them without one)."""
     k = SHORTLIST if k is None else k
-    if not k or len(tools) <= k or not hasattr(laya, "embed"):
+    if not k or len(tools) <= k or not hasattr(decider, "embed"):
         return tools
     texts = [task] + [f"{t.description}. " + "; ".join(list(t.examples[0])[:3]) for t in tools]
     try:
-        vecs = await laya.embed(texts)
+        vecs = await decider.embed(texts)
     except Exception:
         log.exception("shortlist embed failed; using every tool")
         return tools
@@ -110,44 +111,42 @@ async def shortlist(laya: Any, task: str, tools: list[Tool], k: int | None = Non
     return [tools[i] for i in order]
 
 
-def statement(t: Tool) -> str:
-    return prompts.laya_notch_does(t.description)
-
-
-async def by_laya(laya: Any, task: str, tools: list[Tool] | None = None, need_gate_words: bool = False,
-                  gemma: Any = None) -> Pick | None:
-    if not getattr(laya, "ready", None) or not laya.ready.is_set() or not hasattr(laya, "predict"):
+async def by_decider(decider: Any, task: str, tools: list[Tool] | None = None, need_gate_words: bool = False,
+                     gemma: Any = None) -> Pick | None:
+    if not getattr(decider, "ready", None) or not decider.ready.is_set() or not hasattr(decider, "predict"):
         return None
     if need_gate_words and not GATE_WORDS.search(task):
         return None
-    pool = await shortlist(laya, task, tools or registry.TOOLS)
-    questions = {f"i{n}": {"type": "noul", "instructions": statement(t)} for n, t in enumerate(pool)}
-    gated = any(t.domain == "notch" for t in pool)
-    if gated:
-        questions["notch"] = {"type": "noul", "instructions": prompts.LAYA_IS_NOTCH}
-    r = await laya.predict({"request": task}, questions)
-    probs = [r["answers"][f"i{n}"]["noul"] for n in range(len(pool))]
-    ranked = sorted(range(len(pool)), key=lambda n: probs[n], reverse=True)
-    best = probs[ranked[0]]
+    pool = await shortlist(decider, task, tools or registry.TOOLS)
+    by_name = {t.name: t for t in pool}
+    criteria = {t.name: t.description for t in pool} | {NONE: prompts.DECIDER_NO_TOOL}
+    r = await decider.predict({"request": task},
+                              {"tool": {"type": "choice", "instructions": prompts.DECIDER_WHICH_TOOL, "criteria": criteria}})
+    probs = {k: float(p) for k, p in r["answers"]["tool"]["probabilities"].items() if k in criteria}
+    ranked = sorted(probs, key=probs.get, reverse=True)
+    top = ranked[0]
+    best = probs[top]
     second = probs[ranked[1]] if len(ranked) > 1 else 0.0
-    t = pool[ranked[0]]
-    gate = r["answers"]["notch"]["noul"] if gated else 1.0
-    log.info("tool laya: %s (%.2f, next %.2f%s)", t.name, best, second, f", notch gate {gate:.2f}" if gated else "")
+    log.info("tool decider: %s (%.2f, next %s %.2f)", top, best, ranked[1] if len(ranked) > 1 else "-", second)
     options = [x.description for x in pool]
-    if best < YES_FLOOR or best - second < MARGIN or (t.domain == "notch" and gate < GATE_FLOOR):
-        if gemma is None or best < ASK_GEMMA_FLOOR:
+    if top == NONE or best < YES_FLOOR or best - second < MARGIN:
+        if top == NONE and best >= YES_FLOOR:                 # sure it's none of them: leave it alone
             return None
-        return await by_gemma(gemma, task, [pool[n] for n in ranked[:ASK_GEMMA_TOP] if probs[n] >= ASK_GEMMA_FLOOR / 2],
-                              options, {pool[n].name: probs[n] for n in ranked[:ASK_GEMMA_TOP]})
+        cands = [n for n in ranked if n != NONE]
+        if gemma is None or not cands or probs[cands[0]] < ASK_GEMMA_FLOOR:
+            return None
+        return await by_gemma(gemma, task, [by_name[n] for n in cands[:ASK_GEMMA_TOP] if probs[n] >= ASK_GEMMA_FLOOR / 2],
+                              options, {n: probs[n] for n in cands[:ASK_GEMMA_TOP]})
+    t = by_name[top]
     if why := allowed(t, task):
         log.info("tool pick %s refused by policy: %s", t.name, why)
         return None
-    return Pick(t, None, "laya", best, options=options)
+    return Pick(t, None, "decider", best, options=options)
 
 
 async def by_gemma(gemma: Any, task: str, candidates: list[Tool], options: list[str],
-                   laya_probs: dict[str, float]) -> Pick | None:
-    """Laya narrowed it down but wasn't sure: Gemma 4 chooses with a native tool call over those
+                   decider_probs: dict[str, float]) -> Pick | None:
+    """Clef narrowed it down but wasn't sure: Gemma 4 chooses with a native tool call over those
     candidates (or none), and fills the arguments in the same call. Policy still has the last word."""
     if not candidates or not hasattr(gemma, "tool_calls"):
         return None
@@ -165,7 +164,7 @@ async def by_gemma(gemma: Any, task: str, candidates: list[Tool], options: list[
     args = got.args if not got.error else {}           # still invalid after the retry: the tool asks for what it needs
     if not _NUMBERISH.search(task):                    # "decrease the brightness" has no level in it
         args = {k: v for k, v in args.items() if not isinstance(v, (int, float)) or isinstance(v, bool)}
-    return Pick(t, None, "gemma", laya_probs.get(t.name, 0.0), options=options, args=args)
+    return Pick(t, None, "gemma", decider_probs.get(t.name, 0.0), options=options, args=args)
 
 
 # MARK: compound requests ("play lo-fi and start a 25 minute timer")

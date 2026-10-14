@@ -1,8 +1,8 @@
-"""The Laya-first actor: observe -> match -> decide -> act -> verify, one step at a time.
+"""The Clef-first actor: observe -> match -> decide -> act -> verify, one step at a time.
 
-Laya (via the matcher's encoder term and the near-tie yes/no) decides every mouse and keyboard
-action; Gemma is reachable only through `TextNeed`, for words that don't exist yet. Every
-decision goes to the decision log, and its outcome follows.
+The matcher (with the sentence encoder's similarity) and Clef (the near-tie yes/no) decide every
+mouse and keyboard action; Gemma is reachable only through `TextNeed`, for words that don't exist
+yet. Every decision goes to the decision log, and its outcome follows.
 """
 
 from __future__ import annotations
@@ -50,13 +50,13 @@ class Located:
 
 
 class Actor:
-    def __init__(self, control: Any, laya: Any, text: TextNeed, *, decisions: DecisionLog,
+    def __init__(self, control: Any, decider: Any, text: TextNeed, *, decisions: DecisionLog,
                  ask: Callable[[str, list[str] | None], Awaitable[str]],
                  confirm: Callable[[str, str | None], Awaitable[bool]],
                  progress: Callable[[str, str | None], Awaitable[None]],
                  timings: Timings | None = None, app_name: Callable[[str | None], str] | None = None):
         self.control = control
-        self.laya = laya
+        self.decider = decider
         self.text = text
         self.decisions = decisions
         self.ask = ask
@@ -67,8 +67,8 @@ class Actor:
         self.history: list[str] = []
 
     @property
-    def _laya_ready(self) -> bool:
-        ready = getattr(self.laya, "ready", None)
+    def _decider_ready(self) -> bool:
+        ready = getattr(self.decider, "ready", None)
         return bool(ready and ready.is_set())
 
     # MARK: observe
@@ -168,14 +168,14 @@ class Actor:
 
         with self.t.stage(f"match{index}"):
             similarity = None
-            if self._laya_ready and hasattr(self.laya, "embed"):
-                similarity = cosine(await self.laya.embed(embed_texts(query_for(step), candidates)))
+            if self._decider_ready and hasattr(self.decider, "embed"):
+                similarity = cosine(await self.decider.embed(embed_texts(query_for(step), candidates)))
             ranking = rank_step(step, candidates, similarity)
         state = {"task": task, "step": step.describe(), "app": self.app_name(tree.app),
                  "done so far": "; ".join(self.history[-2:]) or "nothing yet"}
         with self.t.stage(f"decide{index}"):
             choice = await decider.decide(step.describe(), candidates, ranking,
-                                          yes_no=self.laya.yes_no if self._laya_ready else None,
+                                          yes_no=self.decider.yes_no if self._decider_ready else None,
                                           ask=self.ask, state=state)
         log.info("step %r -> %s via %s (%.2f) gap=%.2f top=%s", step.describe(),
                  choice.element.describe() if choice.element else None, choice.how, choice.confidence,
@@ -268,13 +268,13 @@ class Actor:
             return True
         if step.verb in ("select", "open", "focus") and e.kind in ("row", "cell", "field", "search", "tab"):
             return True                               # selection/focus often isn't reflected in the tree
-        if not self._laya_ready:
+        if not self._decider_ready:
             return True                               # nothing to ask; the stall check is the caller's
         state = {"task": task, "step": step.describe(), "used": e.describe(),
                  "screen now": ", ".join(x.label for x in after[:25] if x.label)}
         with self.t.stage("verify"):
-            (p,) = await self.laya.yes_no(state, [prompts.laya_step_worked(step.describe())])
-        log.info("verify %r: no visible change, laya says %.2f", step.describe(), p)
+            (p,) = await self.decider.yes_no(state, [prompts.decider_step_worked(step.describe())])
+        log.info("verify %r: no visible change, decider says %.2f", step.describe(), p)
         return p >= 0.5
 
     def _outcome(self, located: Located, outcome: str, **extra: Any) -> None:
@@ -298,7 +298,7 @@ class Actor:
         kinds = {fid: by_id[fid].kind for fid in fields}
         await self.progress("Reading the form", tree.app)
         with self.t.stage("form_plan"):
-            values = await forms.fill(task, fields, kinds, yes_no=self.laya.yes_no if self._laya_ready else None)
+            values = await forms.fill(task, fields, kinds, yes_no=self.decider.yes_no if self._decider_ready else None)
         wants_prose = re.search(r"\b(saying|that says|telling|asking|with a (?:note|message|comment))\b", task, re.I)
         for fid in forms.writing_fields(fields, kinds):
             if fid not in values and wants_prose:

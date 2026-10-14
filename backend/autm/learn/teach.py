@@ -1,12 +1,9 @@
-"""The "learn this" skill: you demonstrate, Autm writes it down and practices.
+"""The "learn this" skill: you demonstrate, Autm writes it down.
 
 "Hey Autm, learn this" (or "watch me", "learn how to <name>") starts recording; the notch shows
 a red "Learning…" state. "done" (or ⌥Esc) ends it. Then:
-  1. Gemma writes the workflow (skills/<name>.yaml) from the recording,
-  2. Gemma writes synthetic training data from the recorded snapshots,
-  3. Laya trains on it (plus the decision log and a replay set) in the background, and the new
-     weights are kept only if they score better.
-Saying a trigger phrase later runs the workflow through the Laya-first actor.
+Gemma writes the workflow (skills/<name>.yaml) from the recording. Nothing is trained: saying a
+trigger phrase later runs the workflow through the Clef-first actor, which decides zero-shot.
 """
 
 from __future__ import annotations
@@ -20,9 +17,8 @@ from typing import Any, Awaitable, Callable
 
 from ..actor.log import data_dir
 from ..protocol import ActResult, Recording, RecordStart, RecordStop
-from . import author, jobs
-from .data import save
-from .workflow import Library, slug
+from . import author
+from .workflow import Library
 
 log = logging.getLogger("autm.teach")
 
@@ -38,10 +34,6 @@ _TEACH = re.compile(
 _DONE = re.compile(r"^(?:(?:ok(?:ay)?|so|yeah|alright),? )?(?:done|i'?m done|it'?s done|it is done|we'?re done|all done|"
                    r"that'?s it|that'?s all|finished|i'?m finished|i'?ve finished|stop learning|done learning|stop recording|"
                    r"finish(?: recording| learning)?|end recording)[.!]?$", re.I)
-_TRAIN = re.compile(r"^(?:practi[cs]e|train(?: yourself)?|learn from (?:my )?corrections|get better(?: at clicking)?|"
-                    r"improve(?: yourself)?)[.!]?$", re.I)
-_ROLLBACK = re.compile(r"^(?:undo (?:the )?(?:last )?(?:training|learning)|roll ?back(?: (?:the )?training)?|"
-                       r"forget what you (?:just )?learned)[.!]?$", re.I)
 
 
 # "create a workflow that when I say start dev, you open Cursor, my terminal and Spotify and play music"
@@ -80,20 +72,11 @@ def is_done(text: str) -> bool:
     return bool(_DONE.match(text.strip()))
 
 
-def is_train(text: str) -> bool:
-    return bool(_TRAIN.match(text.strip()))
-
-
-def is_rollback(text: str) -> bool:
-    return bool(_ROLLBACK.match(text.strip()))
-
-
 class Teacher:
     """One recording at a time; `finish()` is called by "done" or ⌥Esc from the server."""
 
     def __init__(self) -> None:
         self._done: asyncio.Event | None = None
-        self.training: asyncio.Task | None = None
 
     @property
     def recording(self) -> bool:
@@ -105,9 +88,8 @@ class Teacher:
         self._done.set()
         return True
 
-    async def run(self, session: Any, laya: Any, gemma: Any, hint: str,
+    async def run(self, session: Any, gemma: Any, hint: str,
                   progress: Callable[[str], Awaitable[None]], library: Library | None = None,
-                  on_trained: Callable[[dict], Awaitable[None]] | None = None,
                   max_seconds: float = 600, ask: Callable[[str], Awaitable[str]] | None = None) -> str:
         library = library or Library()
         self._done = asyncio.Event()
@@ -150,31 +132,8 @@ class Teacher:
         raw.rename(raw.with_name(f"{path.stem}.recording.json"))
         log.info("teach: saved %s (%d steps, triggers %s)", path.name, len(wf.steps), wf.triggers)
 
-        await progress("Making practice examples")
-        others = [o for o in library.all() if slug(o.name) != slug(wf.name)]
-        ex = await author.examples(wf, reply, gemma, others)
-        data_path = data_dir() / "skills" / f"{slug(wf.name)}.examples.jsonl"
-        save(ex, data_path)
         _delete_screenshots(reply)
-
-        trigger = wf.triggers[0]
-        from ..settings import load_prefs
-        if not load_prefs().get("auto_practice", False):       # Manual (default): no training until you ask
-            return f"Learned “{wf.name}”. Say “{trigger}” to run it. Practice it from Settings › Skills"[:120]
-        # Auto: practice in the background; Autm stays usable while Laya trains (minutes)
-        all_data = sorted((data_dir() / "skills").glob("*.examples.jsonl"))
-        self.training = asyncio.create_task(self._train(laya, all_data, on_trained))
-        return f"Learned “{wf.name}”. Say “{trigger}” to run it"[:120]
-
-    async def _train(self, laya: Any, data: list[Path], on_trained: Callable[[dict], Awaitable[None]] | None) -> None:
-        try:
-            result = await jobs.train_and_swap(laya, data, from_log=True)
-        except Exception as e:
-            log.exception("training failed")
-            result = {"accepted": False, "reason": f"training failed: {e}"}
-        log.info("teach: training result %s", {k: v for k, v in result.items() if k != "loss_history"})
-        if on_trained is not None:
-            await on_trained(result)
+        return f"Learned “{wf.name}”. Say “{wf.triggers[0]}” to run it"[:120]
 
 
 def keep_recording(rec: Recording, folder: Path | None = None) -> Path:

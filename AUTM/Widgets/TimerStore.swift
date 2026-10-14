@@ -75,11 +75,11 @@ final class TimerStore {
         session = nil
     }
 
-    /// The timer a single big display shows, whoever started it (you, Laya or a Pomodoro): the running
+    /// The timer a single big display shows, whoever started it (you, Clef or a Pomodoro): the running
     /// one that ends first, else a paused one.
     var featured: NotchTimer? { soonest ?? timers.first }
 
-    /// The timer whose label matches what was said, else the one ending first (Laya: "pause the pasta timer").
+    /// The timer whose label matches what was said, else the one ending first (Clef: "pause the pasta timer").
     func find(_ label: String?) -> NotchTimer? {
         let needle = label?.lowercased().trimmingCharacters(in: .whitespaces) ?? ""
         if !needle.isEmpty, let t = timers.first(where: { $0.label.lowercased().contains(needle) }) { return t }

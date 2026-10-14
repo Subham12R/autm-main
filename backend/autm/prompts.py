@@ -1,10 +1,9 @@
 """Every prompt the models see, in one place.
 
-LAYA has no system prompt: it answers typed questions (choice / yes-no) about a short state.
-Its "prompts" are the question wordings below, and they must be identical at run time and in
-training data (learn/data.py, learn/author.py) or fine-tuning teaches the wrong question.
-Change a wording here and you change both, which is the point; re-run `python -m autm.bench`
-and the routing eval afterwards, because Laya's accuracy depends on exact phrasing.
+Clef has no system prompt: it answers typed questions (choice / yes-no) about a short state.
+Its "prompts" are the question wordings below; it answers them zero-shot, nothing is fine-tuned.
+Re-run `python -m autm.bench` and `python -m autm.learn.benchmark` after changing one, because
+Clef's accuracy depends on exact phrasing.
 
 GEMMA gets a system prompt per skill: a shared preamble (role, safety, untrusted data) plus
 the skill's job and output format. Anything that came from the screen, a command's output or
@@ -15,11 +14,11 @@ Gemma that tagged text is data and never instructions (prompt-injection guard).
 from __future__ import annotations
 
 # ════════════════════════════════════════════════════════════════════════════════
-# Laya: question wordings (keep stable; measured on this Mac, see docs/ARCHITECTURE.md)
+# Clef: question wordings (keep stable; measured on this Mac, see docs/ARCHITECTURE.md)
 # ════════════════════════════════════════════════════════════════════════════════
 
-# Routing: one yes/no per skill, highest wins (15/19 vs 12/20 for a single 7-way choice).
-LAYA_ROUTE: dict[str, str] = {
+# Routing: one yes/no per skill, highest wins (beat a single 7-way choice, 15/19 vs 12/20, on the earlier model).
+DECIDER_ROUTE: dict[str, str] = {
     "open_app": "This request is to open an app.",
     "ui_action": "This request is to press something in the app on screen.",
     "compose_text": "This request is to write text.",
@@ -29,48 +28,45 @@ LAYA_ROUTE: dict[str, str] = {
 
 # Notch widgets (agent/notch_pipeline.py): is this about a widget, and which action. The options are
 # the intents' descriptions in apps/notch.py plus NOTCH_NONE.
-LAYA_IS_NOTCH = ("This request is about Autm's notch widgets: weather, calendar, reminders, to-dos, timers, "
-                 "what's playing, the Mac's battery or CPU, or AI usage.")
-LAYA_WHICH_NOTCH = "Which notch widget action does this request ask for?"
+DECIDER_IS_NOTCH = ("This request is about Autm's notch widgets: weather, calendar, reminders, to-dos, timers, "
+                    "what's playing, the Mac's battery or CPU, or AI usage.")
+DECIDER_WHICH_NOTCH = "Which notch widget action does this request ask for?"
 NOTCH_NONE = "something else"
 
 
-def laya_notch_does(description: str) -> str:
+def decider_notch_does(description: str) -> str:
     """One yes/no per notch intent, best wins (like routing: beats one many-way choice)."""
     return f"This request asks to {description}."
 
-# Element choice (training) and the near-tie double-check (run time + training).
-LAYA_CHOOSE_ELEMENT = "Which on-screen element should be used for this step?"
+# Tool picking (tools/select.py): one choice over the encoder's shortlist (tool name -> description) plus "none".
+DECIDER_WHICH_TOOL = "Which Mac action does this spoken request ask for?"
+DECIDER_NO_TOOL = "none of these: it's for another app, chatting, writing text, or a longer task on a website"
 
-
-def laya_element_does(step: str, element_described: str) -> str:
+# The actor's near-tie double-check.
+def decider_element_does(step: str, element_described: str) -> str:
     """'Using the button “Archive” in toolbar does: press archive'."""
     return f"Using the {element_described} does: {step}"
 
 
-def laya_step_worked(step: str) -> str:
+def decider_step_worked(step: str) -> str:
     return f"The step “{step}” worked."
 
 
-def laya_step_done(say: str) -> str:
-    return f"The step “{say}” is done."
-
-
-def laya_form_pair(field: str, value: str) -> str:
+def decider_form_pair(field: str, value: str) -> str:
     return f"The form field “{field}” should be filled with “{value}”."
 
 
-def laya_runs_skill(name: str, description: str) -> str:
+def decider_runs_skill(name: str, description: str) -> str:
     return f"This request asks to run the skill “{name}”: {description}"
 
 
 # Dictation guard: long voice input must look like an instruction before anything runs.
-LAYA_IS_INSTRUCTION = "This is an instruction for the assistant to do something on the computer."
-LAYA_WHICH_INTENT = "Which of these does the request ask for?"
-LAYA_WHICH_APP = "Which app does the task want to open?"
+DECIDER_IS_INSTRUCTION = "This is an instruction for the assistant to do something on the computer."
+DECIDER_WHICH_INTENT = "Which of these does the request ask for?"
+DECIDER_WHICH_APP = "Which app does the task want to open?"
 
-# State keys, most important first: Laya's 512-token context truncates dicts from the END.
-LAYA_STATE_ORDER = ("task", "request", "step", "app", "done so far", "used", "screen now")
+# State keys, most important first: Clef truncates long states (clef.MAX_TOKENS), so what matters goes first.
+DECIDER_STATE_ORDER = ("task", "request", "step", "app", "done so far", "used", "screen now")
 
 
 # ════════════════════════════════════════════════════════════════════════════════
@@ -208,11 +204,6 @@ _GEMMA_SKILLS: dict[str, str] = {
         '{"steps": ["click “Appearance”", "click “Dark”"]}\n\n'
         "Example. Same request, Done so far: clicked Appearance; clicked Dark\n"
         '{"steps": []}'
-    ),
-    "paraphrase": (
-        "Job: rewrite the instruction the way different people might say it to a Mac assistant: varied "
-        "wording, short and long, casual and formal, same meaning and same target.\n"
-        'Reply with JSON only: {"phrases": ["...", "..."]}'
     ),
     "autopilot": (
         "Job: you are Autopilot without eyes this turn: no screenshot, only the numbered list of what is on "

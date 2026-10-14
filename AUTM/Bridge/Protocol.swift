@@ -97,13 +97,10 @@ nonisolated enum ErrorCode: String, Codable, Sendable, CaseIterable {
 nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case refresh
     case deleteSkill = "delete_skill"
-    case rollbackTraining = "rollback_training"
     case forgetLearning = "forget_learning"
     case clearDecisions = "clear_decisions"
     case removeGemma = "remove_gemma"
     case setDecisionLog = "set_decision_log"
-    case setAutoPractice = "set_auto_practice"
-    case practice
     case setAutopilot = "set_autopilot"
     case setAutopilotDriver = "set_autopilot_driver"
     case installSkill = "install_skill"
@@ -475,7 +472,7 @@ nonisolated struct SkillInfo: Codable, Sendable, Equatable {
 }
 
 nonisolated struct ModelInfo: Codable, Sendable, Equatable {
-    /// Laya / Gemma
+    /// Clef / Encoder / Gemma
     var name: String
     /// Hugging Face repo id
     var repo: String
@@ -494,17 +491,12 @@ nonisolated struct ModelInfo: Codable, Sendable, Equatable {
 /// What the backend knows and stores, for the Settings window.
 nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var skills: [SkillInfo]
-    /// Active Laya head (absent = the base model)
-    var trainingVersion: String?
-    var trainingVersions: [String]
     var models: [ModelInfo]
     var decisionLog: Bool
     var decisionCount: Int?
     var dataDir: String
     /// Result of the last action, shown once
     var message: String?
-    /// Practice (train) right after teaching a skill; off = only when you ask
-    var autoPractice: Bool?
     var store: [StoreItem]?
     /// Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
     var autopilot: Bool?
@@ -523,14 +515,11 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case skills
-        case trainingVersion = "training_version"
-        case trainingVersions = "training_versions"
         case models
         case decisionLog = "decision_log"
         case decisionCount = "decision_count"
         case dataDir = "data_dir"
         case message
-        case autoPractice = "auto_practice"
         case store
         case autopilot
         case autopilotDriver = "autopilot_driver"
@@ -567,7 +556,7 @@ nonisolated struct Provider: Codable, Sendable, Equatable {
     }
 }
 
-/// Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Laya always runs on this Mac.
+/// Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Clef always runs on this Mac.
 nonisolated struct ProviderConfig: Codable, Sendable, Equatable {
     var writer: Provider
     var eyes: Provider

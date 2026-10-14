@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Models: which model writes and which sees the screen. Laya (Reflex) always stays here.
+/// Settings › Models: which model writes and which sees the screen. Clef (Reflex) always stays here.
 struct ProviderSection: View {
     let title: String
     let footer: String

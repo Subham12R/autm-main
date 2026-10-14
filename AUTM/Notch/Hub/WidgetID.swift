@@ -1,6 +1,6 @@
 import Foundation
 
-/// One tab of the notch hub. Raw values match the protocol's `WidgetKind`, so Laya can name them.
+/// One tab of the notch hub. Raw values match the protocol's `WidgetKind`, so Clef can name them.
 enum WidgetID: String, CaseIterable, Identifiable, Codable {
     case home, ask, prompter, skills, music, weather, calendar, todos, reminders, notices, shelf, clipboard, mixer, mirror, coding, usage, system, batteries, screentime, timers
     /// Every other widget as a grid of tiles (the Home · Shelf · Music · Grid layout).

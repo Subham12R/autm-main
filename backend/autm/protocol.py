@@ -127,13 +127,10 @@ class ErrorCode(StrEnum):
 class SettingsActionKind(StrEnum):
     REFRESH = "refresh"
     DELETE_SKILL = "delete_skill"
-    ROLLBACK_TRAINING = "rollback_training"
     FORGET_LEARNING = "forget_learning"
     CLEAR_DECISIONS = "clear_decisions"
     REMOVE_GEMMA = "remove_gemma"
     SET_DECISION_LOG = "set_decision_log"
-    SET_AUTO_PRACTICE = "set_auto_practice"
-    PRACTICE = "practice"
     SET_AUTOPILOT = "set_autopilot"
     SET_AUTOPILOT_DRIVER = "set_autopilot_driver"
     INSTALL_SKILL = "install_skill"
@@ -408,7 +405,7 @@ class SkillInfo(Model):
 
 
 class ModelInfo(Model):
-    name: str  # Laya / Gemma
+    name: str  # Clef / Encoder / Gemma
     repo: str  # Hugging Face repo id
     size_bytes: int  # On disk; 0 = not downloaded
     loaded: bool
@@ -417,14 +414,11 @@ class ModelInfo(Model):
 class SettingsInfo(Model):
     """What the backend knows and stores, for the Settings window."""
     skills: list[SkillInfo]
-    training_version: str | None = None  # Active Laya head (absent = the base model)
-    training_versions: list[str]
     models: list[ModelInfo]
     decision_log: bool
     decision_count: int | None = None
     data_dir: str
     message: str | None = None  # Result of the last action, shown once
-    auto_practice: bool | None = None  # Practice (train) right after teaching a skill; off = only when you ask
     store: list[StoreItem] | None = None
     autopilot: bool | None = None  # Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
     autopilot_driver: str | None = None  # autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)
@@ -451,7 +445,7 @@ class Provider(Model):
 
 
 class ProviderConfig(Model):
-    """Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Laya always runs on this Mac."""
+    """Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Clef always runs on this Mac."""
     writer: Provider
     eyes: Provider
     terms: list[str] | None = None  # Dictionary terms, so writing spells them right

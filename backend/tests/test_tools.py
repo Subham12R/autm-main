@@ -10,7 +10,7 @@ from autm.agent.loop import AgentLoop
 from autm.protocol import WidgetResult
 from autm.tools import registry, select
 from autm.tools.spec import ArgError, Param, Tool, parse_calls
-from tests.test_loop import APPS, FakeControl, FakeGemma, FakeLaya, FakeSession, tree
+from tests.test_loop import APPS, FakeControl, FakeGemma, FakeDecider, FakeSession, tree
 
 
 def test_every_tool_is_declared_properly():
@@ -109,9 +109,9 @@ async def test_compound_request_runs_each_part(monkeypatch):
 
     monkeypatch.setattr(osa, "run", fake_run)
     s, c = FakeSession(), ToolControl()
-    laya = FakeLaya()
-    laya.route = None
-    await AgentLoop(s, laya, FakeGemma(), APPS, control=c, decisions=NullLog()).run(
+    decider = FakeDecider()
+    decider.route = None
+    await AgentLoop(s, decider, FakeGemma(), APPS, control=c, decisions=NullLog()).run(
         "set a 25 minute timer and play my liked songs on spotify")
     assert ("widget", "timers", "start", None, 1500) in c.calls
     assert any("spotify:collection:tracks" in sc for sc in scripts)
@@ -129,20 +129,19 @@ class CallingGemma(FakeGemma):
         return self.canned
 
 
-class PickLaya(FakeLaya):
+class PickDecider(FakeDecider):
     def __init__(self, description):
         super().__init__()
         self.description, self.route = description, None
 
     async def choose(self, state, instructions, options):
-        from autm.models.laya import Decision
+        from autm.models.clef import Decision
         hit = next((o for o in options if o.endswith(self.description)), "something else")
         return Decision(hit, 0.9)
 
     async def predict(self, state, questions):
-        from autm import prompts
-        said = prompts.laya_notch_does(self.description)
-        return {"answers": {k: {"noul": 0.9 if q["instructions"] == said else 0.05} for k, q in questions.items()}}
+        from tests.test_notch_widgets import answer
+        return {"answers": {k: answer(q, self.description, 0.9, 0.05) for k, q in questions.items()}}
 
 
 async def test_paraphrase_gets_its_arguments_from_gemma(monkeypatch):
@@ -155,29 +154,70 @@ async def test_paraphrase_gets_its_arguments_from_gemma(monkeypatch):
     monkeypatch.setattr(osa, "run", fake_run)
     g = CallingGemma([("notes_find", {"query": "router password"})])
     s = FakeSession()
-    await AgentLoop(s, PickLaya("find which of my notes mention something"), g, APPS, control=ToolControl(),
+    await AgentLoop(s, PickDecider("find which of my notes mention something"), g, APPS, control=ToolControl(),
                     decisions=NullLog()).run("where did I write down the router password in notes")
     assert g.requests and g.requests[0][1] == ["notes_find"]
     assert any("router password" in sc for sc in scripts)
     assert s.finished().ok and s.finished().summary.startswith("2 notes")
 
 
-def test_every_laya_tool_has_training_phrasings():
-    from autm.learn.tool_data import laya_tools, phrasings
-    for t in laya_tools():
+def test_every_decider_tool_has_phrasings():
+    from autm.learn.tool_data import decider_tools, phrasings
+    for t in decider_tools():
         train, held = phrasings(t)
         assert len(train) >= 4 and held, t.name
 
 
-def test_tool_data_asks_the_run_time_question():
-    import random
+class ChoosingDecider:
+    """Clef as tools/select.py asks it: one choice question; `probs` by tool name (the rest share what's left)."""
+    def __init__(self, probs):
+        import asyncio
+        from autm.memory import hashed_embed
+        self.ready, self.probs, self.questions = asyncio.Event(), probs, []
+        self.ready.set()
+        self.embed = hashed_embed(384)                       # word overlap stands in for the encoder
+
+    async def predict(self, state, questions):
+        self.questions.append(questions)
+        (qid, q), = questions.items()
+        rest = [k for k in q["criteria"] if k not in self.probs]
+        left = max(0.0, 1 - sum(self.probs.values()))
+        p = {k: self.probs.get(k, left / max(1, len(rest))) for k in q["criteria"]}
+        top = max(p, key=p.get)
+        return {"answers": {qid: {"choice": top, "confidence": p[top], "answer_confidence": p[top], "probabilities": p}}}
+
+
+async def test_tool_pick_is_one_choice_over_the_shortlist_plus_none():
     from autm import prompts
-    from autm.learn.tool_data import examples, laya_tools
-    ex = examples(random.Random(1))
-    wording = {prompts.laya_notch_does(t.description) for t in laya_tools()} | {prompts.LAYA_IS_NOTCH}
-    assert {e.question["instructions"] for e in ex} <= wording
-    yes = [e for e in ex if e.target == 1 and e.question["instructions"] != prompts.LAYA_IS_NOTCH]
-    assert len({e.question["instructions"] for e in yes}) == len(laya_tools())     # every tool has positives
+    from autm.agent.loop import DECIDER_TOOLS
+    d = ChoosingDecider({"timer.pause": 0.8})
+    pick = await select.by_decider(d, "hold the countdown timer for a sec", DECIDER_TOOLS)
+    assert pick and pick.tool.name == "timer.pause" and pick.how == "decider" and pick.confidence == 0.8
+    (q,) = d.questions[0].values()
+    assert q["type"] == "choice" and q["instructions"] == prompts.DECIDER_WHICH_TOOL
+    assert len(q["criteria"]) == select.SHORTLIST + 1 and q["criteria"][select.NONE] == prompts.DECIDER_NO_TOOL
+    assert "timer.pause" in q["criteria"] and len(pick.options) == select.SHORTLIST
+
+
+@pytest.mark.parametrize("probs", [
+    {"none": 0.7, "timer.pause": 0.2},                    # none of these: left alone
+    {"timer.pause": 0.4},                                 # below the floor
+    {"timer.pause": 0.46, "none": 0.4},                   # not clearly ahead of the runner-up
+])
+async def test_unsure_or_none_tool_picks_are_left_alone(probs):
+    from autm.agent.loop import DECIDER_TOOLS
+    assert await select.by_decider(ChoosingDecider(probs), "hold the countdown timer for a sec", DECIDER_TOOLS) is None
+
+
+async def test_unsure_tool_pick_goes_to_gemma_but_a_sure_none_does_not():
+    from autm.agent.loop import DECIDER_TOOLS
+    g = CallingGemma([("timer_pause", {})])
+    pick = await select.by_decider(ChoosingDecider({"timer.pause": 0.4, "none": 0.3}), "hold the countdown timer",
+                                   DECIDER_TOOLS, gemma=g)
+    assert pick and pick.tool.name == "timer.pause" and pick.how == "gemma" and len(g.requests) == 1
+    g2 = CallingGemma([("timer_pause", {})])
+    assert await select.by_decider(ChoosingDecider({"none": 0.8}), "hold the countdown timer", DECIDER_TOOLS,
+                                   gemma=g2) is None and g2.requests == []
 
 
 @pytest.mark.parametrize("said, item", [
@@ -253,7 +293,7 @@ def test_done_phrases(said):
     assert teach.is_done(said)
 
 
-def test_laya_pick_needs_its_words():
+def test_decider_pick_needs_its_words():
     t = registry.BY_NAME["mac.mute"]
     assert select.allowed(t, "minimise all the apps that I have open") is not None
     assert select.allowed(registry.BY_NAME["timer.pause"], "pause the music") is not None
@@ -270,13 +310,6 @@ def test_default_browser_aliases():
     a = rules.AppIndex({"dia": "company.thebrowser.dia", "safari": "com.apple.Safari"})
     assert a.find("dia browser") == ("dia", "company.thebrowser.dia")
     assert a.find("my browser")[1] == rules.default_browser()
-
-
-def test_paraphrases_that_change_meaning_are_dropped():
-    from autm.learn.augment import keeps_meaning
-    assert not keeps_meaning("show me the notch agents", "Show me the 8 notch agents")
-    assert not keeps_meaning("Minimise all the apps", "Close all my current applications")
-    assert keeps_meaning("Minimise all the apps", "Hide every app I have open")
 
 
 def test_clauses_never_split_message_text():
@@ -312,9 +345,9 @@ class PageControl(ToolControl):
 
 async def test_play_the_first_song_on_the_open_page():
     s, c = FakeSession(), PageControl()
-    laya = FakeLaya()
-    laya.route = None
-    await AgentLoop(s, laya, FakeGemma(), APPS, control=c, decisions=NullLog()).run("play the second song")
+    decider = FakeDecider()
+    decider.route = None
+    await AgentLoop(s, decider, FakeGemma(), APPS, control=c, decisions=NullLog()).run("play the second song")
     assert ("click", "l5") in c.calls                       # second distinct result, not a new search
     assert s.finished().ok and "Rainy night jazz" in s.finished().summary
 

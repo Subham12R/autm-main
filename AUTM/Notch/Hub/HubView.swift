@@ -13,7 +13,7 @@ struct HubView: View {
             header
                 .frame(height: max(state.collapsedSize.height, 30))
             if state.hubShown, let task = state.task {
-                LayaLine(state: state, task: task)
+                ClefLine(state: state, task: task)
                     .padding(.horizontal, Self.inset)
                     .padding(.top, 4)
                     .transition(.opacity.combined(with: .move(edge: .top)))
@@ -111,8 +111,8 @@ struct HubView: View {
     }
 }
 
-/// Laya's answer above the widget it opened: small blob, then what it said.
-private struct LayaLine: View {
+/// Clef's answer above the widget it opened: small blob, then what it said.
+private struct ClefLine: View {
     let state: NotchState
     let task: AgentTask
 

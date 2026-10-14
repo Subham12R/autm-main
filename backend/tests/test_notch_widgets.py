@@ -1,5 +1,5 @@
 import json
-"""Notch widgets: which requests open a widget, what Swift is asked, and when Laya speaks."""
+"""Notch widgets: which requests open a widget, what Swift is asked, and when Clef speaks."""
 
 from datetime import datetime
 
@@ -9,7 +9,7 @@ from autm.agent import rules
 from autm.agent.apps import notch
 from autm.agent.loop import AgentLoop
 from autm.protocol import WidgetActionKind, WidgetKind, WidgetResult
-from tests.test_loop import APPS, FakeControl, FakeGemma, FakeLaya, FakeSession, tree
+from tests.test_loop import APPS, FakeControl, FakeGemma, FakeDecider, FakeSession, tree
 
 
 @pytest.mark.parametrize("text, intent", [
@@ -88,9 +88,9 @@ class WidgetControl(FakeControl):
 
 async def run(text, source="voice", control=None):
     s, c = FakeSession(), control or WidgetControl()
-    laya = FakeLaya()
-    laya.route = None                                  # widgets come before Laya routing
-    await AgentLoop(s, laya, FakeGemma(), APPS, control=c).run(text, source)
+    decider = FakeDecider()
+    decider.route = None                                  # widgets come before Clef routing
+    await AgentLoop(s, decider, FakeGemma(), APPS, control=c).run(text, source)
     return s, c
 
 
@@ -129,16 +129,25 @@ def test_widget_request_shape():
     assert w.model_dump(exclude_none=True) == {"widget": "timers", "action": "start", "seconds": 300}
 
 
-# MARK: decision pipeline (rule -> Laya -> policy) and learning from it
+# MARK: decision pipeline (rule -> Clef -> policy)
 
 from autm import prompts
 from autm.actor.log import NullLog
 from autm.agent import notch_pipeline
-from autm.learn.data import from_log
 
 
-class PickingLaya(FakeLaya):
-    """Answers the notch questions with a fixed pick."""
+def answer(q, pick, conf, other=0.1):
+    """A fake Clef answer: a noul says `conf` for the pick's statement, a choice gives the pick `conf`."""
+    if q["type"] == "choice":
+        rest = [k for k, d in q["criteria"].items() if d != pick]
+        probs = {k: (conf if d == pick else (1 - conf) / max(1, len(rest))) for k, d in q["criteria"].items()}
+        top = max(probs, key=probs.get)
+        return {"choice": top, "answer_confidence": probs[top], "probabilities": probs}
+    return {"noul": conf if q["instructions"] == prompts.decider_notch_does(pick) else other}
+
+
+class PickingDecider(FakeDecider):
+    """Answers the notch and tool questions with a fixed pick."""
     def __init__(self, pick, conf=0.9, about=0.9):
         super().__init__()
         self.pick, self.conf, self.about, self.asked = pick, conf, about, []
@@ -146,37 +155,35 @@ class PickingLaya(FakeLaya):
 
     async def predict(self, state, questions):
         self.asked.append(state["request"])
-        said = prompts.laya_notch_does(self.pick)
-        return {"answers": {k: {"noul": self.about if k == "notch" else
-                                self.conf if q["instructions"] == said else 0.1}
+        return {"answers": {k: {"noul": self.about} if k == "notch" else answer(q, self.pick, self.conf)
                             for k, q in questions.items()}}
 
 
-async def run_laya(text, laya, session=None, control=None, decisions=None):
+async def run_decider(text, decider, session=None, control=None, decisions=None):
     s, c, d = session or FakeSession(), control or WidgetControl(), decisions or NullLog()
-    await AgentLoop(s, laya, FakeGemma(), APPS, control=c, decisions=d).run(text, "text")
+    await AgentLoop(s, decider, FakeGemma(), APPS, control=c, decisions=d).run(text, "text")
     return s, c, d
 
 
-async def test_laya_catches_a_paraphrase_rules_miss():
-    _, c, d = await run_laya("is it chilly outside", PickingLaya("show the weather"))
+async def test_decider_catches_a_paraphrase_rules_miss():
+    _, c, d = await run_decider("is it chilly outside", PickingDecider("show the weather"))
     assert [x for x in c.calls if x[0] == "widget"] == [("widget", "weather", "show", None, None)]
     pick = next(e for e in d.entries if e.get("kind") == "tool")
     assert pick["tool"] == "notch.show_weather" and pick["domain"] == "notch"
-    assert pick["how"] == "laya" and pick["options"][pick["choice"]] == "show the weather"
+    assert pick["how"] == "decider" and pick["options"][pick["choice"]] == "show the weather"
     assert any(e.get("outcome") == "ok" for e in d.entries)
 
 
 async def test_unsure_or_off_topic_picks_are_ignored():
-    for laya in (PickingLaya("show the weather", conf=0.4), PickingLaya("show the weather", about=0.2),
-                 PickingLaya("show the weather", conf=0.2)):
-        assert await notch_pipeline.by_laya(laya, "is it chilly outside") is None
+    for decider in (PickingDecider("show the weather", conf=0.4), PickingDecider("show the weather", about=0.2),
+                    PickingDecider("show the weather", conf=0.2)):
+        assert await notch_pipeline.by_decider(decider, "is it chilly outside") is None
 
 
-async def test_requests_without_widget_words_never_reach_laya():
-    laya = PickingLaya("show the weather")
-    assert await notch_pipeline.by_laya(laya, "click the blue button") is None
-    assert laya.asked == []
+async def test_requests_without_widget_words_never_reach_decider():
+    decider = PickingDecider("show the weather")
+    assert await notch_pipeline.by_decider(decider, "click the blue button") is None
+    assert decider.asked == []
 
 
 @pytest.mark.parametrize("text, pick", [
@@ -185,7 +192,7 @@ async def test_requests_without_widget_words_never_reach_laya():
     ("my meeting notes are in drive", "start a timer"),                  # no timer word
 ])
 async def test_policy_refuses_picks_that_dont_fit(text, pick):
-    assert await notch_pipeline.by_laya(PickingLaya(pick), text) is None
+    assert await notch_pipeline.by_decider(PickingDecider(pick), text) is None
 
 
 class DeleteControl(WidgetControl):
@@ -203,9 +210,9 @@ class DeleteControl(WidgetControl):
 
 
 async def run_with(text, control, session):
-    laya = FakeLaya()
-    laya.route = None
-    await AgentLoop(session, laya, FakeGemma(), APPS, control=control).run(text, "text")
+    decider = FakeDecider()
+    decider.route = None
+    await AgentLoop(session, decider, FakeGemma(), APPS, control=control).run(text, "text")
     return session
 
 
@@ -230,10 +237,10 @@ async def test_deleting_everything_is_refused():
     assert not c.calls and not s.finished().ok and "one at a time" in s.finished().summary
 
 
-async def test_account_writes_ask_first_when_laya_picked_them():
+async def test_account_writes_ask_first_when_decider_picked_them():
     session = FakeSession(approve=False)
-    s, c, d = await run_laya("pencil in dentist tomorrow at 10am", PickingLaya("add an event to my calendar"),
-                             session=session)
+    s, c, d = await run_decider("pencil in dentist tomorrow at 10am", PickingDecider("add an event to my calendar"),
+                                session=session)
     assert not [x for x in c.calls if x[0] == "widget"]   # you said no: nothing added
     assert any(t == "confirm" for t, _ in s.sent)
     assert any(e.get("outcome") == "denied" for e in d.entries)
@@ -257,22 +264,7 @@ def test_parse_event():
     assert notch.parse_event("something", now).start is None
 
 
-def test_logged_picks_become_training_examples():
-    labels = notch_pipeline.options()[0]
-    ok = {"kind": "notch", "task": "is it chilly outside", "options": labels,
-          "choice": labels.index("show the weather"), "how": "laya", "outcome": "ok"}
-    denied = dict(ok, task="pencil in gym", choice=labels.index("add an event to my calendar"), outcome="denied")
-    failed = dict(ok, outcome="failed")
-    ok_ex = from_log([ok])
-    yes = {e.question["instructions"]: e.target for e in ok_ex}
-    assert yes[prompts.LAYA_IS_NOTCH] == 1 and yes[prompts.laya_notch_does("show the weather")] == 1
-    assert yes[prompts.laya_notch_does("start a timer")] == 0
-    (no,) = from_log([denied])
-    assert no.question["instructions"] == prompts.laya_notch_does("add an event to my calendar") and no.target == 0
-    assert from_log([failed]) == []
-
-
-def test_every_intent_has_a_policy_and_training_phrases():
+def test_every_intent_has_a_policy_and_phrasings():
     from autm.learn.notch_data import PHRASES
     keys = {i.key for i in notch.NOTCH.intents}
     assert keys == set(notch.POLICY) == set(PHRASES)

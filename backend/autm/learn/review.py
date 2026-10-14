@@ -8,8 +8,8 @@ ones worth a look: failures, slow requests, questions back, denied approvals, Ge
 requests that fell through to the generic routes.
 
 `--labels` writes `<data>/testing/to-label.jsonl`: one line per flagged request with an empty
-`expect` field, for labeling (a tool name, a skill name, or "none"). Labeled lines become training
-data through learn/tool_data.py (`<data>/labels/*.jsonl`).
+`expect` field, for labeling (a tool name, a skill name, or "none"). Labeled lines (`<data>/labels/*.jsonl`)
+are what learn/benchmark.py's "session" score checks Clef's picks against.
 """
 
 from __future__ import annotations
@@ -74,8 +74,8 @@ def flags(r: dict) -> list[str]:
     picks = r.get("picks") or []
     if any(p.get("how") == "gemma" for p in picks):
         f.append("gemma picked")
-    if any(p.get("how") == "laya" and p.get("confidence", 1) < 0.65 for p in picks):
-        f.append("laya unsure")
+    if any(p.get("how") == "decider" and p.get("confidence", 1) < 0.65 for p in picks):
+        f.append("decider unsure")
     if r.get("route") in GENERIC:
         f.append(f"fell to {r['route']}")
     return f

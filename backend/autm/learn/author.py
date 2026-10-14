@@ -1,13 +1,9 @@
-"""Gemma, the author: a recording becomes a workflow and synthetic training data for Laya.
+"""Gemma, the author: a recording becomes a workflow.
 
-1. `workflow()`: Gemma names the skill and writes trigger phrases, a one-line description, the
-   step wording, and where each typed value comes from (fixed / param / write). Everything
-   structural (apps, elements, order) comes from the recording, not from Gemma, and if its JSON
-   is unusable a deterministic draft is used instead.
-2. `examples()`: from the recorded snapshots, per step: paraphrased instructions paired with
-   the real element against hard negatives (siblings and look-alike labels from the same
-   snapshot), yes/no pairs ("using X does Y", "this step is done"), and trigger-phrase
-   paraphrases for routing.
+`workflow()`: Gemma names the skill and writes trigger phrases, a one-line description, the step
+wording, and where each typed value comes from (fixed / param / write). Everything structural
+(apps, elements, order) comes from the recording, not from Gemma, and if its JSON is unusable a
+deterministic draft is used instead.
 
 Gemma reads the recording as text (element, context, before/after changes). Screenshots are
 captured by the recorder when Screen Recording is allowed but the text-only Gemma doesn't read
@@ -17,24 +13,16 @@ them yet; they're deleted when learning finishes.
 from __future__ import annotations
 
 import logging
-import random
 import re
 from typing import Any
 
-from ..actor.actor import Actor, _kind_for
-from ..actor.decide import statement
-from ..actor.intent import parse
 from .. import guard, prompts
-from ..actor.matcher import Element, rank
 from ..perception import snapshot
 from ..protocol import AXNode, RecordedStep, Recording
-from .data import ROUTING, Example, choice_question, noul
-from .workflow import Value, Workflow, WStep, slug
+from .workflow import Value, Workflow, WStep
 
 log = logging.getLogger("autm.author")
 
-PARAPHRASES = 8
-NEGATIVES = 5
 PARAM_LIKE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+|^\+?\d[\d\s().-]{5,}$|^[A-Z][a-z]+(?: [A-Z][a-z]+)?$")
 
 
@@ -163,109 +151,3 @@ async def workflow(rec: Recording, gemma: Any, hint: str | None = None) -> Workf
                   steps=[ws for ws, _ in steps], params=params)
     wf.unnamed = bool(d.get("fallback")) and not hint          # the teacher asks you what to call it
     return wf
-
-
-async def paraphrases(gemma: Any, text: str, n: int = PARAPHRASES) -> list[str]:
-    out: list[str] = []
-    try:
-        raw = (await gemma.generate("paraphrase", f"Instruction: {text}\nHow many: {n}", max_tokens=700)).text
-        try:
-            from ..models.gemma import parse_json
-            out = [str(p).strip() for p in parse_json(raw).get("phrases", []) if str(p).strip()]
-        except ValueError:
-            # cut off mid-list (or fenced): keep the complete quoted sentences
-            out = [q.strip() for q in re.findall(r'"([^"\n]{4,240})"', raw) if q.strip().lower() != "phrases"]
-            if not out:
-                log.warning("paraphrase failed: %r", raw[:120])
-    except Exception as e:
-        log.warning("paraphrase failed: %s", e)
-    seen, uniq = set(), []
-    for p in [text] + out:
-        if p.lower() not in seen:
-            seen.add(p.lower())
-            uniq.append(p)
-    return uniq[: n + 1]
-
-
-# MARK: synthetic training data
-
-def _fill(trigger: str, wf: Workflow) -> str:
-    examples = {ws.value.param: ws.value.text for ws in wf.steps if ws.value and ws.value.param and ws.value.text}
-    return re.sub(r"\{(\w+)\}", lambda m: examples.get(m.group(1)) or m.group(1), trigger)
-
-
-def _hard_negatives(real: Element, step_text: str, els: list[Element], k: int = NEGATIVES) -> list[Element]:
-    others = [e for e in els if e != real and (e.label, e.context) != (real.label, real.context)]
-    if not others:
-        return []
-    step = parse(step_text).steps[0] if parse(step_text).steps else None
-    kind = (step.kind or _kind_for(step)) if step else None
-    r = rank(step.target if step and step.target else step_text, others, kind=kind)
-    picked = [others[i] for i in r.top(k)]
-    # look-alikes: same kind and sharing a word with the real label
-    words = set(re.findall(r"[a-z0-9]+", real.label.lower()))
-    for e in others:
-        if len(picked) >= k + 2:
-            break
-        if e not in picked and e.kind == real.kind and words & set(re.findall(r"[a-z0-9]+", e.label.lower())):
-            picked.append(e)
-    return picked
-
-
-def step_examples(wf: Workflow, ws: WStep, rec: RecordedStep, phrases: list[str], rng: random.Random) -> list[Example]:
-    if ws.kind == "key" or not ws.element:
-        return []
-    before = snapshot.elements(rec.before or [])
-    real = Actor._find_preferred(ws.target(), before) or ws.target()
-    if real not in before:
-        before = before + [real]
-    out: list[Example] = []
-    for phrase in phrases:
-        parsed = parse(phrase).steps
-        step_text = parsed[0].describe() if parsed else phrase
-        negs = _hard_negatives(real, phrase, before)
-        if not negs:
-            continue
-        options = [real] + negs
-        rng.shuffle(options)
-        labels = []
-        for o in options:                                  # Laya needs unique labels
-            lab = o.describe()
-            while lab in labels:
-                lab += " "
-            labels.append(lab)
-        state = {"task": phrase, "step": step_text, "app": ws.app}
-        group = f"wf:{slug(wf.name)}:{phrase.lower()}"
-        out.append(Example(state, choice_question(labels), options.index(real), source="workflow", group=group, act=1))
-        out.append(Example(state, noul(statement(step_text, real)), 1, source="workflow", group=group))
-        for n in negs[:3]:
-            out.append(Example(state, noul(statement(step_text, n)), 0, source="workflow", group=group))
-    if rec.after is not None and phrases:
-        after = ", ".join(e.label for e in snapshot.elements(rec.after)[:25] if e.label)
-        prior = ", ".join(e.label for e in before[:25] if e.label)
-        group = f"wf:{slug(wf.name)}:done:{ws.say.lower()}"
-        q = noul(prompts.laya_step_done(ws.say))
-        out.append(Example({"task": phrases[0], "screen now": after}, q, 1, source="workflow", group=group))
-        out.append(Example({"task": phrases[0], "screen now": prior}, q, 0, source="workflow", group=group))
-    return out
-
-
-async def examples(wf: Workflow, rec: Recording, gemma: Any, others: list[Workflow] | None = None,
-                   seed: int = 0) -> list[Example]:
-    rng = random.Random(seed)
-    steps = draft_steps(rec)
-    out: list[Example] = []
-    for ws, (_, r) in zip(wf.steps, steps):
-        phrases = await paraphrases(gemma, ws.say)
-        out += step_examples(wf, ws, r, phrases, rng)
-    # routing: "is this request asking for this skill?"
-    q = noul(prompts.laya_runs_skill(wf.name, wf.description))
-    trig = []
-    for t in wf.triggers[:3]:
-        trig += await paraphrases(gemma, _fill(t, wf), n=4)
-    for t in trig:
-        out.append(Example({"request": t}, q, 1, source="workflow", group=f"wf:{slug(wf.name)}:trigger:{t.lower()}"))
-    negatives = [text for text, _ in ROUTING] + [_fill(t, o) for o in others or [] for t in o.triggers[:2]]
-    for t in negatives:
-        out.append(Example({"request": t}, q, 0, source="workflow", group=f"wf:{slug(wf.name)}:not:{t.lower()}"))
-    return out

@@ -2,8 +2,8 @@
 
 When an app's accessibility tree doesn't expose something (web content, Electron apps, canvases,
 images of text), the text that's visibly on screen still is. Each recognised line becomes an
-Element the matcher and Laya can choose like any other; its id carries the screen point to click.
-Choices among them go to the decision log like any other, so Laya learns from them too.
+Element the matcher and Clef can choose like any other; its id carries the screen point to click.
+Choices among them go to the decision log like any other.
 """
 
 from __future__ import annotations

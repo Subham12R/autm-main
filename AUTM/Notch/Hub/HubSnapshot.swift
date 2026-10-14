@@ -235,11 +235,11 @@ enum HubSnapshot {
         hub.prompter.preview(hub.prompter.script, position: 24, running: true)
         await save("hub-prompter-reading")
         hub.prompter.preview("", position: 0, running: false)
-        // Laya opened the weather and is answering on top of it
+        // Clef opened the weather and is answering on top of it
         state.task = AgentTask(label: "what's the weather", phase: .done(summary: hub.weather.summary))
         state.hubShown = true
         state.tab = .weather
-        await save("hub-laya-answer")
+        await save("hub-clef-answer")
         // the learning glow, over a stand-in desktop
         let glowHost = NSHostingView(rootView: ZStack {
             LinearGradient(colors: [Color(white: 0.86), Color(white: 0.72)], startPoint: .top, endPoint: .bottom)

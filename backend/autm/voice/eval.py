@@ -1,6 +1,6 @@
 """Voice eval: word error rate and end-to-end tool calls, per speech engine, voice vs. typed.
 
-    python -m autm.voice.eval synth   [--n 60]     speak Laya-recipe prompts with several voices and speeds,
+    python -m autm.voice.eval synth   [--n 60]     speak held-out prompts with several voices and speeds,
                                                    then augment (noise, phone-quality mic, quiet/clipped)
     python -m autm.voice.eval record  [--n 15]     you read prompts aloud (ffmpeg, default mic): your held-out set
     python -m autm.voice.eval run     [--engines apple,whistle]
@@ -8,8 +8,8 @@
                                                    Autm's tool selector; the typed prompt is the
                                                    baseline. Writes <data>/voice-eval/report.json + .md
 
-Prompts are the held-out phrasings of the Laya recipe (learn/flows.py and each tool's held-out examples),
-and the tool-call check is Autm's own tool selector (exact phrases, then Laya) on what each engine heard:
+Prompts are the held-out phrasings (learn/flows.py and each tool's held-out examples),
+and the tool-call check is Autm's own tool selector (exact phrases, then Clef) on what each engine heard:
 did the same tool get picked as for the typed request.
 Speech is made with macOS `say` (on this Mac, no download): US, UK, Irish, Australian, South African and Indian voices at
 three speeds. Your own voice goes in <data>/voice-eval/real/: <name>.wav (16 kHz mono) + <name>.txt (what
@@ -99,9 +99,9 @@ def say(text: str, voice: str, wpm: int, out: Path) -> None:
 def prompts(n: int, seed: int = 0) -> list[dict]:
     """Held-out command phrasings with the tool they should reach, balanced between whole flows and tools."""
     from ..learn.flows import FLOWS
-    from ..learn.tool_data import laya_tools, phrasings
+    from ..learn.tool_data import decider_tools, phrasings
     rows = [{"query": t, "kind": "flow", "expect": f.steps[0][0]} for f in FLOWS for t in f.heldout]
-    rows += [{"query": t, "kind": "tool pick", "expect": tool.name} for tool in laya_tools() for t in phrasings(tool)[1]]
+    rows += [{"query": t, "kind": "tool pick", "expect": tool.name} for tool in decider_tools() for t in phrasings(tool)[1]]
     rows = [r for r in rows if 2 <= len(r["query"].split()) <= 20]
     rng = random.Random(seed)
     rng.shuffle(rows)
@@ -217,20 +217,20 @@ def whistle(paths: list[str], terms: list[str]) -> dict[str, dict]:
     return out
 
 
-async def tool_calls(items: list[dict], texts: dict[str, str], laya) -> dict[str, bool]:
-    """Autm's selector (exact phrases, then Laya) on each text: did it reach the expected tool?"""
-    from ..agent.loop import LAYA_TOOLS
+async def tool_calls(items: list[dict], texts: dict[str, str], decider) -> dict[str, bool]:
+    """Autm's selector (exact phrases, then Clef) on each text: did it reach the expected tool?"""
+    from ..agent.loop import DECIDER_TOOLS
     from ..tools import select
 
     async def pick(text: str) -> str | None:
-        p = select.by_rule(text) or await select.by_laya(laya, text, LAYA_TOOLS, gemma=None)
+        p = select.by_rule(text) or await select.by_decider(decider, text, DECIDER_TOOLS, gemma=None)
         return p.tool.name if p else None
 
     return {it["id"]: (await pick(texts[it["id"]] or " ")) == it["expect"] for it in items if it.get("expect")}
 
 
 async def run(engines: list[str], terms: list[str]) -> dict:
-    laya = await _laya()
+    decider = await _decider()
     folder = data()
     items = [json.loads(x) for x in (folder / "synth" / "manifest.jsonl").read_text().splitlines() if x] + real()
     paths = [it["wav"] for it in items]
@@ -238,11 +238,11 @@ async def run(engines: list[str], terms: list[str]) -> dict:
     for e in engines:
         res = apple(paths) if e == "apple" else whistle(paths, terms) if e == "whistle" else {}
         heard[e] = {it["id"]: res.get(it["wav"], {"text": ""}) for it in items}
-    typed = await tool_calls(items, {it["id"]: it["text"] for it in items}, laya)
+    typed = await tool_calls(items, {it["id"]: it["text"] for it in items}, decider)
     report: dict = {"clips": len(items), "real_clips": sum(it["kind"] == "real" for it in items),
                     "typed_tool_call_accuracy": _pct(typed.values()), "engines": {}}
     for e in engines:
-        voice = await tool_calls(items, {k: v.get("text", "") for k, v in heard[e].items()}, laya)
+        voice = await tool_calls(items, {k: v.get("text", "") for k, v in heard[e].items()}, decider)
         per_aug: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         per_voice: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         edits = refs = 0
@@ -276,12 +276,14 @@ async def run(engines: list[str], terms: list[str]) -> dict:
     return report
 
 
-async def _laya():
+async def _decider():
     from ..models.base import ModelWorker
-    from ..models.laya import LayaDecider
-    laya = LayaDecider(ModelWorker())
-    await laya.load()
-    return laya
+    from ..models.clef import ClefDecider
+    from ..models.embedder import Embedder
+    w = ModelWorker()
+    decider = ClefDecider(w, Embedder(w))
+    await decider.load()
+    return decider
 
 
 def _pct(vals) -> float | None:

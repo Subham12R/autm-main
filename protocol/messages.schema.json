@@ -1147,13 +1147,10 @@
       "enum": [
         "refresh",
         "delete_skill",
-        "rollback_training",
         "forget_learning",
         "clear_decisions",
         "remove_gemma",
         "set_decision_log",
-        "set_auto_practice",
-        "practice",
         "set_autopilot",
         "set_autopilot_driver",
         "install_skill",
@@ -1218,7 +1215,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "Laya / Gemma"
+          "description": "Clef / Encoder / Gemma"
         },
         "repo": {
           "type": "string",
@@ -1238,7 +1235,6 @@
       "description": "What the backend knows and stores, for the Settings window.",
       "required": [
         "skills",
-        "training_versions",
         "models",
         "decision_log",
         "data_dir"
@@ -1248,16 +1244,6 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/SkillInfo"
-          }
-        },
-        "training_version": {
-          "type": "string",
-          "description": "Active Laya head (absent = the base model)"
-        },
-        "training_versions": {
-          "type": "array",
-          "items": {
-            "type": "string"
           }
         },
         "models": {
@@ -1278,10 +1264,6 @@
         "message": {
           "type": "string",
           "description": "Result of the last action, shown once"
-        },
-        "auto_practice": {
-          "type": "boolean",
-          "description": "Practice (train) right after teaching a skill; off = only when you ask"
         },
         "store": {
           "type": "array",
@@ -1387,7 +1369,7 @@
     },
     "ProviderConfig": {
       "type": "object",
-      "description": "Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Laya always runs on this Mac.",
+      "description": "Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Clef always runs on this Mac.",
       "required": [
         "writer",
         "eyes"

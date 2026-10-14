@@ -1,7 +1,7 @@
 """Adapter building blocks.
 
 An `Intent` is one thing an app can do directly (play liked songs, open a URL...). It has a
-plain-English description Laya chooses between, optional regex triggers that skip Laya
+plain-English description Clef chooses between, optional regex triggers that skip Clef
 entirely, and a `run(ctx)` that returns a one-line summary for the notch.
 """
 
@@ -22,7 +22,7 @@ class Ctx:
     confirm: Callable[[str, str | None], Awaitable[bool]]
     progress: Callable[[str], Awaitable[None]]
     control: Any = None                # autm.control.Control, for intents that finish the job in the UI
-    how: str = "rule"                  # how the intent was picked: "rule" (exact phrase) or "laya" (classified)
+    how: str = "rule"                  # how the intent was picked: "rule" (exact phrase) or "decider" (classified)
     args: dict = field(default_factory=dict)   # typed arguments (tool call); checked before regex groups
     fill: Callable[[], Awaitable[dict]] | None = None   # asks Gemma for the tool's arguments (native tool call)
     skill: Callable[[str, dict], Awaitable[str]] | None = None   # the agent's own handlers ("look", "open_app"...)
