@@ -333,7 +333,7 @@ private struct CardBackdrop: View {
     let hub: HubModel
     @AppStorage(AgentStyle.storageKey) private var orb = AgentStyle.default.name
     @AppStorage(Mascot.storageKey) private var mascot = Mascot.robot
-    private var robot = SavedRobotLook()
+    var robot = SavedRobotLook()                       // not private, or the memberwise init would be too
 
     var body: some View {
         ZStack {

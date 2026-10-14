@@ -91,6 +91,7 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         autopilot_driver=str(load_prefs().get("autopilot_driver", "autm")),
         browser_tool=bool(load_prefs().get("browser_tool", True)),
         memory_on=bool(load_prefs().get("memory", True)),
+        live_answers=bool(load_prefs().get("live_answers", True)),
         memory=[MemoryItem(id=str(e.id), kind=e.kind, task=e.task, summary=(e.fix if e.kind == "reflection" else e.summary)
                            or None, ok=e.ok, count=e.count, tool=e.tool or None)
                 for e in (backend.memory.items(60) if getattr(backend, "memory", None) is not None else [])],
@@ -172,6 +173,12 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             save_prefs(load_prefs() | {"browser_tool": on})
             return ("Web tasks run in Autm's own browser window" if on
                     else "Web tasks use Autopilot on the screen")
+
+        case SettingsActionKind.SET_LIVE_ANSWERS:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"live_answers": on})
+            return ("Questions about right now (rates, prices, news) are looked up online" if on
+                    else "Questions are answered on this Mac only; nothing is looked up online")
 
         case SettingsActionKind.SET_BROWSER_CDP:
             on = bool(action.value)

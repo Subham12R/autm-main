@@ -112,6 +112,7 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case wipeMemory = "wipe_memory"
     case forgetMemory = "forget_memory"
     case setMemory = "set_memory"
+    case setLiveAnswers = "set_live_answers"
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -517,6 +518,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var browserCdp: Bool?
     var memory: [MemoryItem]?
     var memoryOn: Bool?
+    /// spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
+    var liveAnswers: Bool?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -536,6 +539,7 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case browserCdp = "browser_cdp"
         case memory
         case memoryOn = "memory_on"
+        case liveAnswers = "live_answers"
     }
 }
 

@@ -161,6 +161,12 @@ _GEMMA_SKILLS: dict[str, str] = {
         "anything on the computer in this chat, so never claim you did; if they want something done, say "
         "they can ask you to do it. If you don't know, say so."
     ),
+    "live": (
+        "Job: answer the user's spoken question from the web search results in <output>, out loud: one or two "
+        "short sentences, plain text, no lists or links. Use only what the results say; give the number, name "
+        "or date asked for and, briefly, where it's from (e.g. \"according to Reuters\"). If the results don't "
+        "answer it, say you couldn't find it. Never fill a gap with your own guess about prices, scores or news."
+    ),
     "fill": (
         "Job: fill in form fields. The fields are listed in <form> as `id: label`. Use only values the "
         "request states or clearly implies; never guess personal details, never put a password or card "

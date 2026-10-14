@@ -18,7 +18,7 @@
 
 Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a living orb in the notch shows what it's doing: it swells as you talk, pulses as it speaks and leans toward your pointer.
 
-Everything runs on your Mac: Apple's on-device speech recognition, a 421M decision model (**Laya**) that drives the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. **No audio, screenshots or screen contents leave the machine.**
+Everything runs on your Mac: Apple's on-device speech recognition, a 421M decision model (**Laya**) that drives the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. **No audio, screenshots or screen contents leave the machine.** Spoken questions about right now (exchange rates, crypto prices, news) send only the question's text to a public rates or search service; turn off **Live answers** in Settings to keep those on the Mac too.
 
 > [!NOTE]
 > Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the orb, the app icon and the logo.
@@ -354,5 +354,5 @@ Your data is in `~/Library/Application Support/Autm/`, readable only by your use
 
 <p align="center">
   <img src="docs/brand/autm-logo.png" width="72" /><br />
-  <sub>Made on a Mac, for the notch. Nothing leaves your machine.</sub>
+  <sub>Made on a Mac, for the notch. Your screen never leaves your machine.</sub>
 </p>

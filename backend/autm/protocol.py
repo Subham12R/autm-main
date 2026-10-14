@@ -142,6 +142,7 @@ class SettingsActionKind(StrEnum):
     WIPE_MEMORY = "wipe_memory"
     FORGET_MEMORY = "forget_memory"
     SET_MEMORY = "set_memory"
+    SET_LIVE_ANSWERS = "set_live_answers"
 
 
 class ProviderKind(StrEnum):
@@ -432,6 +433,7 @@ class SettingsInfo(Model):
     browser_cdp: bool | None = None  # attach to your running Chrome over CDP (off by default)
     memory: list[MemoryItem] | None = None
     memory_on: bool | None = None
+    live_answers: bool | None = None  # spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
 
 
 class ErrorPayload(Model):
