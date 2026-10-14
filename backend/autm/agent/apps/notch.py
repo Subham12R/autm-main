@@ -1,12 +1,12 @@
 """Autm's own notch widgets: weather, calendar, reminders, to-dos, timers, music, system, AI usage.
 
-Laya shows the widget in the notch and answers in one line (spoken for voice requests). Swift owns
+Clef shows the widget in the notch and answers in one line (spoken for voice requests). Swift owns
 the data (EventKit, Open-Meteo, the players), so every intent is one `widget` request; Swift opens
 the tab and replies with the answer.
 
 Triggers are anchored on the cleaned request so they only take requests that are about a widget:
 "show my calendar" opens the widget, "open calendar" still opens the app, and "message mom that
-the weather is nice" stays a message. Paraphrases the rules miss go to Laya (notch_pipeline.py),
+the weather is nice" stays a message. Paraphrases the rules miss go to Clef (notch_pipeline.py),
 and every intent has a policy (POLICY below): what it may change and when it asks first.
 """
 
@@ -194,7 +194,7 @@ _TAIL = re.compile(r"\s*(?:,?\s*(?:add|put) it|(?:to|on|in|into|onto|for)\s+(?:m
 
 
 def strip_command(task: str) -> str:
-    """The payload of a request Laya classified (no regex groups): 'pencil in dentist tomorrow at
+    """The payload of a request Clef classified (no regex groups): 'pencil in dentist tomorrow at
     10am' -> 'dentist tomorrow at 10am'. Gemma is only asked when this leaves nothing."""
     return _TAIL.sub("", _LEAD.sub("", task.strip(), count=1)).strip(" ,.:")
 
@@ -244,7 +244,7 @@ async def complete_todo(ctx: Ctx) -> str:
 
 async def _approved(ctx: Ctx, key: str, prompt: str, detail: str | None, guessed: bool) -> None:
     """Policy: account writes (Reminders, Calendar sync to your devices) ask first when anything
-    was inferred: the intent came from Laya rather than an exact phrase, or a time was guessed."""
+    was inferred: the intent came from Clef rather than an exact phrase, or a time was guessed."""
     if POLICY[key].confirm == "if_inferred" and (ctx.how != "rule" or guessed):
         if not await ctx.confirm(prompt, detail):
             raise WidgetFailure("Okay, I didn't add it")
@@ -472,15 +472,15 @@ NOTCH = AppAdapter(
 
 @dataclass(frozen=True)
 class Policy:
-    """What an intent may touch, and what has to be in the request before Laya's pick counts.
+    """What an intent may touch, and what has to be in the request before Clef's pick counts.
 
     risk     read     shows something, changes nothing
              local    Autm's own lists and timers on this Mac (easy to undo)
              account  your Calendar / Reminders, synced to your other devices
              destructive  deletes something synced: always asks, with what it found
              never    refused outright
-    confirm  never | if_inferred (ask when Laya picked it or a time was guessed)
-    needs    a regex the request must match for a Laya pick to be acted on (the verb that makes
+    confirm  never | if_inferred (ask when Clef picked it or a time was guessed)
+    needs    a regex the request must match for a Clef pick to be acted on (the verb that makes
              it a change), so "what's on my calendar" can never become "add an event"
     """
     risk: str

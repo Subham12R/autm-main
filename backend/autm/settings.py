@@ -1,7 +1,7 @@
 """Backend side of the Settings window: what Autm stores, and what you can do about it.
 
-Swift sends `settings_action` (refresh, delete a skill, roll back training, forget everything
-learned, clear the decision log, remove Gemma's download, turn the decision log on/off) and gets
+Swift sends `settings_action` (refresh, delete a skill, forget every taught skill, clear the
+decision log, remove Gemma's download, turn the decision log on/off) and gets
 back a `settings_info` snapshot. Preferences live in `<data>/settings.json`.
 """
 
@@ -10,18 +10,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import guard
 from .actor.log import data_dir
 from .agent import mcp_client
-from .learn import jobs, store
-from .learn.adapters import BASE, Adapters
+from .learn import store
 from .learn.workflow import slug
 from .models import gemma as gemma_mod
-from .models import laya as laya_mod
+from .models import clef as clef_mod
+from .models import embedder as embedder_mod
 from .protocol import MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
 
 if TYPE_CHECKING:
@@ -69,23 +68,20 @@ def _decision_count(path: Path) -> int:
 
 
 async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
-    adapters = Adapters()
-    repos = [laya_mod.MODEL_ID, gemma_mod.MODEL_ID]
+    repos = [clef_mod.MODEL_ID, embedder_mod.MODEL_ID, gemma_mod.MODEL_ID]
     sizes = await asyncio.to_thread(_model_sizes, repos)
-    current = adapters.current
     return SettingsInfo(
         skills=[SkillInfo(name=wf.name, description=wf.description, triggers=list(wf.triggers))
                 for wf in backend.skills.all()],
-        training_version=None if current == BASE else current,
-        training_versions=[v.name for v in adapters.versions()],
         models=[
-            ModelInfo(name="Laya", repo=laya_mod.MODEL_ID, size_bytes=sizes.get(laya_mod.MODEL_ID, 0),
-                      loaded=backend.laya.ready.is_set()),
+            ModelInfo(name="Clef", repo=clef_mod.MODEL_ID, size_bytes=sizes.get(clef_mod.MODEL_ID, 0),
+                      loaded=backend.decider.ready.is_set()),
+            ModelInfo(name="Encoder", repo=embedder_mod.MODEL_ID, size_bytes=sizes.get(embedder_mod.MODEL_ID, 0),
+                      loaded=backend.embedder.ready.is_set()),
             ModelInfo(name="Gemma", repo=gemma_mod.MODEL_ID, size_bytes=sizes.get(gemma_mod.MODEL_ID, 0),
                       loaded=backend.gemma.loaded),
         ],
         decision_log=backend.decisions.enabled,
-        auto_practice=bool(load_prefs().get("auto_practice", False)),
         store=store.items(backend.skills),
         autopilot=bool(load_prefs().get("autopilot", True)),
         autopilot_driver=str(load_prefs().get("autopilot_driver", "autm")),
@@ -116,18 +112,10 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
                 return "Which skill?"
             return "Deleted “%s”" % action.name if delete_skill(backend, action.name) else "That skill is already gone"
 
-        case SettingsActionKind.ROLLBACK_TRAINING:
-            name = await jobs.rollback(backend.laya)
-            return "Back to the original Laya" if name == BASE else f"Back to {name}"
-
         case SettingsActionKind.FORGET_LEARNING:
             for wf in list(backend.skills.all()):
                 delete_skill(backend, wf.name)
-            folder = Adapters().folder
-            if folder.is_dir():
-                shutil.rmtree(folder)
-            await backend.laya.use_adapter(None, BASE)
-            return "Forgot every taught skill and all training"
+            return "Forgot every taught skill"
 
         case SettingsActionKind.CLEAR_DECISIONS:
             for p in (backend.decisions.path, backend.decisions.path.with_suffix(".jsonl.1")):
@@ -141,15 +129,6 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             return f"Removed Gemma ({freed / 1e9:.1f} GB). It downloads again when needed" if freed else \
                 "Gemma isn't downloaded"
 
-        case SettingsActionKind.SET_AUTO_PRACTICE:
-            on = bool(action.value)
-            save_prefs(load_prefs() | {"auto_practice": on})
-            return "Practices right after you teach" if on else "Practices only when you ask"
-
-        case SettingsActionKind.PRACTICE:
-            backend.tasks.submit("practice", "text")        # the same as saying "practice"
-            return "Practicing in the background. Autm stays usable"
-
         case SettingsActionKind.INSTALL_SKILL:
             if not action.name:
                 return "Which one?"
@@ -158,7 +137,7 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
         case SettingsActionKind.SET_AUTOPILOT:
             on = bool(action.value)
             save_prefs(load_prefs() | {"autopilot": on})
-            return "Autopilot takes multi-step tasks" if on else "Autopilot off: multi-step tasks use Laya's plans only"
+            return "Autopilot takes multi-step tasks" if on else "Autopilot off: multi-step tasks use Autm's own plans only"
 
         case SettingsActionKind.SET_AUTOPILOT_DRIVER:
             driver = "mcp" if action.name == "mcp" else "autm"
@@ -200,8 +179,8 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             on = bool(action.value)
             save_prefs(load_prefs() | {"memory": on})
             if on and getattr(backend, "memory", None) is None:
-                from .memory import Memory, laya_embed
-                backend.memory = Memory(embed=laya_embed(backend.laya))
+                from .memory import Memory, encoder_embed
+                backend.memory = Memory(embed=encoder_embed(backend.decider))
             elif not on:
                 backend.memory = None
             return "Autm remembers what worked and what didn't" if on else "Autm won't remember new tasks"
@@ -218,7 +197,7 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
 def delete_skill(backend: Backend, name: str) -> bool:
     folder = backend.skills.folder
     gone = False
-    for p in (folder / f"{slug(name)}.yaml", folder / f"{slug(name)}.examples.jsonl"):
+    for p in (folder / f"{slug(name)}.yaml", folder / f"{slug(name)}.examples.jsonl"):   # .examples: older versions
         if p.exists():
             p.unlink()
             gone = True

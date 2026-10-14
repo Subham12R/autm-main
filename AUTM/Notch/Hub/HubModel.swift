@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Observation
 
-/// Everything the notch hub shows: the widget stores, plus "show this tab" for Laya.
+/// Everything the notch hub shows: the widget stores, plus "show this tab" for Clef.
 @Observable
 final class HubModel {
     let settings: HubSettings
@@ -41,7 +41,7 @@ final class HubModel {
     @ObservationIgnored private let state: NotchState
     @ObservationIgnored private var hideTask: Task<Void, Never>?
     @ObservationIgnored private var flashTask: Task<Void, Never>?
-    /// Send a protocol message to the backend (Ask Laya tab).
+    /// Send a protocol message to the backend (Ask Autm tab).
     @ObservationIgnored var send: ((Message) -> Void)?
     @ObservationIgnored var openSettings: (() -> Void)?
 
@@ -126,10 +126,10 @@ final class HubModel {
 
     func clearChat() { chat.removeAll(); awaitingTask = false }
 
-    // MARK: Laya: show a widget and answer
+    // MARK: Clef: show a widget and answer
 
     /// Open the hub on `tab` for `seconds` (longer while you hover), loading fresh data, and
-    /// return a one-line answer for Laya to show and say.
+    /// return a one-line answer for Clef to show and say.
     func present(_ tab: WidgetID, seconds: TimeInterval = 8) async -> String {
         state.tab = tab.tab
         show(for: seconds)
@@ -235,7 +235,7 @@ final class HubModel {
         (try? JSONSerialization.data(withJSONObject: rows)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
     }
 
-    /// Laya: change something in a widget ("add milk to my to-dos", "set a 5 minute timer").
+    /// Clef: change something in a widget ("add milk to my to-dos", "set a 5 minute timer").
     func perform(_ w: Widget, on tab: WidgetID) async -> (ok: Bool, summary: String) {
         let text = w.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let seconds = w.seconds

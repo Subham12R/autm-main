@@ -50,6 +50,6 @@ find "$RES/python" -name "*.pyi" ! -name "__init__.pyi" -delete
 
 echo "==> smoke test"
 PYTHONHOME="$RES/python" PYTHONPATH="$RES/backend" PYTHONNOUSERSITE=1 \
-  "$PY" -c 'import autm.server, autm.models.laya, autm.models.gemma, mlx.core, mlx_lm, laya_mlx; print("imports ok")'
+  "$PY" -c 'import autm.server, autm.models.clef, autm.models.embedder, autm.models.gemma, mlx.core, mlx_lm, mlx_vlm, mlx_embeddings; print("imports ok")'
 
 du -sh "$RES/python" "$RES/backend"

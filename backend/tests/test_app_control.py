@@ -11,7 +11,7 @@ from autm.agent.rules import AppIndex, clean, match
 from autm.actor.log import NullLog
 from autm.perception.snapshot import elements
 from autm.protocol import AXNode, Tree
-from tests.test_loop import FakeControl, FakeGemma, FakeLaya, FakeSession, el
+from tests.test_loop import FakeControl, FakeGemma, FakeDecider, FakeSession, el
 
 APPS = AppIndex({"spotify": "com.spotify.client", "whatsapp": "net.whatsapp.WhatsApp", "ghostty": "com.mitchellh.ghostty",
                  "music": "com.apple.Music", "safari": "com.apple.Safari", "google chrome": "com.google.Chrome",
@@ -19,8 +19,8 @@ APPS = AppIndex({"spotify": "com.spotify.client", "whatsapp": "net.whatsapp.What
                  "textedit": "com.apple.TextEdit"})
 
 
-def run_loop(session, control, laya=None, conversation=None):
-    return AgentLoop(session, laya or FakeLaya(route="ui_action"), FakeGemma(), APPS, control=control,
+def run_loop(session, control, decider=None, conversation=None):
+    return AgentLoop(session, decider or FakeDecider(route="ui_action"), FakeGemma(), APPS, control=control,
                      decisions=NullLog(), conversation=conversation)
 
 
@@ -335,7 +335,7 @@ async def test_search_for_a_contact_opens_their_chat_then_message_them(scripts):
     c = FakeWhatsApp(chats=("Sampad Ghosh AU", "RG Bhaiya"))
     front = Tree(app=WA, nodes=[])
     s = FakeSession()
-    await run_loop(s, c, laya=FakeLaya(route="ui_action")).run("open whatsapp and search for RG")
+    await run_loop(s, c, decider=FakeDecider(route="ui_action")).run("open whatsapp and search for RG")
     assert c.open == "RG Bhaiya" and s.finished().summary == "Opened your chat with RG Bhaiya"
     s2 = FakeSession()
     loop2 = run_loop(s2, c)

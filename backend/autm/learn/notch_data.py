@@ -1,23 +1,15 @@
-"""Synthetic training data for the notch pipeline: which widget action a request asks for.
+"""Phrasings for the notch widget actions (apps/notch.py): how people ask for each one.
 
-Every notch intent (apps/notch.py) gets two sets of phrasings: TRAIN ones Laya learns from, and
-HELDOUT ones it never sees, which measure whether it learned the intent or just the words.
-Negatives are the near misses that really happen: widget words in a request for something else
-("message mom that the weather is nice", "open the calendar app", "click join meeting").
-
-Questions use the run-time wording (prompts.LAYA_IS_NOTCH, prompts.laya_notch_does), so training
-moves exactly the answers the loop uses. Each request gets the gate question plus "This request
-asks to <intent>." for its intent (yes) and for the intents it's most easily confused with (no):
-the same widget's other actions always, a few others at random. Held-out requests get every
-intent, so evaluation asks exactly what the pipeline asks.
+Every notch intent gets two sets of phrasings: TRAIN ones (the tools' own wordings, also checked
+against the exact-phrase rules) and HELDOUT ones, the ways nobody wrote a rule for, which measure
+whether Clef picks the intent or just matched the words (learn/benchmark.py). Negatives are the near
+misses that really happen: widget words in a request for something else ("message mom that the
+weather is nice", "open the calendar app", "click join meeting").
 """
 
 from __future__ import annotations
 
 import random
-
-from .. import prompts
-from .data import Example, noul
 
 DUR = ["5 minutes", "ten minutes", "an hour", "90 seconds", "half an hour", "25 mins", "2 hours", "three minutes"]
 ITEM = ["buy milk", "call the bank", "renew my passport", "finish the slides", "pick up laundry",
@@ -29,11 +21,6 @@ WHEN = ["tomorrow at 1pm", "on monday at 10am", "friday at 4", "today at 6pm", "
 LABEL = ["pasta", "laundry", "tea", "focus", "workout", "eggs"]
 CITY = ["Delhi", "Bangalore", "London", "Tokyo"]
 APP = ["Xcode", "Safari", "Slack", "Chrome", "Figma"]
-POLITE = ["", "", "", "can you ", "please ", "hey autm, ", "okay ", "could you "]
-# intents on the same widget: the hard negatives ("show my calendar" vs "add an event")
-FAMILIES = [{"show_calendar", "add_event", "delete"}, {"show_reminders", "add_reminder", "delete"},
-            {"show_todos", "add_todo", "complete_todo", "add_reminder"}, {"start_timer", "stop_timers", "show_timers"},
-            {"show_system", "show_usage", "show_screentime", "show_coding", "show_batteries", "show_notices"}, {"show_music", "show_home"}]
 
 
 # intent key -> (train phrasings, held-out phrasings)
@@ -195,36 +182,3 @@ NEGATIVES = ([
 def _fill(text: str, rng: random.Random) -> str:
     return text.format(dur=rng.choice(DUR), item=rng.choice(ITEM), event=rng.choice(EVENT), when=rng.choice(WHEN),
                        label=rng.choice(LABEL), city=rng.choice(CITY), app=rng.choice(APP))
-
-
-def examples(rng: random.Random, rounds: int = 3) -> list[Example]:
-    from ..agent.apps.notch import NOTCH
-    from ..agent.rules import clean
-
-    desc = {i.key: i.description for i in NOTCH.intents}
-    out: list[Example] = []
-
-    def add(text: str, key: str | None, split: str, group: str) -> None:
-        req = (rng.choice(POLITE) + text).strip()
-        state = {"request": clean(req) or req}
-        src = f"synth-{split}"
-        out.append(Example(state, noul(prompts.LAYA_IS_NOTCH), int(key is not None), source=src, group=group))
-        # every other intent is a "no": the same widget's other actions count most (the confusable
-        # ones), the rest lightly; with only a few negatives Laya learned to say yes too easily
-        family = set().union(*(f for f in FAMILIES if key in f)) - {key} if key else set()
-        if key is not None:
-            out.append(Example(state, noul(prompts.laya_notch_does(desc[key])), 1, weight=2.0, source=src, group=group))
-        for k in desc:
-            if k != key:
-                out.append(Example(state, noul(prompts.laya_notch_does(desc[k])), 0,
-                                   weight=0.6 if k in family else 0.25, source=src, group=group))
-
-    for key, (train, held) in PHRASES.items():
-        for split, phrases in (("train", train), ("heldout", held)):
-            for pi, p in enumerate(phrases):
-                for _ in range(rounds if "{" in p else 1):
-                    add(_fill(p, rng), key, split, f"notch:{key}:{split}:{pi}")
-    for split, phrases in (("train", NEGATIVES[0]), ("heldout", NEGATIVES[1])):
-        for pi, p in enumerate(phrases):
-            add(p, None, split, f"notch:none:{split}:{pi}")
-    return out

@@ -4,9 +4,9 @@ Like a cua-bench task, each flow has phrasings (train / held-out), the steps it 
 skill, with the arguments that must come through), and the check is the run itself: the tools the
 agent ran, in order, with those arguments.
 
-    python -m autm.learn.flows labels      write clause-level training labels (<data>/labels/flows.jsonl)
+    python -m autm.learn.flows labels      write clause-level labels (<data>/labels/flows.jsonl)
     python -m autm.learn.flows bench       run every held-out phrasing through the whole agent loop
-                                           (real Laya and Gemma, a simulated Mac and browser) and score it;
+                                           (real Clef and Gemma, a simulated Mac and browser) and score it;
                                            every run's trajectory goes to <data>/flows/trajectories.jsonl
 """
 
@@ -179,7 +179,7 @@ FLOWS: list[Flow] = [
 ]
 
 
-# MARK: training labels
+# MARK: labels
 
 def labels() -> list[dict]:
     """Clause-level labels from the train phrasings: each part of a multi-step phrasing gets its step's tool."""
@@ -221,7 +221,7 @@ class _World:
         return Tree(app="company.thebrowser.dia", nodes=nodes)
 
 
-async def _run_one(world: _World, laya, gemma, said: str) -> dict:
+async def _run_one(world: _World, decider, gemma, said: str) -> dict:
     from ..actor.log import NullLog
     from ..agent.loop import AgentLoop
     from ..protocol import WidgetResult
@@ -250,7 +250,7 @@ async def _run_one(world: _World, laya, gemma, said: str) -> dict:
             return WidgetResult(ok=True, summary=f"{widget} {action}")
 
     s = FakeSession(approve=True, answer="the first one")
-    loop = AgentLoop(s, laya, gemma, APPS, control=Control(), decisions=NullLog())
+    loop = AgentLoop(s, decider, gemma, APPS, control=Control(), decisions=NullLog())
     t0 = time.perf_counter()
     await loop.run(said)
     trace = dict(getattr(loop, "trace", {}))
@@ -273,22 +273,19 @@ def _check(f: Flow, trace: dict) -> tuple[bool, str]:
     return bool(trace.get("ok")), "ok" if trace.get("ok") else f"failed: {trace.get('summary')}"
 
 
-async def bench(adapter: str = "current") -> dict:
-    from pathlib import Path
-
+async def bench() -> dict:
     from ..actor.log import data_dir
     from ..agent import osa
     from ..models.base import ModelWorker
     from ..models.gemma import GemmaWriter
-    from ..models.laya import LayaDecider
+    from ..models.clef import MODEL_ID, ClefDecider
+    from ..models.embedder import Embedder
     from ..tools import registry
     from ..tools.domains import google, web
 
     w = ModelWorker()
-    laya, gemma = LayaDecider(w), GemmaWriter(w)
-    await laya.load()
-    if adapter not in ("current", "base"):
-        await laya.use_adapter(Path(adapter), Path(adapter).stem)
+    decider, gemma = ClefDecider(w, Embedder(w)), GemmaWriter(w)
+    await decider.load()
     await gemma.ensure_loaded()
 
     world = _World()
@@ -335,7 +332,7 @@ async def bench(adapter: str = "current") -> dict:
             for f in FLOWS:
                 for said in f.heldout:
                     world.actions.clear()
-                    trace = await _run_one(world, laya, gemma, said)
+                    trace = await _run_one(world, decider, gemma, said)
                     ok, why = _check(f, trace)
                     names = [r["tool"] for r in trace.get("ran") or []]
                     want = [t for t, _ in f.steps]
@@ -343,7 +340,7 @@ async def bench(adapter: str = "current") -> dict:
                     steps_right += sum(a == b for a, b in zip(names, want))
                     passed += ok
                     rows.append({"flow": f.id, "said": said, "ok": ok, "why": why, "ms": trace["ms_total"]})
-                    traj.write(json.dumps({"flow": f.id, "adapter": laya.adapter, "check": ok, **trace},
+                    traj.write(json.dumps({"flow": f.id, "model": MODEL_ID, "check": ok, **trace},
                                           ensure_ascii=False, default=str) + "\n")
     finally:
         osa.run, web._open, google._open, google._pb = saved
@@ -351,7 +348,7 @@ async def bench(adapter: str = "current") -> dict:
             registry.BY_NAME[name].run = run
     n = len(rows)
     ms = sorted(r["ms"] for r in rows)
-    return {"adapter": laya.adapter, "flows": len(FLOWS), "runs": n,
+    return {"model": MODEL_ID, "flows": len(FLOWS), "runs": n,
             "complete": round(100 * passed / max(1, n), 1), "steps_right": round(100 * steps_right / max(1, steps_total), 1),
             "p50_ms": ms[n // 2] if ms else 0, "failures": [r for r in rows if not r["ok"]]}
 
@@ -359,7 +356,6 @@ async def bench(adapter: str = "current") -> dict:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("what", choices=["labels", "bench"])
-    ap.add_argument("--adapter", default="current")
     args = ap.parse_args(argv)
     if args.what == "labels":
         from ..actor.log import data_dir
@@ -369,7 +365,7 @@ def main(argv: list[str] | None = None) -> None:
         path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
         print(f"{len(rows)} labels -> {path}")
     else:
-        print(json.dumps(asyncio.run(bench(args.adapter)), indent=1, ensure_ascii=False))
+        print(json.dumps(asyncio.run(bench()), indent=1, ensure_ascii=False))
 
 
 if __name__ == "__main__":

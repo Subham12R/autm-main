@@ -8,7 +8,7 @@ from autm.agent.loop import AgentLoop
 from autm.agent.screen import screen_question
 from autm.perception import eyes
 from autm.protocol import ScreenText, ScreenTextItem
-from tests.test_loop import APPS, FakeControl, FakeGemma, FakeLaya, FakeSession, tree
+from tests.test_loop import APPS, FakeControl, FakeGemma, FakeDecider, FakeSession, tree
 
 
 def seen(*lines, app="com.apple.mail", path=None):
@@ -52,7 +52,7 @@ async def test_actor_clicks_what_it_can_only_see():
     # the tree has one unrelated button; "Export as PDF" exists only as pixels (a web view)
     c = SeeingControl([tree("Back")], seen("File", "Export as PDF", "Print"))
     s = FakeSession()
-    await AgentLoop(s, FakeLaya(route="ui_action"), FakeGemma(), APPS, control=c, decisions=NullLog()).run(
+    await AgentLoop(s, FakeDecider(route="ui_action"), FakeGemma(), APPS, control=c, decisions=NullLog()).run(
         "click export as pdf")
     assert ("click_at", 160, 150) in c.calls
     assert s.finished().ok
@@ -70,7 +70,7 @@ class FakeEyes:
 async def test_look_answers_about_the_screen_and_speaks_for_voice():
     c = SeeingControl([tree()], seen("Traceback (most recent call last):", "KeyError: 'user'", path="/tmp/s.png"))
     s, e = FakeSession(), FakeEyes()
-    await AgentLoop(s, FakeLaya(), FakeGemma(), APPS, control=c, decisions=NullLog(), eyes=e).run(
+    await AgentLoop(s, FakeDecider(), FakeGemma(), APPS, control=c, decisions=NullLog(), eyes=e).run(
         "explain this error", "voice")
     assert ("screen_text", "window", True) in c.calls
     image, question, text = e.asked[0]
@@ -82,7 +82,7 @@ async def test_look_answers_about_the_screen_and_speaks_for_voice():
 async def test_without_screen_recording_it_says_how_to_fix_it():
     c = SeeingControl([tree()], seen(path=None))
     s = FakeSession()
-    await AgentLoop(s, FakeLaya(), FakeGemma(), APPS, control=c, decisions=NullLog(), eyes=FakeEyes()).run(
+    await AgentLoop(s, FakeDecider(), FakeGemma(), APPS, control=c, decisions=NullLog(), eyes=FakeEyes()).run(
         "what's on my screen")
     assert not s.finished().ok and "Screen Recording" in s.finished().summary
 

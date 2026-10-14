@@ -1,6 +1,6 @@
 """The actor's only way to Gemma: text that doesn't exist yet.
 
-Laya and the matcher decide where text goes and when; this module only supplies the string.
+Clef and the matcher decide where text goes and when; this module only supplies the string.
 Kinds: compose (a reply, a note), query (a search), rewrite, value (a field the request didn't
 give a value for). Every call is counted, so tests and the benchmark can assert that
 non-writing tasks make zero Gemma calls.

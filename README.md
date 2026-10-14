@@ -18,7 +18,7 @@
 
 Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a living orb in the notch shows what it's doing: it swells as you talk, pulses as it speaks and leans toward your pointer.
 
-Everything runs on your Mac: Apple's on-device speech recognition, a 421M decision model (**Laya**) that drives the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. **No audio, screenshots or screen contents leave the machine.** Spoken questions about right now (exchange rates, crypto prices, news) send only the question's text to a public rates or search service; turn off **Live answers** in Settings to keep those on the Mac too.
+Everything runs on your Mac: Apple's on-device speech recognition, a 9B zero-shot decision model (**Clef-flash**, 4-bit) and a small sentence encoder that drive the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. **No audio, screenshots or screen contents leave the machine.** Spoken questions about right now (exchange rates, crypto prices, news) send only the question's text to a public rates or search service; turn off **Live answers** in Settings to keep those on the Mac too.
 
 > [!NOTE]
 > Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the orb, the app icon and the logo.
@@ -29,13 +29,13 @@ Everything runs on your Mac: Apple's on-device speech recognition, a 421M decisi
 
 Computer-use agents usually send your screen to a big model in the cloud and let it drive. Autm takes the opposite approach: **small models, each doing one job, entirely on your Mac**, with you in the loop for anything that matters.
 
-### 1️⃣ Laya decides *(the hands)*
-A 421M ModernBERT encoder with a small decision head. It reads the app's Accessibility tree and answers short, fixed questions with calibrated probabilities: which route, which element, did it work, which field gets which value.
+### 1️⃣ Clef decides *(the hands)*
+Clef-flash, a 9B decision model (4-bit), zero-shot: nothing is fine-tuned. It reads the app's Accessibility tree (and a screenshot when one helps) and answers short, fixed questions with calibrated probabilities: which tool, which route, which element, did it work, which field gets which value. A small sentence encoder (all-MiniLM-L6-v2) shortlists the closest tools and recalls past tasks.
 
-> ~12–20 ms per routing decision · always loaded · never sees free text it would have to obey
+> ~0.6 s for a 12-tool choice · always loaded (~7 GB peak) · never writes text, never sees free text it would have to obey
 
 ### 2️⃣ Gemma writes *(the words)*
-A 2B instruction-tuned model (4-bit) that only writes: a message, a shell command, a one-line answer. **Gemma never clicks.** Its output is typed into a field Laya chose, shown to you, or checked by the terminal policy.
+A 2B instruction-tuned model (4-bit) that only writes: a message, a shell command, a one-line answer. **Gemma never clicks.** Its output is typed into a field Clef chose, shown to you, or checked by the terminal policy.
 
 > Loads when needed · unloads after 5 idle minutes · untrusted text arrives wrapped in tags, as data
 
@@ -73,9 +73,9 @@ flowchart LR
     subgraph Backend["python -m autm · MLX"]
         Queue["TaskQueue<br/>one at a time · 5 waiting"]:::py
         Loop{"AgentLoop<br/>routing ladder"}:::py
-        Laya[["Laya · 421M<br/>decides and clicks"]]:::model
+        Clef[["Clef-flash · 9B<br/>decides and clicks"]]:::model
         Gemma[["Gemma 4 E2B<br/>writes text"]]:::model
-        Learn["learn/<br/>teach · practice · train"]:::py
+        Learn["learn/<br/>teach · benchmark"]:::py
     end
 
     Apps[("Your apps<br/>Spotify · WhatsApp · Safari · …")]:::apps
@@ -84,7 +84,7 @@ flowchart LR
     You -.-> Notch
     Bridge <-->|"ws://127.0.0.1 · token"| Queue
     Queue --> Loop
-    Loop --> Laya
+    Loop --> Clef
     Loop --> Gemma
     Loop --> Learn
     Loop -->|act| Bridge
@@ -96,7 +96,7 @@ flowchart LR
     style Backend fill:#0c0c0f,stroke:#3b82f6,stroke-width:1px,color:#fafafa
 ```
 
-A request climbs a **routing ladder** (exact rules → app tools → taught skills → Laya), so most requests never touch a language model. The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+A request climbs a **routing ladder** (exact rules → app tools → taught skills → Clef), so most requests never touch a language model. The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -105,8 +105,8 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 | Feature | Description |
 | :--- | :--- |
 | **<img src="https://api.iconify.design/lucide/mic.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Voice first** | Push-to-talk on ⌥Space or an opt-in "Hey Autm" wake word, transcribed on device. Other audio dims while you talk. |
-| **<img src="https://api.iconify.design/lucide/mouse-pointer-click.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Works inside apps** | Laya clicks through any app's Accessibility tree and checks that each step worked. Spotify, Music, Safari, Notes and WhatsApp also have their own scripted adapters. |
-| **<img src="https://api.iconify.design/lucide/graduation-cap.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Learns by watching** | Say "learn this", do it once, say "done". Autm writes the flow down as a skill and practices it with on-device fine-tuning that you can roll back. |
+| **<img src="https://api.iconify.design/lucide/mouse-pointer-click.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Works inside apps** | Clef clicks through any app's Accessibility tree and checks that each step worked. Spotify, Music, Safari, Notes and WhatsApp also have their own scripted adapters. |
+| **<img src="https://api.iconify.design/lucide/graduation-cap.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Learns by watching** | Say "learn this", do it once, say "done". Autm writes the flow down as a skill; saying its trigger phrase runs it. |
 | **<img src="https://api.iconify.design/lucide/navigation.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Autopilot** | Long tasks on screen ("book an Uber to the airport", "order a phone case on Amazon"): it looks at the screen with numbered boxes on everything usable, reads the accessibility tree, and takes one step at a time, with a checklist in the notch. Paying, ordering and booking wait for your OK. Optional [computer-use-mcp](https://github.com/domdomegg/computer-use-mcp) driver. |
 | **<img src="https://api.iconify.design/lucide/store.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Skill Store** | Ready-made workflows you add in one click: rides, shopping, food, YouTube, email, and routines like "start my workday". |
 | **<img src="https://api.iconify.design/lucide/lock.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Lock screen** | What's playing (art, progress, back / play / next) and a running timer, while your Mac is locked. |
@@ -129,15 +129,15 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 | "Search for RG" … "message him I'm outside" | Opens that chat, then writes to whoever's chat is open |
 | "Play Rakh Lo Tum Chupake by Arpit Bala" | Spotify search, then plays the best-matching song and checks it's the one playing |
 | "Bit more", "again", "play it" | Follow-ups to your previous request (within 3 minutes) |
-| "Search for RG in Telegram and send him hi" | Apps with no adapter: Gemma plans the steps from the screen, Laya does each one; Return after a message asks first |
+| "Search for RG in Telegram and send him hi" | Apps with no adapter: Gemma plans the steps from the screen, Clef does each one; Return after a message asks first |
 | "Run git status in Ghostty" | Typed into a terminal you can see; otherwise runs quietly and shows `$ command → output` |
 | "Play my liked songs on Spotify", "what's playing?", "set volume to 30" | The app's own scripting (AppleScript or deep links), with no clicking |
-| "Archive the email from Sam", "make the text bold", "turn on dark mode" | **Laya** reads the app's Accessibility tree, picks the element, clicks, and checks it worked |
+| "Archive the email from Sam", "make the text bold", "turn on dark mode" | **Clef** reads the app's Accessibility tree, picks the element, clicks, and checks it worked |
 | "Book an Uber to the airport", "order a USB-C hub on Amazon", "autopilot: find a hotel in Goa under 3000" | **Autopilot** works through the site step by step (vision + accessibility); the final Book / Place order waits for you |
 | "Fill in my name Ada Lovelace and ada@example.com" | Typed form fill: values come from your words, not from a language model |
-| "Write a reply saying I'll be late" | Laya clicks Reply; **Gemma** writes only the text |
+| "Write a reply saying I'll be late" | Clef clicks Reply; **Gemma** writes only the text |
 | "How big is my Downloads folder?" | Gemma writes a shell command; read-only ones run, anything else asks you first |
-| "Learn this" … *(you demonstrate)* … "done" | Autm records the flow, writes it down as a skill, and practices it (on-device fine-tuning) |
+| "Learn this" … *(you demonstrate)* … "done" | Autm records the flow and writes it down as a skill you run by its trigger phrase |
 
 ---
 
@@ -152,14 +152,13 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 | "stop", "stop everything" | The same, by voice |
 | "approve", "yes, do it" / "deny", "no" | Answer an approval prompt by voice |
 | "learn this", "watch me" … "done" | Teach a skill |
-| "practice", "roll back the training" | Train Laya on your corrections / undo the last training |
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
 
 The **menu-bar orb** shows what Autm is doing: green while working, red while learning, faded when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
 - the look of the notch (surface, notch or island, tabs, accent) and the orb's palette, launching at login, the wake word and the shortcuts;
 - the notch hub's tabs and live activities, now playing, calendar, weather and usage;
-- models and their disk use, rolling back training, and removing Gemma's download;
+- models and their disk use, and removing Gemma's download;
 - your taught skills, Autopilot (on or off, and its driver) and the Skill Store;
 - privacy: the decision log, and forgetting everything learned.
 
@@ -184,7 +183,7 @@ The app embeds its own Python, so you don't need `uv` or this repo to run it. Th
 - An Apple silicon Mac running **macOS 14.6 or later**. The best speech path (`SpeechAnalyzer`) needs macOS 26 or later; older versions fall back to on-device `SFSpeechRecognizer`.
 - **Xcode 26+** with the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
 - **[uv](https://docs.astral.sh/uv/)** and Python 3.12+.
-- A few GB of disk for the models (`aac6fef/laya-mlx` and `mlx-community/gemma-4-e2b-it-4bit`), downloaded from Hugging Face on first use. Laya stays loaded; Gemma loads when needed and unloads after 5 idle minutes.
+- About 8 GB of disk for the models (`mlx-community/clef-flash-4bit`, `mlx-community/all-MiniLM-L6-v2-4bit` and `mlx-community/gemma-4-e2b-it-4bit`), downloaded from Hugging Face on first use, and 16 GB of memory or more. Clef and the encoder stay loaded; Gemma loads when needed and unloads after 5 idle minutes.
 
 ### Getting started
 
@@ -230,8 +229,8 @@ Reading Desktop, Documents or Downloads from a terminal command triggers macOS's
 | **Metal** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | The orb (`Orb.metal`) and the aurora gradient |
 | **Speech · Accessibility · CGEvent** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | On-device transcription, reading app UI, clicking and typing |
 | **Python 3.13** | <img src="https://api.iconify.design/simple-icons/python.svg?color=%233776AB" width="28" /> | The backend: agent loop, actor, tools, learning |
-| **MLX** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | Running Laya and Gemma on Apple silicon |
-| **Hugging Face** | <img src="https://api.iconify.design/simple-icons/huggingface.svg?color=%23FFD21E" width="28" /> | Model downloads (`laya-mlx`, `gemma-4-e2b-it-4bit`) |
+| **MLX** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | Running Clef, the encoder and Gemma on Apple silicon |
+| **Hugging Face** | <img src="https://api.iconify.design/simple-icons/huggingface.svg?color=%23FFD21E" width="28" /> | Model downloads (`clef-flash-4bit`, `all-MiniLM-L6-v2-4bit`, `gemma-4-e2b-it-4bit`) |
 | **uv** | <img src="https://api.iconify.design/lucide/package.svg?color=%2371717a" width="28" /> | Dependencies, the embedded Python build |
 | **GitHub Actions** | <img src="https://api.iconify.design/simple-icons/githubactions.svg?color=%232088FF" width="28" /> | Tests and a Debug build on pull requests, signed release builds on `main` |
 
@@ -243,10 +242,10 @@ Reading Desktop, Documents or Downloads from a terminal command triggers macOS's
 scripts/dev.sh test       # backend tests
 scripts/dev.sh gen        # regenerate Swift + Python protocol types from protocol/messages.schema.json
 scripts/dev.sh logs       # stream the app's logs (bridge, backend, voice, speech)
-scripts/dev.sh bench      # actor benchmark over snapshot fixtures (--laya for the real model)
+scripts/dev.sh bench      # actor benchmark over snapshot fixtures (--decider for the real model)
 scripts/dev.sh backend    # run the backend in a terminal on port 8765 (see flags below)
-scripts/dev.sh train      # train Laya's head on the decision log + taught skills
-cd backend && uv run python -m autm.bench    # model latency benchmark (Laya + Gemma)
+scripts/dev.sh benchmark  # tool picking: rules, Clef, Gemma, the whole loop, your labeled sessions
+cd backend && uv run python -m autm.bench    # model latency benchmark (Clef + Gemma)
 uv run --with pillow --with numpy python scripts/brand.py   # regenerate the logo, icon and banner
 ```
 
@@ -320,17 +319,17 @@ AUTM/                 Swift app
 └── Settings/         the Settings window
 backend/autm/         Python backend
 ├── agent/            routing ladder, Autopilot, queue, policies, terminal, app adapters, MCP client
-├── actor/            Laya-first clicking: intent, matcher, forms
+├── actor/            Clef-first clicking: intent, matcher, forms
 ├── tools/            tool catalog and selection (weather, timers, calendar…)
 ├── store/            the Skill Store's ready-made workflows (catalog.yaml)
-├── models/           Laya and Gemma workers
-└── learn/            teach, author, train, adapters
+├── models/           Clef, the sentence encoder and Gemma workers
+└── learn/            teach, author, benchmarks
 protocol/             messages.schema.json (source of truth) + gen.py
 scripts/              dev.sh, package / bundle / sign, brand.py
 docs/                 ARCHITECTURE.md, SAFETY.md, BRAND.md, brand/
 ```
 
-Your data is in `~/Library/Application Support/Autm/`, readable only by your user. It holds `decisions.jsonl` (the decision log), `skills/*.yaml` (taught workflows), `skills/*.examples.jsonl` (training data) and `laya-adapters/` (fine-tuned decision heads, with rollback). Delete the folder to reset everything Autm has learned.
+Your data is in `~/Library/Application Support/Autm/`, readable only by your user. It holds `decisions.jsonl` (the decision log), `skills/*.yaml` (taught workflows) and `memory.db` (what worked and what didn't). Delete the folder to reset everything Autm has learned.
 
 ---
 

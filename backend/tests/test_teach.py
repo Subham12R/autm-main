@@ -1,4 +1,4 @@
-"""Teach: record -> Gemma authors the workflow and data -> train -> the trigger replays it."""
+"""Teach: record -> Gemma authors the workflow -> saved -> the trigger replays it (nothing is trained)."""
 
 import asyncio
 import json
@@ -8,7 +8,7 @@ import pytest
 from autm.actor.log import NullLog
 from autm.agent.loop import AgentLoop
 from autm.agent.rules import AppIndex
-from autm.learn import author, data, jobs, teach
+from autm.learn import author, teach
 from autm.learn.workflow import Library, Workflow
 from autm.protocol import ActResult, AXNode, Recording, RecordedStep, TaskSource, Tree, UserTask, make
 from autm.server import Backend
@@ -50,7 +50,7 @@ def recording() -> Recording:
 
 
 class AuthorGemma:
-    """Answers the author and paraphrase prompts like Gemma would."""
+    """Answers the author prompt like Gemma would."""
     loaded = True
 
     def __init__(self, broken=False):
@@ -70,8 +70,7 @@ class AuthorGemma:
                               {"say": "type the recipient", "value_from": "param", "param": "person"},
                               {"say": "type the subject", "value_from": "fixed"},
                               {"say": "click Send"}]}
-        instr = user.split("\n")[0].removeprefix("Instruction: ")
-        return {"phrases": [f"please {instr}", f"{instr} now", f"could you {instr}"]}
+        return {}
 
     async def compose(self, task, context=None):
         self.calls.append("compose")
@@ -86,9 +85,8 @@ def test_teach_phrases(text, hint):
     assert teach.is_teach(text) == hint
 
 
-def test_done_train_rollback_phrases():
+def test_done_phrases():
     assert teach.is_done("done") and teach.is_done("That's it!") and not teach.is_done("done with the email")
-    assert teach.is_train("practice") and teach.is_rollback("undo the last training")
     assert teach.is_teach("open Safari") is None
 
 
@@ -108,25 +106,6 @@ async def test_author_falls_back_when_gemma_fails():
     wf = await author.workflow(recording(), AuthorGemma(broken=True), hint="weekly report")
     assert wf.name == "weekly report" and wf.triggers == ["weekly report"]
     assert wf.steps[1].value.source == "param"                                    # an email looks variable
-
-
-async def test_author_makes_training_data_with_hard_negatives():
-    g = AuthorGemma()
-    wf = await author.workflow(recording(), g)
-    ex = await author.examples(wf, recording(), g)
-    choices = [e for e in ex if e.question["type"] == "choice"]
-    assert choices and all(len(e.question["criteria"]) >= 2 for e in choices)
-    for e in choices:                                     # the right answer is the recorded element
-        assert e.question["criteria"][e.target].startswith(("button “New Message”", "field “To”",
-                                                            "field “Subject”", "button “Send”"))
-    send = [e for e in choices if "Send" in e.question["criteria"][e.target]]
-    assert send and any("“Archive”" in c or "“Reply”" in c or "Subject" in c for c in send[0].question["criteria"])
-    routing = [e for e in ex if "asks to run the skill" in e.question.get("instructions", "")]
-    assert {e.target for e in routing} == {0, 1}
-    assert any("ada@example.com" in e.state["request"] for e in routing if e.target == 1)
-    # held-out phrasings: paraphrases of one step land on different sides of the split
-    train, test = data.split(ex)
-    assert test and train
 
 
 # MARK: library + replay
@@ -198,39 +177,23 @@ class Control:
     async def menu(self, path, bundle_id=None, **_): self.calls.append(("menu", path))
 
 
-class Laya:
+class StubDecider:
     def __init__(self):
         self.ready = asyncio.Event()
         self.ready.set()
-        self.adapters = []
 
     async def yes_no(self, state, statements):
         return [0.1] * len(statements)
 
-    async def use_adapter(self, path, name="base"):
-        self.adapters.append(name)
-
 
 async def test_teach_end_to_end_then_the_trigger_replays_it(monkeypatch, tmp_path):
     lib = Library(tmp_path / "skills")
-    trained = []
-
-    async def fake_train(laya, data_paths, from_log=True):
-        trained.append([p.name for p in data_paths])
-        return {"accepted": True, "version": "v1", "reason": "held-out accuracy 60% -> 90%"}
-    monkeypatch.setattr(jobs, "train_and_swap", fake_train)
     from autm import settings
-    monkeypatch.setattr(settings, "load_prefs", lambda: {"auto_practice": True})   # Auto practice
+    monkeypatch.setattr(settings, "load_prefs", lambda: {})
 
-    s, g, laya = Session(recording()), AuthorGemma(), Laya()
+    s, g, decider = Session(recording()), AuthorGemma(), StubDecider()
     teacher = teach.Teacher()
-    notes = []
-
-    async def on_trained(result):
-        notes.append(result)
-
-    loop = AgentLoop(s, laya, g, AppIndex({}), control=Control(), decisions=NullLog(), teacher=teacher, skills=lib,
-                     on_trained=on_trained)
+    loop = AgentLoop(s, decider, g, AppIndex({}), control=Control(), decisions=NullLog(), teacher=teacher, skills=lib)
     task = asyncio.create_task(loop.run("learn this"))
     for _ in range(50):                                  # wait until it's recording
         await asyncio.sleep(0.01)
@@ -240,17 +203,14 @@ async def test_teach_end_to_end_then_the_trigger_replays_it(monkeypatch, tmp_pat
     assert any(t == "task_progress" and "Learning" in p.activity for t, p in s.sent)
     teacher.finish()                                     # the user said "done"
     await task
-    await teacher.training
     assert s.finished().ok and "Send weekly report" in s.finished().summary
-    assert trained == [["send-weekly-report.examples.jsonl"]] and notes[0]["accepted"]
-    examples = data.load(tmp_path / "autm" / "skills" / "send-weekly-report.examples.jsonl") \
-        if (tmp_path / "autm" / "skills").exists() else None
-    assert examples is None or examples
+    assert (tmp_path / "skills" / "send-weekly-report.yaml").exists()
+    assert not list((tmp_path / "skills").glob("*.examples.jsonl"))       # no training data any more
 
     # later: the trigger phrase runs it, with the param from the request and no Gemma
     c = Control(relabel=True)
     s2, g2 = Session(), AuthorGemma()
-    await AgentLoop(s2, laya, g2, AppIndex({}), control=c, decisions=NullLog(), skills=lib).run(
+    await AgentLoop(s2, decider, g2, AppIndex({}), control=c, decisions=NullLog(), skills=lib).run(
         "send the weekly report to grace@navy.mil")
     assert s2.finished().ok, s2.finished().summary
     assert [x for k, x in c.calls if k == "type"] == ["grace@navy.mil", "Weekly report"]
@@ -271,31 +231,6 @@ async def test_done_while_recording_is_not_queued_as_a_task():
     env = make("user_task", UserTask(text="done", source=TaskSource.VOICE))
     await b.dispatch(S(WS()), env.model_dump_json())
     assert b.teacher._done.is_set() and b.tasks.current is None
-
-
-async def test_manual_practice_trains_nothing_after_teaching(monkeypatch, tmp_path):
-    lib = Library(tmp_path / "skills")
-    trained = []
-
-    async def fake_train(laya, data_paths, from_log=True):
-        trained.append(data_paths)
-        return {"accepted": True}
-    monkeypatch.setattr(jobs, "train_and_swap", fake_train)
-    from autm import settings
-    monkeypatch.setattr(settings, "load_prefs", lambda: {})          # the default: Manual
-
-    s, g, laya = Session(recording()), AuthorGemma(), Laya()
-    teacher = teach.Teacher()
-    loop = AgentLoop(s, laya, g, AppIndex({}), control=Control(), decisions=NullLog(), teacher=teacher, skills=lib)
-    task = asyncio.create_task(loop.run("learn this"))
-    for _ in range(50):
-        await asyncio.sleep(0.01)
-        if teacher.recording:
-            break
-    teacher.finish()
-    await task
-    assert s.finished().ok and "Settings" in s.finished().summary
-    assert teacher.training is None and trained == []
 
 
 # MARK: item 6 - recordings that weren't saved (log 2026-10-07 05:37-05:38)
@@ -321,8 +256,8 @@ async def test_record_save_relaunch_replay(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "load_prefs", lambda: {})
     folder = tmp_path / "skills"
     teacher = teach.Teacher()
-    s, laya = Session(recording()), Laya()
-    loop = AgentLoop(s, laya, AuthorGemma(), AppIndex({}), control=Control(), decisions=NullLog(), teacher=teacher,
+    s, decider = Session(recording()), StubDecider()
+    loop = AgentLoop(s, decider, AuthorGemma(), AppIndex({}), control=Control(), decisions=NullLog(), teacher=teacher,
                      skills=Library(folder))
     task = asyncio.create_task(loop.run("Okay, hey, learn these steps."))
     for _ in range(50):
@@ -340,7 +275,7 @@ async def test_record_save_relaunch_replay(monkeypatch, tmp_path):
     assert relaunched.match("send the weekly report to grace@navy.mil")
     c = Control(relabel=True)
     s2 = Session()
-    await AgentLoop(s2, laya, AuthorGemma(), AppIndex({}), control=c, decisions=NullLog(), skills=relaunched).run(
+    await AgentLoop(s2, decider, AuthorGemma(), AppIndex({}), control=c, decisions=NullLog(), skills=relaunched).run(
         "send the weekly report to grace@navy.mil")
     assert s2.finished().ok and [x for k, x in c.calls if k == "type"] == ["grace@navy.mil", "Weekly report"]
 
@@ -357,7 +292,7 @@ async def test_an_unnamed_skill_asks_what_to_call_it(monkeypatch, tmp_path):
 
     async def progress(_):
         pass
-    out = await teach.Teacher().run(_Recorded(recording()), Laya(), AuthorGemma(broken=True), "", progress,
+    out = await teach.Teacher().run(_Recorded(recording()), AuthorGemma(broken=True), "", progress,
                                     library=lib, ask=ask, max_seconds=0.01)
     assert asked == ["What should I call this skill?"] and "email the weekly report" in out
     assert lib.match("email the weekly report")

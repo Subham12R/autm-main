@@ -2,7 +2,7 @@
 
 Clef reads a state (text, JSON, and screenshots) plus typed questions and returns a probability
 for every allowed option in one forward pass. It never writes text; writing is the writer's job.
-Same SystemOne question format Laya used (`noul` / `choice` / `score`), so callers just ask:
+The SystemOne question format (`noul` / `choice` / `score`), so callers just ask:
 no head to fine-tune, no adapters. New tools and new apps work by describing them.
 
 Measured on an M-series Mac: a 12-tool choice ~0.6 s, a screenshot (≤1024 px) with numbered

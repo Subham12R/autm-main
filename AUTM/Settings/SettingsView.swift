@@ -277,8 +277,8 @@ private struct Sidebar: View {
 
     private var status: String {
         if voice.paused { return "Listening paused" }
-        guard let laya = model.info?.models.first(where: { $0.name == "Laya" }) else { return "Starting…" }
-        return laya.loaded ? "Ready" : "Getting ready…"
+        guard let clef = model.info?.models.first(where: { $0.name == "Clef" }) else { return "Starting…" }
+        return clef.loaded ? "Ready" : "Getting ready…"
     }
 }
 
@@ -690,38 +690,22 @@ private struct ModelsPage: View {
         GlassSection(title: "On this Mac", footer: "Reflex always runs here: it decides which tool or button, and every approval stays on this Mac.") {
             if let models = model.info?.models {
                 ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
+                    let always = ModelName.alwaysLoaded.contains(m.name)
                     if i > 0 { RowDivider() }
-                    GlassRow(title: ModelName.display(m.name),
-                             detail: m.name == "Laya" ? "Decides and acts: which tool, what to click. Always loaded"
-                                : "Writes, answers and reads your screen. Loads when needed",
-                             symbol: m.name == "Laya" ? "bolt.fill" : "sparkles") {
+                    GlassRow(title: ModelName.display(m.name), detail: ModelName.detail(m.name), symbol: ModelName.symbol(m.name)) {
                         HStack(spacing: 8) {
                             RowValue(text: m.sizeBytes > 0
                                      ? ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file)
                                      : "Not downloaded")
-                            // Laya is always meant to be loaded, so "not loaded" means it's still starting
-                            StatusChip(text: m.loaded ? "In memory" : m.name == "Laya" ? "Loading…" : "Idle",
-                                       color: m.loaded ? Glass.accent : m.name == "Laya" ? .orange : Glass.faint,
+                            // Clef and the encoder are always meant to be loaded, so "not loaded" means still starting
+                            StatusChip(text: m.loaded ? "In memory" : always ? "Loading…" : "Idle",
+                                       color: m.loaded ? Glass.accent : always ? .orange : Glass.faint,
                                        dot: true)
                         }
                     }
                 }
             } else {
                 GlassRow(title: "Checking models…") { ProgressView().controlSize(.small) }
-            }
-        }
-
-        GlassSection(title: "Training",
-                     footer: "Every time Autm practices, it keeps the new version only if it got better.") {
-            GlassRow(title: "Reflex version in use") {
-                StatusChip(text: model.info?.trainingVersion ?? "Original", color: Glass.text)
-            }
-            RowDivider()
-            GlassRow(title: "Roll back", detail: model.info?.trainingVersions.isEmpty == false
-                     ? "Trained so far: \(model.info!.trainingVersions.joined(separator: ", "))" : "Nothing trained yet") {
-                Button("Roll back") { model.perform(.rollbackTraining) }
-                    .buttonStyle(.rich(.zinc, size: .small))
-                    .disabled(model.info?.trainingVersion == nil || model.busy)
             }
         }
 
@@ -746,20 +730,6 @@ private struct SkillsPage: View {
     var body: some View {
         let skills = model.info?.skills ?? []
         AutopilotSection(model: model)
-        GlassSection(title: "Practice", footer: "Practicing trains Reflex on what you taught. It takes a few minutes and uses memory, so by default it only runs when you ask.") {
-            GlassRow(title: "Practice right after teaching", detail: "Off: only when you press Practice now or say “practice”",
-                     symbol: "graduationcap") {
-                Toggle("", isOn: Binding(get: { model.info?.autoPractice ?? false },
-                                         set: { model.perform(.setAutoPractice, value: $0) }))
-                    .toggleStyle(GlassToggleStyle())
-            }
-            RowDivider()
-            GlassRow(title: "Practice now", detail: "Uses what you taught and your corrections") {
-                Button("Practice now") { model.perform(.practice) }
-                    .buttonStyle(.rich(.zinc, size: .small))
-                    .disabled(model.busy)
-            }
-        }
         if model.info == nil {
             GlassSection(title: "Taught") { WaitingRow() }
         } else if skills.isEmpty {
@@ -782,7 +752,7 @@ private struct SkillsPage: View {
             .glassCard()
         } else {
             GlassSection(title: "\(skills.count) taught",
-                         footer: "Deleting a skill also deletes its training examples.") {
+                         footer: "Say a skill’s trigger phrase to run it.") {
                 ForEach(Array(skills.enumerated()), id: \.element.name) { i, s in
                     if i > 0 { RowDivider() }
                     HStack(alignment: .top, spacing: 12) {
@@ -827,7 +797,7 @@ private struct PrivacyPage: View {
 
     var body: some View {
         GlassSection(title: "Decision log",
-                     footer: "Which element Autm picked at each step and whether it worked, so “practice” can learn from your corrections. What you type is never recorded, and secrets are masked.") {
+                     footer: "Which element Autm picked at each step and whether it worked, so you can see where it went wrong. What you type is never recorded, and secrets are masked.") {
             GlassRow(title: "Keep a decision log") {
                 Toggle("", isOn: Binding(get: { model.info?.decisionLog ?? true },
                                          set: { model.perform(.setDecisionLog, value: $0) }))
@@ -849,8 +819,7 @@ private struct PrivacyPage: View {
 
         GlassSection(title: "Start over",
                      footer: "Everything Autm keeps is in its data folder, readable only by you. Nothing is uploaded.") {
-            GlassRow(title: "Forget everything learned",
-                     detail: "Deletes taught skills and training. Reflex goes back to its original version") {
+            GlassRow(title: "Forget everything learned", detail: "Deletes every taught skill") {
                 Button("Forget…") { confirmForget = true }
                     .buttonStyle(.rich(.rose, size: .small))
                     .disabled(model.info == nil || model.busy)
@@ -860,7 +829,7 @@ private struct PrivacyPage: View {
             Button("Clear", role: .destructive) { model.perform(.clearDecisions) }
             Button("Cancel", role: .cancel) {}
         }
-        .alert("Forget every taught skill and all training?", isPresented: $confirmForget) {
+        .alert("Forget every taught skill?", isPresented: $confirmForget) {
             Button("Forget everything", role: .destructive) { model.perform(.forgetLearning) }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -890,8 +859,6 @@ private struct ShortcutsPage: View {
             GlassRow(title: "“stop” · “stop everything”", detail: "Same as the keys above")
             RowDivider()
             GlassRow(title: "“learn this” … “done”", detail: "Teach a skill by doing it once")
-            RowDivider()
-            GlassRow(title: "“practice” · “roll back the training”", detail: "Train Reflex on your corrections, or undo that")
         }
     }
 }
@@ -959,13 +926,33 @@ private struct Toast: View {
 }
 
 
-/// The models by what they do, not their model names (Laya, Gemma stay internal).
+/// The models by what they do, not their model names (Clef, the encoder, Gemma stay internal).
 enum ModelName {
+    /// Loaded at launch and kept in memory; the rest load when needed.
+    static let alwaysLoaded: Set<String> = ["Clef", "Encoder"]
+
     static func display(_ name: String) -> String {
         switch name {
-        case "Laya": "Reflex"
+        case "Clef": "Reflex"
+        case "Encoder": "Recall"
         case "Gemma": "Mind"
         default: name
+        }
+    }
+
+    static func detail(_ name: String) -> String {
+        switch name {
+        case "Clef": "Decides and acts: which tool, what to click. Always loaded"
+        case "Encoder": "Finds the tools and past tasks closest to a request. Always loaded"
+        default: "Writes, answers and reads your screen. Loads when needed"
+        }
+    }
+
+    static func symbol(_ name: String) -> String {
+        switch name {
+        case "Clef": "bolt.fill"
+        case "Encoder": "text.magnifyingglass"
+        default: "sparkles"
         }
     }
 }

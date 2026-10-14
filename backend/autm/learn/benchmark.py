@@ -1,13 +1,14 @@
-"""Overall benchmark: `python -m autm.learn.benchmark [--adapter current|base|PATH] [--out F.json] [--skip-gemma]`.
+"""Overall benchmark: `python -m autm.learn.benchmark [--out F.json] [--skip-gemma]`.
 
 Measures the code paths the app runs, on this Mac:
 
   rules      exact tool phrases: hit rate on the tools' own phrasings, false hits on near misses
-  laya       the real selector (shortlist + yes/no + policy) on held-out phrasings it never trained
-             on: right tool, wrong tool (the costly case), or no pick (falls through, safe)
+  decider    the real selector (encoder shortlist + one Clef choice + policy) on held-out phrasings:
+             right tool, wrong tool (the costly case), or no pick (falls through, safe)
   gemma      native tool calls: arguments checked field by field against what was said
   e2e        mixed requests through the whole agent loop (actions stubbed): did the right tool or
              skill run, and how long routing took
+  session    your own requests from test sessions (labels/*.jsonl), against what they should have done
   latency    p50 / p95 per stage
 """
 
@@ -67,7 +68,7 @@ E2E = [  # (request, expected: tool name, a skill name, or "chain")
     ("play my liked songs on spotify", "spotify.liked"), ("next song on spotify", "spotify.next"),
     ("set a 25 minute timer and play my liked songs on spotify", "chain"),
     ("open textedit", "open_app"), ("how big is my downloads folder", "terminal"),
-    # said differently: Laya's job
+    # said differently: Clef's job
     ("is my keyboard running low", "notch.show_batteries"), ("hold the countdown for a sec", "timer.pause"),
     ("time my focus in sprints with breaks", "timer.pomodoro"), ("what was the last thing I copied", "clipboard.get"),
     ("I need something to read on camera about our new feature", "prompter.write"),
@@ -90,16 +91,19 @@ def lat(xs: list[float]) -> dict:
 
 def heldout_requests(rng: random.Random) -> list[tuple[str, str | None]]:
     from .notch_data import _fill
-    from .tool_data import laya_tools, phrasings
+    from .tool_data import decider_tools, phrasings
     from .notch_data import NEGATIVES
 
     out = []
-    for t in laya_tools():
+    for t in decider_tools():
         for p in phrasings(t)[1]:
             out.append((_fill(p, rng), t.name))
     out += [(p, None) for p in NEGATIVES[1]]
     out += [(p, None) for p in ["draft a reply to the landlord", "click the blue button", "what is a black hole",
-                                "message zoya that I'm late", "tell me a joke", "skip this song"]]
+                                "message zoya that I'm late", "tell me a joke", "skip this song",
+                                # long tasks on a website are Autopilot's, never a tool's
+                                "book a rapido bike to mg road", "order a laptop stand from amazon",
+                                "order sushi from zomato for two", "book train tickets to pune on irctc"]]
     return out
 
 
@@ -107,10 +111,10 @@ def bench_rules(rng: random.Random) -> dict:
     from ..agent import rules
     from ..tools import select
     from .notch_data import _fill
-    from .tool_data import laya_tools, phrasings
+    from .tool_data import decider_tools, phrasings
 
     hit = right = total = 0
-    for t in laya_tools():
+    for t in decider_tools():
         if not t.triggers:
             continue
         for p in phrasings(t)[0]:
@@ -127,8 +131,8 @@ def bench_rules(rng: random.Random) -> dict:
             "near_misses": len(near), "false_hits": false_hits}
 
 
-async def bench_laya(laya, rng: random.Random, gemma=None) -> dict:
-    from ..agent.loop import LAYA_TOOLS
+async def bench_decider(decider, rng: random.Random, gemma=None) -> dict:
+    from ..agent.loop import DECIDER_TOOLS
     from ..tools import select
 
     cases = heldout_requests(rng)
@@ -136,7 +140,7 @@ async def bench_laya(laya, rng: random.Random, gemma=None) -> dict:
     times, wrongs, misses = [], [], []
     for req, want in cases:
         t0 = time.perf_counter()
-        pick = await select.by_laya(laya, req, LAYA_TOOLS, gemma=gemma)
+        pick = await select.by_decider(decider, req, DECIDER_TOOLS, gemma=gemma)
         times.append((time.perf_counter() - t0) * 1000)
         got = pick.tool.name if pick else None
         if want is None:
@@ -158,14 +162,14 @@ async def bench_laya(laya, rng: random.Random, gemma=None) -> dict:
             "wrong_examples": wrongs[:12], "missed_examples": misses[:12]}
 
 
-async def bench_session(laya, gemma) -> dict:
-    """Your own sentences from test sessions (labels with source "session", never trained on):
-    exact phrase, else Laya (+ Gemma when unsure), against what they should have done."""
+async def bench_session(decider, gemma) -> dict:
+    """Your own sentences from test sessions (labels with source "session"):
+    exact phrase, else Clef (+ Gemma when unsure), against what they should have done."""
     import json as _json
 
     from ..actor.log import data_dir
     from ..agent import rules
-    from ..agent.loop import LAYA_TOOLS
+    from ..agent.loop import DECIDER_TOOLS
     from ..tools import select
     from .tool_data import RENAMED
 
@@ -184,7 +188,7 @@ async def bench_session(laya, gemma) -> dict:
             from ..tools import registry
             pick = next((select.Pick(registry.for_intent(i), m, "rule", 1.0) for a in ADAPTERS if a.always
                          for i in a.intents if (m := i.trigger(a.strip_mention(task)))), None)
-        pick = pick or await select.by_laya(laya, task, LAYA_TOOLS, gemma=gemma)
+        pick = pick or await select.by_decider(decider, task, DECIDER_TOOLS, gemma=gemma)
         got = pick.tool.name if pick else "none"
         ok = got == want
         right += ok
@@ -222,7 +226,7 @@ async def bench_gemma(gemma) -> dict:
             "latency": lat(times), "misses": bad[:10]}
 
 
-async def bench_e2e(laya, gemma) -> dict:
+async def bench_e2e(decider, gemma) -> dict:
     from ..actor.log import NullLog
     from ..agent import osa
     from ..agent.loop import AgentLoop
@@ -258,7 +262,7 @@ async def bench_e2e(laya, gemma) -> dict:
     try:
         for req, want in E2E:
             s = FakeSession()
-            loop = AgentLoop(s, laya, gemma, APPS, control=Control(), decisions=NullLog())
+            loop = AgentLoop(s, decider, gemma, APPS, control=Control(), decisions=NullLog())
             t0 = time.perf_counter()
             await loop.run(req)
             times.append((time.perf_counter() - t0) * 1000)
@@ -280,44 +284,40 @@ async def bench_e2e(laya, gemma) -> dict:
             "wrong": [r for r in rows if not r["ok"]]}
 
 
-async def run(adapter: str, skip_gemma: bool, seed: int) -> dict:
+async def run(skip_gemma: bool, seed: int) -> dict:
     from ..models.base import ModelWorker
+    from ..models.clef import MODEL_ID, ClefDecider
+    from ..models.embedder import Embedder
     from ..models.gemma import GemmaWriter
-    from ..models.laya import LayaDecider
 
     w = ModelWorker()
-    laya = LayaDecider(w)
-    await laya.load()
-    if adapter == "base":
-        await laya.use_adapter(None, "base")
-    elif adapter != "current":
-        await laya.use_adapter(Path(adapter), Path(adapter).stem)
+    decider = ClefDecider(w, Embedder(w))
+    await decider.load()
     gemma = None if skip_gemma else GemmaWriter(w)
     if gemma:
         await gemma.ensure_loaded()
     from ..tools import registry
-    out = {"adapter": laya.adapter, "tools": len(registry.TOOLS), "when": time.strftime("%Y-%m-%d %H:%M"),
-           "rules": bench_rules(random.Random(seed)), "laya": await bench_laya(laya, random.Random(seed)),
-           "laya_gemma": await bench_laya(laya, random.Random(seed), gemma) if gemma else None}
+    out = {"model": MODEL_ID, "tools": len(registry.TOOLS), "when": time.strftime("%Y-%m-%d %H:%M"),
+           "rules": bench_rules(random.Random(seed)), "decider": await bench_decider(decider, random.Random(seed)),
+           "decider_gemma": await bench_decider(decider, random.Random(seed), gemma) if gemma else None}
     if gemma:
         out["gemma"] = await bench_gemma(gemma)
-    out["e2e"] = await bench_e2e(laya, gemma)
-    out["session"] = await bench_session(laya, gemma)
+    out["e2e"] = await bench_e2e(decider, gemma)
+    out["session"] = await bench_session(decider, gemma)
     return out
 
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--adapter", default="current")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--skip-gemma", action="store_true")
     ap.add_argument("--seed", type=int, default=11)
-    ap.add_argument("--shortlist", type=int, default=None, help="tools Laya scores per request (0 = all)")
+    ap.add_argument("--shortlist", type=int, default=None, help="tools Clef chooses between per request (0 = all)")
     args = ap.parse_args(argv)
     if args.shortlist is not None:
         from ..tools import select
         select.SHORTLIST = args.shortlist
-    result = asyncio.run(run(args.adapter, args.skip_gemma, args.seed))
+    result = asyncio.run(run(args.skip_gemma, args.seed))
     text = json.dumps(result, indent=1, default=str)
     if args.out:
         args.out.write_text(text)

@@ -120,12 +120,12 @@ async def test_clear_winner_needs_no_questions():
     assert c.how == "direct" and c.element.id == "a" and not asked
 
 
-async def test_near_tie_goes_to_laya_then_user():
+async def test_near_tie_goes_to_decider_then_user():
     async def yes_no(state, statements):
         assert len(statements) == 3 and "Sheet: Export" in statements[0]
         return [0.3, 0.8, 0.2]
     c = await decide.decide("press save", ELS, _r(2.0, 1.95, 1.9), yes_no=yes_no)
-    assert c.how == "laya" and c.element.id == "b"
+    assert c.how == "decider" and c.element.id == "b"
 
     async def unsure(state, statements):
         return [0.55, 0.5, 0.2]
@@ -178,7 +178,7 @@ def test_typed_form_fill(request_, expect):
     assert got == expect and "k" not in got
 
 
-async def test_form_fill_asks_laya_only_for_ambiguous_pairs():
+async def test_form_fill_asks_decider_only_for_ambiguous_pairs():
     fields = {"x": "Name on card", "y": "Billing contact"}
     seen = []
 
@@ -211,10 +211,10 @@ def test_text_need_is_the_only_gemma_path_in_the_actor():
 def test_decision_log_merges_outcomes(tmp_path):
     d = DecisionLog(tmp_path / "d.jsonl")
     opts = [Element("1", "button", "Save", "Sheet"), Element("2", "button", "Save", "Toolbar")]
-    id_ = d.decision(task="save it", step="press save", app="x", options=opts, choice=opts[0], how="laya",
+    id_ = d.decision(task="save it", step="press save", app="x", options=opts, choice=opts[0], how="decider",
                      confidence=0.7, scores=[2.0, 1.9], yes=[0.7, 0.4])
     d.outcome(id_, "corrected", picked=opts[1])
     (entry,) = list(d.read())
     assert entry["choice"] == 0 and entry["outcome"] == "corrected" and entry["picked"]["context"] == "Toolbar"
     assert "id" not in entry["options"][0]                         # node ids are meaningless later
-    assert json.loads((tmp_path / "d.jsonl").read_text().splitlines()[0])["how"] == "laya"
+    assert json.loads((tmp_path / "d.jsonl").read_text().splitlines()[0])["how"] == "decider"

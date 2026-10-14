@@ -9,7 +9,7 @@ from autm.actor.log import NullLog
 from autm.models.gemma import Generation
 
 from .test_eyes import FakeEyes, SeeingControl, seen
-from .test_loop import APPS, FakeControl, FakeGemma, FakeLaya, FakeSession, tree
+from .test_loop import APPS, FakeControl, FakeGemma, FakeDecider, FakeSession, tree
 
 
 class TalkingGemma(FakeGemma):
@@ -141,9 +141,9 @@ async def test_everything_else_is_gemma_on_this_mac():
 
 # MARK: through the agent loop
 
-def run(q, gemma, control=None, eyes=None, laya=None, source="voice"):
+def run(q, gemma, control=None, eyes=None, decider=None, source="voice"):
     s = FakeSession()
-    loop = AgentLoop(s, laya or FakeLaya(route="terminal", conf=0.27), gemma, APPS,
+    loop = AgentLoop(s, decider or FakeDecider(route="terminal", conf=0.27), gemma, APPS,
                      control=control or FakeControl([tree()]), decisions=NullLog(), eyes=eyes)
     return s, loop, loop.run(q, source)
 
@@ -160,7 +160,7 @@ async def test_spoken_rate_question_is_answered_out_loud_not_run_in_the_terminal
     assert [p.text for t, p in s.sent if t == "speak"] == ["1 USD is 88.45 INR right now."]
 
 
-async def test_plain_question_goes_to_gemma_not_laya_routes(prefs):
+async def test_plain_question_goes_to_gemma_not_decider_routes(prefs):
     g = TalkingGemma()
     s, _, go = run("why is the sky blue", g)
     await go
@@ -207,7 +207,7 @@ async def test_bad_json_from_gemma_fails_politely(monkeypatch):
     from autm.agent import loop as loop_mod
     monkeypatch.setattr(loop_mod.AgentLoop, "_visible_terminal", lambda self, p: _none())
     s = FakeSession()
-    await AgentLoop(s, FakeLaya(route="terminal"), Garbled(), APPS, control=FakeControl([tree()]),
+    await AgentLoop(s, FakeDecider(route="terminal"), Garbled(), APPS, control=FakeControl([tree()]),
                     decisions=NullLog()).run("tidy up the temp files in downloads")
     assert s.finished().summary == "I couldn't work out a command for that"
 

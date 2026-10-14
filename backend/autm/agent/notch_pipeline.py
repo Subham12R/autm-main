@@ -1,9 +1,9 @@
-"""Deciding notch-widget requests: rule, then Laya, then policy.
+"""Deciding notch-widget requests: rule, then Clef, then policy.
 
 1. Rule     anchored phrases in apps/notch.py ("set a timer for 5 minutes"). Certain; ~0 ms.
-2. Gate     only requests with widget words ever reach Laya (timer, weather, calendar, battery...),
+2. Gate     only requests with widget words ever reach Clef (timer, weather, calendar, battery...),
             so ordinary app work never pays for this step.
-3. Laya     one batched call: "is this about the notch?" plus one yes/no per intent ("This request
+3. Clef     one batched call: "is this about the notch?" plus one yes/no per intent ("This request
             asks to add an event to my calendar."); the best must clear its floor and beat the
             runner-up. One yes/no per option measured better than a single many-way choice for
             routing, and held up the same way here.
@@ -12,8 +12,7 @@
             writes (Calendar, Reminders) then ask before acting when anything was inferred.
 
 Every pick is written to the decision log with how it was made; its outcome (ok / denied) is
-appended when the task ends. `train --from-log` turns those into Laya examples, so the classifier
-learns from use, and synthetic data (learn/notch_data.py) teaches it the paraphrases up front.
+appended when the task ends. learn/notch_data.py holds the phrasings it's measured on.
 """
 
 from __future__ import annotations
@@ -42,20 +41,20 @@ SHOW_ONLY = re.compile(r"\b(?:add|put|schedule|book|create|set|start|stop|cancel
 
 YES_FLOOR = 0.5            # the best intent must be more likely yes than no
 MARGIN = 0.15              # and clearly ahead of the runner-up
-GATE_FLOOR = 0.5           # and Laya must agree the request is about the notch at all
+GATE_FLOOR = 0.5           # and Clef must agree the request is about the notch at all
 
 
 @dataclass
 class Pick:
     intent: Intent
     match: re.Match | None
-    how: str                # "rule" | "laya"
+    how: str                # "rule" | "decider"
     confidence: float
-    options: list[str]      # what Laya chose between (for the decision log)
+    options: list[str]      # what Clef chose between (for the decision log)
 
 
 def options() -> tuple[list[str], dict[str, Intent]]:
-    """Laya's choices: every notch intent's description (the refusal included, so asking to
+    """Clef's choices: every notch intent's description (the refusal included, so asking to
     delete lands there instead of on "add"), plus "something else"."""
     by_label = {i.description: i for i in notch.NOTCH.intents}
     return list(by_label) + [prompts.NOTCH_NONE], by_label
@@ -69,7 +68,7 @@ def by_rule(task: str) -> Pick | None:
 
 
 def allowed(intent: Intent, task: str) -> str | None:
-    """Why a Laya pick can't be acted on, or None if policy allows it."""
+    """Why a Clef pick can't be acted on, or None if policy allows it."""
     policy = notch.POLICY[intent.key]
     if policy.risk == "never":
         return None                                     # the refusal intent explains itself
@@ -84,25 +83,25 @@ def allowed(intent: Intent, task: str) -> str | None:
     return None
 
 
-async def by_laya(laya: Any, task: str) -> Pick | None:
-    if not GATE.search(task) or not getattr(laya, "ready", None) or not laya.ready.is_set() \
-            or not hasattr(laya, "predict"):
+async def by_decider(decider: Any, task: str) -> Pick | None:
+    if not GATE.search(task) or not getattr(decider, "ready", None) or not decider.ready.is_set() \
+            or not hasattr(decider, "predict"):
         return None
     labels, by_label = options()
     intents = [by_label[label] for label in labels if label in by_label]
-    questions = {f"i{n}": {"type": "noul", "instructions": prompts.laya_notch_does(i.description)}
+    questions = {f"i{n}": {"type": "noul", "instructions": prompts.decider_notch_does(i.description)}
                  for n, i in enumerate(intents)}
-    questions["notch"] = {"type": "noul", "instructions": prompts.LAYA_IS_NOTCH}
-    r = await laya.predict({"request": task}, questions)
+    questions["notch"] = {"type": "noul", "instructions": prompts.DECIDER_IS_NOTCH}
+    r = await decider.predict({"request": task}, questions)
     gate = r["answers"]["notch"]["noul"]
     probs = [r["answers"][f"i{n}"]["noul"] for n in range(len(intents))]
     ranked = sorted(range(len(intents)), key=lambda n: probs[n], reverse=True)
     best, second = probs[ranked[0]], probs[ranked[1]] if len(ranked) > 1 else 0.0
     intent, conf = intents[ranked[0]], best
-    log.info("notch laya: %s (%.2f, next %.2f), about the notch %.2f", intent.key, best, second, gate)
+    log.info("notch decider: %s (%.2f, next %.2f), about the notch %.2f", intent.key, best, second, gate)
     if gate < GATE_FLOOR or best < YES_FLOOR or best - second < MARGIN:
         return None
     if why := allowed(intent, task):
         log.info("notch pick %s refused by policy: %s", intent.key, why)
         return None
-    return Pick(intent, None, "laya", conf, labels)
+    return Pick(intent, None, "decider", conf, labels)

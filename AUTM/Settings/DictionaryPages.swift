@@ -73,7 +73,7 @@ struct DictionaryPage: View {
                 Image(systemName: "arrow.right").foregroundStyle(Glass.faint)
                 TextField("Write… (Claude Code)", text: $second).textFieldStyle(.roundedBorder)
             } else {
-                TextField("A name, brand or word (Autm, Laya, Kubernetes)", text: $first).textFieldStyle(.roundedBorder)
+                TextField("A name, brand or word (Autm, Clef, Kubernetes)", text: $first).textFieldStyle(.roundedBorder)
             }
             Button("Add") {
                 kind == .term ? store.addTerm(first) : store.addCorrection(heard: first, write: second)

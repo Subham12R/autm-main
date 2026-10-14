@@ -67,11 +67,11 @@ final class NotchState {
     var editingHome = false
     /// Pin button in the hub header: stays open until unpinned.
     var hubPinned = false
-    /// Laya opened a widget ("what's the weather"); closes on its own.
+    /// Clef opened a widget ("what's the weather"); closes on its own.
     var hubShown = false
-    /// Recent requests and how they ended, newest first (Ask Laya tab).
+    /// Recent requests and how they ended, newest first (Ask Autm tab).
     var history: [TaskRecord] = []
-    /// Widgets when idle; the agent row while something is happening. A widget Laya opened stays
+    /// Widgets when idle; the agent row while something is happening. A widget Clef opened stays
     /// up while its task finishes, with the answer on top.
     var showsHub: Bool {
         // a finished task's notice doesn't hold the hub back: hovering after it opens the widgets
@@ -134,7 +134,7 @@ final class NotchState {
     var voice: VoiceState = .off {
         didSet { if voice == .listening, oldValue != .listening { onListening?() } }
     }
-    /// You started talking (stops Laya mid-sentence).
+    /// You started talking (stops Clef mid-sentence).
     @ObservationIgnored var onListening: (() -> Void)?
     var transcript = ""                                  // live while listening
     var micLevel: Double = 0                             // 0...1, drives the level meter

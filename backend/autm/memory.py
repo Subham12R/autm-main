@@ -1,6 +1,8 @@
 """Autm's long-term memory: what it did, what worked, what failed and why. Local SQLite + sqlite-vec.
 
-<data>/memory.db, embeddings from Laya's encoder (always loaded; 1024 numbers per task). Kinds:
+<data>/memory.db, embeddings from the small sentence encoder (models/embedder.py, always loaded; 384
+numbers per task). A memory.db written with vectors of another size (the old 1024-d ones) is
+re-embedded on first use. Kinds:
 
   outcome     a task, how it was routed, which tool ran with what, ok or not and the summary
   reflection  after a failure: the cause, what to do instead ("avoid notch.add_todo for this"),
@@ -29,11 +31,12 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import guard
+from .models.embedder import DIM
 
 log = logging.getLogger("autm.memory")
 
-NEAR = 0.12                 # cosine distance for "the same kind of request" (Laya's encoder: a paraphrase
-                            # ~0.06, the same job for another item ~0.08, a different job 0.2+)
+NEAR = 0.12                 # cosine distance for "the same kind of request"; set for the old 1024-d encoder,
+                            # strict for MiniLM (a close paraphrase ~0.05-0.1): re-measure on real sessions
 PROMOTE = 3                 # successes the same way before it becomes a shortcut
 HALF_LIFE_DAYS = {"outcome": 30.0, "reflection": 90.0, "shortcut": 90.0, "summary": 60.0}
 FLOOR = 0.05
@@ -79,7 +82,7 @@ def norm(task: str) -> str:
 
 
 class Memory:
-    def __init__(self, path: Path | None = None, embed: Embed | None = None, dim: int = 1024):
+    def __init__(self, path: Path | None = None, embed: Embed | None = None, dim: int = DIM):
         if path is None:
             from .actor.log import data_dir
             path = data_dir() / "memory.db"
@@ -88,6 +91,7 @@ class Memory:
         self.dim = dim
         self._db: sqlite3.Connection | None = None
         self._lock = asyncio.Lock()
+        self._stale = False                     # vectors table rebuilt: re-embed the stored tasks
 
     # MARK: storage
 
@@ -100,6 +104,11 @@ class Memory:
             db.enable_load_extension(True)
             sqlite_vec.load(db)
             db.enable_load_extension(False)
+            old = db.execute("select sql from sqlite_master where name='vectors'").fetchone()
+            if old and f"float[{self.dim}]" not in old[0]:       # another encoder's vectors: unusable
+                log.info("memory: vectors are not %d-d; rebuilding them", self.dim)
+                db.execute("drop table vectors")
+                self._stale = True
             db.executescript(f"""
                 create table if not exists episodes (
                   id integer primary key, kind text not null, task text not null, norm text not null,
@@ -114,12 +123,27 @@ class Memory:
             self._db = db
         return self._db
 
-    async def _vector(self, text: str) -> bytes:
+    async def _reembed(self) -> None:
+        """After a rebuild: one vector per stored row, from its task (call with the lock held)."""
+        if not self._stale:
+            return
+        rows = self.db.execute("select id, task from episodes").fetchall()
+        self.db.execute("delete from vectors")                  # a retry after a failed embed starts over
+        for i in range(0, len(rows), 64):
+            for (rid, _), vec in zip(rows[i:i + 64], await self._vectors([t for _, t in rows[i:i + 64]])):
+                self.db.execute("insert into vectors(rowid, embedding) values (?, ?)", (rid, vec))
+        self.db.commit()
+        self._stale = False
+        log.info("memory: re-embedded %d rows", len(rows))
+
+    async def _vectors(self, texts: list[str]) -> list[bytes]:
         import numpy as np
         import sqlite_vec
-        v = await self.embed([text])
-        v = np.asarray(v, dtype=np.float32).reshape(-1)[: self.dim]
-        return sqlite_vec.serialize_float32(v.tolist())
+        v = np.asarray(await self.embed(texts), dtype=np.float32).reshape(len(texts), -1)[:, : self.dim]
+        return [sqlite_vec.serialize_float32(r.tolist()) for r in v]
+
+    async def _vector(self, text: str) -> bytes:
+        return (await self._vectors([text]))[0]
 
     def _row(self, r: tuple, distance: float = 0.0) -> Episode:
         return Episode(id=r[0], kind=r[1], task=r[2], route=r[4], tool=r[5], args=json.loads(r[6] or "{}"),
@@ -142,6 +166,7 @@ class Memory:
 
     async def recall(self, task: str, k: int = 8, near: float = NEAR) -> list[Episode]:
         async with self._lock:
+            await self._reembed()
             vec = await self._vector(task)
             rows = self.db.execute(
                 "select e.*, v.distance from vectors v join episodes e on e.id = v.rowid "
@@ -181,6 +206,7 @@ class Memory:
         if not task.strip():
             return
         async with self._lock:
+            await self._reembed()
             vec = await self._vector(task)
             n = norm(task)
             same = self.db.execute("select id, count from episodes where kind='outcome' and norm=? and route=? "
@@ -256,8 +282,8 @@ class Memory:
         self.db.commit()
 
 
-def hashed_embed(dim: int = 1024) -> Embed:
-    """A stand-in when Laya isn't loaded (tests, first seconds after launch): hashed word and word-pair
+def hashed_embed(dim: int = DIM) -> Embed:
+    """A stand-in when the encoder isn't loaded (tests, first seconds after launch): hashed word and word-pair
     counts, normalised. Close wordings land close; it's no substitute for the encoder."""
     import hashlib
 
@@ -277,13 +303,13 @@ def hashed_embed(dim: int = 1024) -> Embed:
     return embed
 
 
-def laya_embed(laya: Any, wait_s: float = 20.0) -> Embed:
-    """Laya's encoder vectors. One encoder for every row (mixing two kinds of vectors would make
-    distances meaningless), so while Laya is still loading this waits a little, then gives up: that
-    task just isn't remembered."""
+def encoder_embed(decider: Any, wait_s: float = 20.0) -> Embed:
+    """The sentence encoder's vectors (through the decider). One encoder for every row (mixing two kinds
+    of vectors would make distances meaningless), so while the models are still loading this waits a
+    little, then gives up: that task just isn't remembered."""
     async def embed(texts: list[str]):
         import numpy as np
-        await asyncio.wait_for(laya.ready.wait(), wait_s)
-        v = np.asarray(await laya.embed(texts), dtype=np.float32)
+        await asyncio.wait_for(decider.ready.wait(), wait_s)
+        v = np.asarray(await decider.embed(texts), dtype=np.float32)
         return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
     return embed

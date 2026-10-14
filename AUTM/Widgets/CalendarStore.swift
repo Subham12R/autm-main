@@ -20,7 +20,7 @@ struct ReminderItem: Identifiable, Equatable {
 }
 
 /// Calendar events and Reminders through EventKit. Asks for access only when you open the tab
-/// (or ask Laya), never at launch.
+/// (or ask Clef), never at launch.
 @Observable
 final class CalendarStore {
     enum Access: Equatable { case unknown, granted, denied }
@@ -191,7 +191,7 @@ final class CalendarStore {
         }
     }
 
-    /// Laya: "add lunch with Rahul tomorrow at 1pm to my calendar". Returns false without access.
+    /// Clef: "add lunch with Rahul tomorrow at 1pm to my calendar". Returns false without access.
     func addEvent(_ title: String, start: Date, minutes: Double, allDay: Bool) -> Bool {
         guard eventAccess == .granted, let cal = store.defaultCalendarForNewEvents else { return false }
         let e = EKEvent(eventStore: store)
@@ -211,7 +211,7 @@ final class CalendarStore {
         }
     }
 
-    /// Laya: "what do I have on friday": select that day in the grid and say what's on it.
+    /// Clef: "what do I have on friday": select that day in the grid and say what's on it.
     func show(day: Date) -> String {
         selectedDay = cal.startOfDay(for: day)
         month = day
@@ -230,7 +230,7 @@ final class CalendarStore {
         e.allDay ? "\(e.title), all day" : "\(e.title) at \(e.start.formatted(date: .omitted, time: .shortened))"
     }
 
-    /// Laya: "move the dentist to friday at 3". Finds the event by title in the next four weeks
+    /// Clef: "move the dentist to friday at 3". Finds the event by title in the next four weeks
     /// (or "my 3pm" by its start time today), keeps its length. Returns the moved event's title.
     func moveEvent(matching text: String, to start: Date) -> String? {
         guard eventAccess == .granted else { return nil }
@@ -344,7 +344,7 @@ final class CalendarStore {
         }
     }
 
-    /// Laya: "check off the reminder to call the bank".
+    /// Clef: "check off the reminder to call the bank".
     func completeReminder(matching text: String) -> ReminderItem? {
         let needle = text.lowercased().trimmingCharacters(in: .whitespaces)
         guard !needle.isEmpty,

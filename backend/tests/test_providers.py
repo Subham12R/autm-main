@@ -47,7 +47,7 @@ class FakeOpenAI:
 
 def writer(client_openai) -> RemoteWriter:
     w = RemoteWriter(Provider(kind="openai", base_url="http://localhost:11434/v1", model="llama3.2"), LocalGemma(),
-                     terms=["Autm", "Laya"])
+                     terms=["Autm", "Clef"])
     w.client.openai = client_openai
     return w
 
@@ -59,7 +59,7 @@ async def test_openai_compatible_writes_with_gemmas_system_prompt():
     assert g.text == "Sure, on my way!"
     sent = fake.sent[0]
     assert sent["model"] == "llama3.2" and sent["messages"][0]["role"] == "system"
-    assert "Spell these as written: Autm, Laya" in sent["messages"][0]["content"]
+    assert "Spell these as written: Autm, Clef" in sent["messages"][0]["content"]
 
 
 async def test_openai_tool_calls_parse():

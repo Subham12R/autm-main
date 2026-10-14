@@ -19,7 +19,7 @@ final class HubSettings {
     var liveActivities: Bool {
         didSet { UserDefaults.standard.set(liveActivities, forKey: Self.liveKey) }
     }
-    /// Laya reads short answers aloud for spoken requests.
+    /// Clef reads short answers aloud for spoken requests.
     var speakAnswers: Bool {
         didSet { UserDefaults.standard.set(speakAnswers, forKey: Self.speakKey) }
     }

@@ -9,7 +9,7 @@ from enum import StrEnum
 
 from .rules import is_risky_label
 
-# Laya confidence thresholds (answer_confidence of the chosen option)
+# Clef confidence thresholds (answer_confidence of the chosen option)
 ACT = 0.60          # confident: just do it
 MAYBE = 0.35        # unsure: only reversible, non-risky steps; otherwise escalate
 RISKY_P = 0.30      # P(irreversible) above this -> ask first

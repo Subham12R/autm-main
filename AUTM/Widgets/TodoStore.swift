@@ -59,7 +59,7 @@ final class TodoStore {
             ?? items.first { !$0.done && needle.contains($0.text.lowercased()) }
     }
 
-    /// Laya: "star the slides to-do". Stars it (never un-stars by voice).
+    /// Clef: "star the slides to-do". Stars it (never un-stars by voice).
     func star(matching text: String) -> TodoItem? {
         guard let item = match(text) else { return nil }
         if !item.starred { toggleStar(item.id) }
@@ -73,7 +73,7 @@ final class TodoStore {
         return item
     }
 
-    /// Mark the first open item whose text contains `text` done (Laya: "tick off milk").
+    /// Mark the first open item whose text contains `text` done (Clef: "tick off milk").
     func complete(matching text: String) -> TodoItem? {
         let needle = text.lowercased()
         guard let i = items.firstIndex(where: { !$0.done && $0.text.lowercased().contains(needle) }) else { return nil }

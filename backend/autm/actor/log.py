@@ -4,7 +4,7 @@
 Each decision records the snapshot slice it saw, the question, the options, the choice, the
 confidence and how it was made. Outcomes are appended later as `{"ref": id, "outcome": ...}`
 lines: ok, failed, denied, corrected (with the element the user picked), redone.
-Answers to "which one?" and corrections become training labels (learn/data.py).
+Answers to "which one?" and corrections show where the matcher and Clef went wrong.
 """
 
 from __future__ import annotations

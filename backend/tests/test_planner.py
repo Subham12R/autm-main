@@ -1,4 +1,4 @@
-"""Multi-step requests inside apps with no adapter: Gemma plans, Laya acts, sends ask first."""
+"""Multi-step requests inside apps with no adapter: Gemma plans, Clef acts, sends ask first."""
 
 from autm.agent.loop import AgentLoop
 from autm.agent.planner import screen_listing, to_steps
@@ -6,7 +6,7 @@ from autm.agent.rules import AppIndex
 from autm.actor.log import NullLog
 from autm.actor.matcher import Element
 from autm.protocol import AXNode, Tree
-from tests.test_loop import FakeControl, FakeGemma, FakeLaya, FakeSession, el
+from tests.test_loop import FakeControl, FakeGemma, FakeDecider, FakeSession, el
 
 TG = "ru.keepcoder.Telegram"
 APPS = AppIndex({"telegram": TG})
@@ -53,7 +53,7 @@ class FakeTelegram(FakeControl):
 
 
 def run(session, control, gemma):
-    return AgentLoop(session, FakeLaya(route="ui_action"), gemma, APPS, control=control, decisions=NullLog())
+    return AgentLoop(session, FakeDecider(route="ui_action"), gemma, APPS, control=control, decisions=NullLog())
 
 
 PLAN = ["click “RG Bhaiya” (Chats)", "type “I'm outside” into “Message”", "press return"]

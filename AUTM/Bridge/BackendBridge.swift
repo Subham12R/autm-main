@@ -33,7 +33,7 @@ final class BackendBridge {
             }
         }
     }
-    /// `widget`: Laya opens (or changes) a notch widget; the answer goes back as `widget_result`.
+    /// `widget`: Clef opens (or changes) a notch widget; the answer goes back as `widget_result`.
     var onWidget: ((Widget) async -> WidgetResult)?
     /// `chat_reply`: Ask Autm's answer.
     var onChatReply: ((ChatReply) -> Void)?

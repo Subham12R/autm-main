@@ -8,7 +8,7 @@ layout changes. Each typed value says where it comes from:
     from: param   -> a parameter of the request ("send the report to {person}")
     from: write   -> Gemma writes it at run time (the only Gemma call a workflow makes)
 
-Running one goes through the Laya-first actor: the taught element is preferred when it's on
+Running one goes through the Clef-first actor: the taught element is preferred when it's on
 screen (same identifier, else same kind + label + context), otherwise the step is matched like
 any other request.
 """
