@@ -167,13 +167,14 @@ async def bench_session(laya, gemma) -> dict:
     from ..agent import rules
     from ..agent.loop import LAYA_TOOLS
     from ..tools import select
+    from .tool_data import RENAMED
 
     cases = []
     for f in sorted((data_dir() / "labels").glob("*.jsonl")):
         for line in f.read_text().splitlines():
             d = _json.loads(line)
             if d.get("source") == "session" and d.get("expect"):
-                cases.append((d["request"], d["expect"]))
+                cases.append((d["request"], RENAMED.get(d["expect"], d["expect"])))
     right, rows = 0, []
     for said, want in cases:
         task = rules.clean(said) or said

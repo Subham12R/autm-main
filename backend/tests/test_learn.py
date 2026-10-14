@@ -182,3 +182,19 @@ async def test_laya_hot_swaps_and_rolls_back(tmp_path):
     mx.save_safetensors(str(tmp_path / "bad.safetensors"), {"encoder.embeddings.tok_embeddings.weight": mx.zeros((1,))})
     with pytest.raises(ValueError):
         await laya.use_adapter(tmp_path / "bad.safetensors", "bad")
+
+
+def test_labels_keep_test_lines_out_of_training_and_follow_renames(tmp_path, monkeypatch):
+    import json
+
+    from autm.learn import tool_data
+    monkeypatch.setenv("AUTM_DATA_DIR", str(tmp_path))
+    (tmp_path / "labels").mkdir()
+    rows = [{"request": "Stop the Spotify music", "expect": "media.pause", "source": "session"},
+            {"request": "Stop the Spotify music.", "expect": "media.pause", "source": "paraphrase"},   # a copy: held out
+            {"request": "Halt the Spotify music", "expect": "media.pause", "source": "paraphrase"},
+            {"request": "halt the spotify music", "expect": "media.pause", "source": "paraphrase"},   # duplicate
+            {"request": "close this tab", "expect": "browser.close_tab", "source": "flow"}]           # old name
+    (tmp_path / "labels" / "s.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert tool_data.labeled() == [("Halt the Spotify music", "media.pause"),
+                                   ("close this tab", "browser.close_current_tab")]

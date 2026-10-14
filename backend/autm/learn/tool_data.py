@@ -12,11 +12,15 @@ click something) are a no for every tool, so Laya learns to leave them alone.
 
 from __future__ import annotations
 
+import logging
 import random
+import re
 
 from .. import prompts
 from .data import Example, noul
 from .notch_data import FAMILIES, NEGATIVES, PHRASES, POLITE, _fill
+
+log = logging.getLogger(__name__)
 
 # tools in different domains that are easy to mix up
 RELATED: dict[str, set[str]] = {
@@ -52,21 +56,41 @@ AUTOPILOT_GOALS = ([
 ])
 
 
+# tools that were renamed or folded into another; old label files still say the old name
+RENAMED = {"browser.close_tab": "browser.close_current_tab", "browser.scroll_down": "browser.scroll",
+           "spotify.liked": "media.play", "spotify.search": "none", "browser.back": "none", "answer.chat": "none"}
+
+
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z0-9 ]", "", re.sub(r"\s+", " ", text.lower())).strip()
+
+
 def labeled() -> list[tuple[str, str]]:
-    """(request, tool name or "none") from <data>/labels/*.jsonl."""
+    """(request, tool name or "none") from <data>/labels/*.jsonl, once each.
+
+    What you actually said stays held out (benchmark "your session"): its paraphrases train, but a
+    paraphrase or flow line that's word for word a held-out sentence doesn't, or the benchmark would
+    be grading Laya on its own training data."""
     import json
 
     from ..actor.log import data_dir
-    out = []
+    rows = []
     for f in sorted((data_dir() / "labels").glob("*.jsonl")):
         for line in f.read_text().splitlines():
             try:
                 d = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            # what you actually said stays held out (benchmark "your session"); its paraphrases train
-            if d.get("request") and d.get("expect") and d.get("source") != "session":
-                out.append((d["request"], d["expect"]))
+            if d.get("request") and d.get("expect"):
+                rows.append(d)
+    held = {_key(d["request"]) for d in rows if d.get("source") == "session"}
+    out, seen = [], set()
+    for d in rows:
+        k = _key(d["request"])
+        if d.get("source") == "session" or k in held or k in seen:
+            continue
+        seen.add(k)
+        out.append((d["request"], RENAMED.get(d["expect"], d["expect"])))
     return out
 
 
@@ -151,12 +175,17 @@ def examples(rng: random.Random, rounds: int = 3, others: int = 8) -> list[Examp
                     add(_fill(p, rng), t, split, group)
 
     # requests from test sessions, labeled after review (learn/review.py): what they should have done
+    unknown: dict[str, int] = {}
     for i, (req, want) in enumerate(labeled()):
         tool = by_name.get(want)
         if tool is not None:
             add(req, tool, "train", f"label:{want}:{i}")
         elif want == "none":
             add(req, None, "train", f"label:none:{i}")
+        else:
+            unknown[want] = unknown.get(want, 0) + 1
+    for want, n in unknown.items():
+        log.warning("%d labeled request(s) say %r, which isn't a tool Laya picks: skipped", n, want)
 
     # not a tool Laya picks: the agent's own skills, app actions, chatting
     other = [*NEGATIVES[0]]

@@ -31,6 +31,10 @@ def keeps_meaning(said: str, p: str) -> bool:
                    for a, b in _SHIFTS)
 
 
+def _key(text: str) -> str:
+    return re.sub(r"[^a-z0-9 ]", "", re.sub(r"\s+", " ", text.lower())).strip()
+
+
 def sources(folder: Path) -> list[Path]:
     return [p for p in sorted(folder.glob("*.jsonl")) if not p.name.endswith(".paraphrases.jsonl")]
 
@@ -48,14 +52,14 @@ async def run(n: int, only: str | None = None) -> None:
         if only and only not in src.name:
             continue
         out = src.with_name(src.stem + ".paraphrases.jsonl")
-        rows = []
+        rows, said_lines = [], {_key(json.loads(x)["request"]) for x in src.read_text().splitlines() if x.strip()}
         for line in src.read_text().splitlines():
             d = json.loads(line)
             if d.get("source") not in ("session", "flow") or not d.get("expect"):
                 continue
             said = d["request"]
             for p in (await paraphrases(gemma, said, n))[1:]:          # [0] is the original
-                if keeps_meaning(said, p):
+                if keeps_meaning(said, p) and _key(p) not in said_lines:     # a copy would leak the held-out set
                     rows.append({"request": p, "expect": d["expect"], "source": "paraphrase", "of": said})
         if not rows and out.exists() and out.stat().st_size:
             print(f"{src.name}: no paraphrases this time (Gemma failed?); kept the old {out.name}")
