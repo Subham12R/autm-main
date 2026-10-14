@@ -86,7 +86,7 @@ struct AgentCursorView: View {
     var palette: String?                               // a fixed palette (UI audit); else the orb's
     @AppStorage(AgentStyle.storageKey) private var orb = AgentStyle.default.name
     @AppStorage(Mascot.storageKey) private var mascot = Mascot.robot
-    private var robot = SavedRobotLook()
+    var robot = SavedRobotLook()                       // not private: the UI audit builds this view with its memberwise init
     @State private var ripple = false
 
     var body: some View {
