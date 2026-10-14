@@ -1161,7 +1161,8 @@
         "set_browser_cdp",
         "wipe_memory",
         "forget_memory",
-        "set_memory"
+        "set_memory",
+        "set_live_answers"
       ]
     },
     "SettingsAction": {
@@ -1316,6 +1317,10 @@
         },
         "memory_on": {
           "type": "boolean"
+        },
+        "live_answers": {
+          "type": "boolean",
+          "description": "spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only"
         }
       }
     },

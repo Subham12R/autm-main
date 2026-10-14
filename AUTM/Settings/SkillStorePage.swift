@@ -210,6 +210,13 @@ struct AutopilotSection: View {
             }
             .opacity(model.info?.browserTool ?? true ? 1 : 0.45)
             .disabled(!(model.info?.browserTool ?? true))
+            RowDivider()
+            GlassRow(title: "Look up live answers online",
+                     detail: "Exchange rates, crypto prices and news: only the question is sent. Off: answers come from this Mac only",
+                     symbol: "dollarsign.arrow.circlepath") {
+                Toggle("", isOn: Binding(get: { model.info?.liveAnswers ?? true }, set: { model.perform(.setLiveAnswers, value: $0) }))
+                    .toggleStyle(GlassToggleStyle())
+            }
         }
     }
 }

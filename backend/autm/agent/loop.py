@@ -32,6 +32,8 @@ from . import osa, policy, rules, terminal
 from . import autopilot, browser_pilot, bulk, mcp_client, planner
 from .. import browser as browser_tool
 from .conversation import Conversation
+from . import answer as answers
+from .answer import Answerer
 from ..memory import Advice
 from ..perception import eyes, snapshot
 from .apps import ADAPTERS, AppAdapter, Ctx, Intent
@@ -47,7 +49,7 @@ from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
 
-GEMMA_SKILLS = {"compose_text", "terminal", "teach", "bulk"}
+GEMMA_SKILLS = {"compose_text", "terminal", "teach", "bulk", "answer"}
 TERMINAL_APPS = {"com.mitchellh.ghostty": "Ghostty", "com.googlecode.iterm2": "iTerm", "dev.warp.Warp-Stable": "Warp",
                  "com.apple.Terminal": "Terminal"}     # preference order when you just say "the terminal"
 NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
@@ -141,7 +143,7 @@ class AgentLoop:
     def __init__(self, session: Any, laya: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
                  skills: Library | None = None, on_trained: Any = None, conversation: Conversation | None = None,
-                 eyes: Any = None, memory: Any = None):
+                 eyes: Any = None, memory: Any = None, answerer: Answerer | None = None):
         self.s = session
         self.memory = memory                      # autm.memory.Memory: what worked and failed before
         self.advice = Advice()
@@ -157,6 +159,7 @@ class AgentLoop:
         self.task = ""
         self.t = Timings()
         self.conversation = conversation or Conversation()
+        self.answerer = answerer or Answerer()   # spoken questions: screen, live lookup or Gemma
         self.eyes = eyes                          # models.eyes.GemmaEyes: answers questions about the screen
         self.context_app: str | None = None      # set by "open X and …": the rest is about X
         self.routed: tuple[str, str | None, str | None] = ("", None, None)
@@ -253,6 +256,11 @@ class AgentLoop:
             return "workflow", {"workflow": found[0], "params": found[1]}
         if pick := self._shortcut():                        # worked the same way several times before
             return "tool", self._tool_args(pick)
+        if self._question():                                # before "and" splits "check my screen and tell me …"
+            if self.eyes is not None and answers.about_screen(self.task):   # "what's this error", "what's this wallpaper"
+                return "look", {}
+            if answers.live_need(self.task, last_fx=self.answerer.last_fx) is not None:   # "what's the dollar at in rupees", "who won the match"
+                return "answer", {}
         if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
             return "autopilot", {"goal": autopilot.wants(self.task)}
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
@@ -280,6 +288,8 @@ class AgentLoop:
             return "tool", self._tool_args(pick)
         if wf := await self._taught_skill_for():             # said differently than the trigger
             return "workflow", {"workflow": wf, "params": {}}
+        if self._question() and not answers.personal(self.task):   # general knowledge never falls into the terminal;
+            return "answer", {}                                     # "how big is my downloads folder" still can
         if h := rules.hint(self.task):                        # strong keywords
             return h, {}
         if not self.laya.ready.is_set():
@@ -322,6 +332,8 @@ class AgentLoop:
 
     async def _remember(self, skill: str | None, ok: bool, summary: str) -> None:
         if self.memory is None or not skill or skill in ("teach", "train", "rollback", "ask_user"):
+            return
+        if not ok and summary == "Something went wrong":     # a crash says nothing about whether the route was right
             return
         picks = self.trace.get("picks") or []
         tool = picks[0]["tool"] if picks else ""
@@ -683,7 +695,10 @@ class AgentLoop:
         else:
             await self._progress("Working out the command")
             with self.t.stage("gemma_command"):
-                cmd, why = await self.gemma.command(self.task)
+                try:
+                    cmd, why = await self.gemma.command(self.task)
+                except ValueError:                           # Gemma's reply wasn't JSON, twice
+                    raise AgentFailure("I couldn't work out a command for that")
         if not cmd:
             raise AgentFailure(why or "That's not something I can do from the terminal")
         # ending processes only when you said to: "mute the browser" once became `killall -9 Safari`
@@ -800,8 +815,14 @@ class AgentLoop:
     async def _do_look(self, _args: dict, _prefetch) -> str:
         """Eyes: screenshot the front window, read it (OCR), and let Gemma's vision answer."""
         await self._progress("Looking at your screen")
+        target = "screen" if answers.WHOLE_SCREEN.search(self.task) else "window"
         with self.t.stage("look"):
-            st = await self.control.screen_text("window", keep_image=True)
+            try:
+                st = await self.control.screen_text(target, keep_image=True)
+            except ControlError:
+                st = None
+            if target == "window" and (st is None or not st.path):   # the desktop: no front window to read
+                st = await self.control.screen_text("screen", keep_image=True)
         if not st.path:
             raise AgentFailure("I couldn't see the screen. Allow Screen Recording in Privacy & Security")
         await self._progress("Reading it", st.app or None)
@@ -813,6 +834,26 @@ class AgentLoop:
         if len(answer) > 120:                          # the whole answer goes to Ask Autm; the notch gets the start
             await self.s.send("chat_reply", ChatReply(text=answer, task=False))
         return answer
+
+    def _question(self) -> bool:
+        from .chat import is_action
+        if is_action(self.task, self.apps):
+            return False
+        return bool(answers.QUESTION.match(self.task)) or self.answerer.follows_on(self.task)
+
+    async def _do_answer(self, _args: dict, _prefetch) -> str:
+        """A question: looked up online when it's about right now (and Settings allow), else Gemma on this Mac."""
+        from ..settings import load_prefs
+        live = bool(load_prefs().get("live_answers", True))
+        need = answers.live_need(self.task, last_fx=self.answerer.last_fx)
+        await self._progress("Looking it up" if live and need is not None else "Thinking")
+        with self.t.stage("answer"):
+            said = await self.answerer.answer(self.task, self.gemma, live=live, home=answers.home_currency())
+        self.trace["answer"] = {"live": live, "need": need.kind if need else None}
+        self.spoken = True
+        if len(said) > 120:
+            await self.s.send("chat_reply", ChatReply(text=said, task=False))
+        return said
 
     async def _do_rollback(self, _args: dict, _prefetch) -> str:
         name = await jobs.rollback(self.laya)
