@@ -4,7 +4,7 @@ import SwiftUI
 /// The live robot next to its four shapes, then its colors, antenna and speed. Every change is saved right
 /// away and every robot (notch included) follows it; the preview hops when you change something, or click it.
 struct RobotPicker: View {
-    private var saved = SavedRobotLook()
+    var saved = SavedRobotLook()                       // not private, or the memberwise init would be too (Settings builds RobotPicker())
     @State private var pokes = 0
 
     var body: some View {
