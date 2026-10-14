@@ -15,7 +15,8 @@ struct ProviderSection: View {
         GlassSection(title: title, footer: footer) {
             GlassRow(title: "Provider", symbol: choice.preset == .onDevice ? "laptopcomputer" : "cloud") {
                 Picker("", selection: $choice.preset) {
-                    ForEach(TextPreset.allCases) { Text($0.title).tag($0) }
+                    // the sign-in command lines write text only; screenshots stay with a model that sees
+                    ForEach(TextPreset.allCases.filter { area == "writer" || !$0.isCLI }) { Text($0.title).tag($0) }
                 }
                 .labelsHidden().frame(width: 230)
                 .onChange(of: choice.preset) { _, p in
@@ -26,11 +27,19 @@ struct ProviderSection: View {
                     _ = p
                 }
             }
-            if choice.preset != .onDevice {
+            if choice.preset.isCLI {
                 RowDivider()
-                GlassRow(title: "Address", detail: choice.preset.isLocalServer ? "Start the server first; Autm talks to it on this Mac" : nil) {
-                    TextField(choice.preset.baseURL.isEmpty ? "https://…/v1" : choice.preset.baseURL, text: $choice.baseURL)
-                        .textFieldStyle(.roundedBorder).frame(width: 260)
+                GlassRow(title: "Sign-in", detail: "Uses the command line you're signed in to on this Mac, on your plan. Your request leaves this Mac; screenshots don't.") {
+                    EmptyView()
+                }
+            }
+            if choice.preset != .onDevice {
+                if !choice.preset.isCLI {
+                    RowDivider()
+                    GlassRow(title: "Address", detail: choice.preset.isLocalServer ? "Start the server first; Autm talks to it on this Mac" : nil) {
+                        TextField(choice.preset.baseURL.isEmpty ? "https://…/v1" : choice.preset.baseURL, text: $choice.baseURL)
+                            .textFieldStyle(.roundedBorder).frame(width: 260)
+                    }
                 }
                 if choice.preset.needsKey {
                     RowDivider()

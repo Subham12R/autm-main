@@ -122,11 +122,12 @@ Everything runs on this Mac unless you pick a provider. What leaves the Mac then
 | Area | Goes to your provider | Stays on the Mac |
 |---|---|---|
 | Writing & chat (OpenAI-compatible, Claude, Gemini, Groq…) | the request, recent chat, Dictionary terms | Clef: which tool, which element, every approval |
+| Writing & chat through a sign-in (Claude Code, Codex, Gemini CLI) | the same, through the program you installed and signed in to, on your plan | screenshots (these can't be chosen for seeing), Clef's decisions |
 | Seeing the screen | the screenshot of the window in front and its text, only when you ask about the screen | everything else |
 | Hearing (Groq, OpenAI, ElevenLabs, Gemini, Deepgram) | the recording of what you just said (deleted afterwards) | the wake word, the teleprompter's voice follow, Apple's live preview |
 | Talking back (OpenAI, ElevenLabs, Gemini, Cartesia) | what Autm is about to say | — |
 
-LM Studio and Ollama run on this Mac. API keys live in the macOS Keychain (service "Autm"), reach the backend only over its token-protected local socket, are held in memory and are redacted from every log (`guard.register_secret`, plus patterns for Groq, ElevenLabs and Cartesia keys). If a provider fails, Gemma on this Mac answers instead.
+LM Studio and Ollama run on this Mac. API keys live in the macOS Keychain (service "Autm"), reach the backend only over its token-protected local socket, are held in memory and are redacted from every log (`guard.register_secret`, plus patterns for Groq, ElevenLabs and Cartesia keys). If a provider fails, Gemma on this Mac answers instead. The sign-in command lines (`models/cli.py`) are started with the prompt on stdin in an empty temporary folder, with their file-changing, shell and web tools off (Claude Code) or a read-only sandbox (Codex); Autm never reads or copies their login tokens, and a missing or signed-out program falls back to Gemma the same way.
 
 ## What the notch features read (all on this Mac)
 

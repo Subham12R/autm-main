@@ -127,6 +127,9 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case whistle
     case kokoro
     case piper
+    case claudeCli = "claude_cli"
+    case codexCli = "codex_cli"
+    case geminiCli = "gemini_cli"
 }
 
 nonisolated enum TaskStepState: String, Codable, Sendable, CaseIterable {

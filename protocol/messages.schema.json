@@ -1337,9 +1337,12 @@
         "whisper",
         "whistle",
         "kokoro",
-        "piper"
+        "piper",
+        "claude_cli",
+        "codex_cli",
+        "gemini_cli"
       ],
-      "description": "Who runs it: local (on this Mac: Gemma, Parakeet, Whisper, Kokoro), apple (in the app), or a cloud API"
+      "description": "Who runs it: local (on this Mac: Gemma, Parakeet, Whisper, Kokoro), apple (in the app), a cloud API, or a *_cli sign-in (the Claude Code, Codex or Gemini command line on this Mac, using your subscription)"
     },
     "Provider": {
       "type": "object",
