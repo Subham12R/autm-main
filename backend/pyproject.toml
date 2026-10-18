@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     "anthropic>=1.11.0",
     "mlx-audio>=0.5.7",
+    "mlx-vlm>=0.7.4,<0.8",
     "numpy>=2",
     "openai>=3.24.0",
     "parakeet-mlx>=0.5.3",

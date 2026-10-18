@@ -128,50 +128,13 @@ def hashed_vectors(texts: list[str], dim: int = DIM):
     return out
 
 
-class CloudDecider:
-    def __init__(self) -> None:
-        self.provider: Provider | None = None
-        self.client: _Client | None = None
-        self.ready = asyncio.Event()          # set once an API model is picked
-        self.embedder = self                  # shortlists ask for `decider.embedder`
-        self.calls = 0
-
-    def configure(self, p: Provider | None) -> None:
-        """Use `p` for every decision; None (or a command line, too slow) leaves decisions to the rules."""
-        if p is None or not p.api:
-            self.provider = self.client = None
-            self.ready.clear()
-            return
-        self.provider, self.client = p, _Client(p)
-        self.ready.set()
-
-    @property
-    def label(self) -> str:
-        return self.provider.label() if self.provider else "none"
-
-    async def load(self) -> None:
-        pass
-
-    # MARK: decisions
+class Decider:
+    """The questions every decision comes down to, on top of one `predict` (Clef on this Mac, or the
+    cloud model picked in Settings › Models)."""
+    ready: asyncio.Event
 
     async def predict(self, state: dict | str, questions: dict, images: list | None = None) -> dict:
-        if self.client is None:
-            raise RuntimeError("no model picked for decisions")
-        qs, lists = keyed(questions)
-        body = json.dumps({"state": state, "questions": qs}, ensure_ascii=False, default=str)
-        body = guard.redact(body)
-        image = next((i for i in images or [] if isinstance(i, str)), None)
-        content: Any = image_content(self.provider, image, body) if image else body
-        t = time.perf_counter()
-        raw = await self.client.text(SYSTEM, content, MAX_TOKENS)
-        try:
-            reply = parse_json(raw)
-        except ValueError:
-            log.info("decision reply wasn't JSON: %r", raw[:160])
-            reply = {}
-        self.calls += 1
-        log.info("%s decided %s in %.0fms", self.label, ",".join(qs)[:60], (time.perf_counter() - t) * 1000)
-        return {"answers": unkey(answers_from(reply, qs), lists)}
+        raise NotImplementedError
 
     async def route(self, task: str, app: str | None = None) -> Decision:
         r = await self.predict({"request": task},
@@ -232,6 +195,52 @@ class CloudDecider:
     async def embed(self, texts: list[str]):
         return hashed_vectors(texts)
 
+
+
+class CloudDecider(Decider):
+    def __init__(self) -> None:
+        self.provider: Provider | None = None
+        self.client: _Client | None = None
+        self.ready = asyncio.Event()          # set once an API model is picked
+        self.embedder = self                  # shortlists ask for `decider.embedder`
+        self.calls = 0
+
+    def configure(self, p: Provider | None) -> None:
+        """Use `p` for every decision; None (or a command line, too slow) leaves decisions to the rules."""
+        if p is None or not p.api:
+            self.provider = self.client = None
+            self.ready.clear()
+            return
+        self.provider, self.client = p, _Client(p)
+        self.ready.set()
+
+    @property
+    def label(self) -> str:
+        return self.provider.label() if self.provider else "none"
+
+    async def load(self) -> None:
+        pass
+
+    # MARK: decisions
+
+    async def predict(self, state: dict | str, questions: dict, images: list | None = None) -> dict:
+        if self.client is None:
+            raise RuntimeError("no model picked for decisions")
+        qs, lists = keyed(questions)
+        body = json.dumps({"state": state, "questions": qs}, ensure_ascii=False, default=str)
+        body = guard.redact(body)
+        image = next((i for i in images or [] if isinstance(i, str)), None)
+        content: Any = image_content(self.provider, image, body) if image else body
+        t = time.perf_counter()
+        raw = await self.client.text(SYSTEM, content, MAX_TOKENS)
+        try:
+            reply = parse_json(raw)
+        except ValueError:
+            log.info("decision reply wasn't JSON: %r", raw[:160])
+            reply = {}
+        self.calls += 1
+        log.info("%s decided %s in %.0fms", self.label, ",".join(qs)[:60], (time.perf_counter() - t) * 1000)
+        return {"answers": unkey(answers_from(reply, qs), lists)}
 
 def from_env():
     """For the dev benchmarks: (decider, writer) on the model named by AUTM_PROVIDER (anthropic, openai,

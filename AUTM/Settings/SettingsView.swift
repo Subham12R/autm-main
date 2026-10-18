@@ -80,7 +80,7 @@ struct SettingsView: View {
             case .dictionary: "Words Autm should hear right"
             case .snippets: "Short triggers that expand into longer text"
             case .dictation: "Speak, and it types where your cursor is"
-            case .models: "Pick the cloud models that decide, write and see"
+            case .models: "Clef decides on this Mac; pick what writes and sees"
             case .skills: "What you taught Autm, and how it does long tasks on screen"
             case .store: "Ready-made workflows: rides, shopping, food, routines"
             case .privacy: "What Autm keeps, and how to make it forget"
@@ -254,7 +254,7 @@ private struct Sidebar: View {
                                  startPoint: .top, endPoint: .bottom))   // fades out where it scrolls under the footer
 
             Spacer(minLength: 6)
-            Text("Dictation and approvals stay on this Mac")
+            Text("Decisions, dictation and approvals stay on this Mac")
                 .font(.system(size: 11, weight: .medium))
                 .tracking(-0.05)
                 .foregroundStyle(Glass.faint)
@@ -277,7 +277,9 @@ private struct Sidebar: View {
 
     private var status: String {
         if voice.paused { return "Listening paused" }
-        return model.info == nil ? "Starting…" : "Ready"
+        guard let info = model.info else { return "Starting…" }
+        guard info.clefOn ?? true, let clef = info.models.first(where: { $0.name == "Clef" }) else { return "Ready" }
+        return clef.loaded ? "Ready" : "Getting ready…"
     }
 }
 
@@ -681,19 +683,33 @@ private struct ModelsPage: View {
 
     var body: some View {
         ProviderSection(title: "Writing & chat",
-                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. It also decides which tool or button when it's an API key (a sign-in is too slow for that). It gets your request and recent chat; nothing runs on this Mac, so if it can't be reached Autm says so.",
+                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. It gets your request and recent chat. Nothing writes on this Mac, so if it can't be reached Autm says so.",
                         area: "writer", choice: $choices.writer, model: model)
         ProviderSection(title: "Seeing the screen",
                         footer: "Understands a screenshot of the window in front when you ask about it. A cloud model gets that screenshot and its text.",
                         area: "eyes", choice: $choices.eyes, model: model)
-            .alert("Remove the old on-device models?", isPresented: $confirmRemove) {
+            .alert("Remove the old models?", isPresented: $confirmRemove) {
                 Button("Remove", role: .destructive) { model.perform(.removeGemma) }
                 Button("Cancel", role: .cancel) {}
             }
-        // earlier versions downloaded Reflex, Recall and Mind to this Mac; nothing loads them now
-        if let models = model.info?.models, !models.isEmpty {
+        GlassSection(title: "On this Mac", footer: "Clef decides which tool, button or step, right here (about 7 GB in memory). Off: the Writing model decides instead, which needs an API key. Applies after a restart.") {
+            let clef = model.info?.models.first { $0.name == "Clef" }
+            GlassRow(title: ModelName.display("Clef"), detail: ModelName.detail("Clef"), symbol: ModelName.symbol("Clef")) {
+                HStack(spacing: 8) {
+                    if let clef {
+                        StatusChip(text: clef.loaded ? "In memory" : clef.sizeBytes > 0 ? "Loading…" : "Downloading…",
+                                   color: clef.loaded ? Glass.accent : .orange, dot: true)
+                    }
+                    Toggle("", isOn: Binding(get: { model.info?.clefOn ?? true }, set: { model.perform(.setClef, value: $0) }))
+                        .toggleStyle(GlassToggleStyle())
+                }
+            }
+        }
+        // earlier versions also downloaded Recall and Mind to this Mac; nothing loads them now
+        let old = (model.info?.models ?? []).filter { $0.name != "Clef" }
+        if !old.isEmpty {
             GlassSection(title: "Old downloads", footer: "Nothing loads these any more. Removing them frees the space.") {
-                ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
+                ForEach(Array(old.enumerated()), id: \.element.repo) { i, m in
                     if i > 0 { RowDivider() }
                     GlassRow(title: ModelName.display(m.name), detail: "Not used", symbol: ModelName.symbol(m.name)) {
                         RowValue(text: ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file))
@@ -865,7 +881,7 @@ private struct AboutPage: View {
                 StatusChip(text: "Version \(SettingsModel.version)", color: Glass.text)
                 StatusChip(text: "Build \(SettingsModel.shortSHA)", color: Glass.text)
             }
-            Text("An agent in your notch.\nDictation runs on this Mac; the models you pick do the thinking.")
+            Text("An agent in your notch.\nClef decides and dictation runs on this Mac; the model you pick writes.")
                 .font(.system(size: 12.5))
                 .tracking(-0.1)
                 .foregroundStyle(Glass.muted)
@@ -929,7 +945,7 @@ enum ModelName {
 
     static func detail(_ name: String) -> String {
         switch name {
-        case "Clef": "Decides and acts: which tool, what to click. Always loaded"
+        case "Clef": "Decides and acts: which tool, what to click"
         case "Encoder": "Finds the tools and past tasks closest to a request. Always loaded"
         default: "Writes, answers and reads your screen. Loads when needed"
         }

@@ -140,6 +140,7 @@ class SettingsActionKind(StrEnum):
     FORGET_MEMORY = "forget_memory"
     SET_MEMORY = "set_memory"
     SET_LIVE_ANSWERS = "set_live_answers"
+    SET_CLEF = "set_clef"
 
 
 class ProviderKind(StrEnum):
@@ -431,6 +432,7 @@ class SettingsInfo(Model):
     memory: list[MemoryItem] | None = None
     memory_on: bool | None = None
     live_answers: bool | None = None  # spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
+    clef_on: bool | None = None  # Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides
 
 
 class ErrorPayload(Model):

@@ -154,6 +154,15 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) >= 3 and w not in _PLAIN_WORDS}
 
 
+async def _pid_of(bundle_id: str) -> int | None:
+    """The running app's pid from Launch Services (`lsappinfo`), which needs no Automation permission."""
+    p = await asyncio.create_subprocess_exec("lsappinfo", "info", "-only", "pid", "-app", bundle_id,
+                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await p.communicate()
+    m = re.search(rb"=\s*(\d+)", out or b"")
+    return int(m.group(1)) if m else None
+
+
 def _shares_a_word(task: str, wf: workflows.Workflow) -> bool:
     """A taught skill is only considered when the request names something from it (its app, a noun in
     its name, description or triggers); "mail" matches "email", "orders" matches "order"."""
@@ -240,6 +249,10 @@ class AgentLoop:
             summary = "Stopped"
         except (AgentFailure, ActorFailure) as e:
             summary = str(e)
+        except osa.OsaError as e:                            # an app refused an Apple Event
+            summary = ("Allow Autm to control that app in Privacy & Security › Automation" if e.not_allowed
+                       else f"That didn't work: {str(e)[:80]}")
+            log.warning("osascript failed: %s", e)
         except ControlError as e:
             summary = FRIENDLY.get(e.code, e.message)
             if "Screen Recording" in (e.message or ""):          # not the Accessibility message
@@ -313,8 +326,8 @@ class AgentLoop:
             return "answer", {}                                     # "how big is my downloads folder" still can
         if h := rules.hint(self.task):                        # strong keywords
             return h, {}
-        if not self.decider.ready.is_set():
-            await self._progress("Getting ready…")
+        if not self.decider.ready.is_set():                 # no API model: only the rules above understand
+            return "no_model", {}
         d = await self.decider.route(self.task)                  # yes/no per skill, one call
         log.info("decider route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
         self.trace["decider_route"] = {"choice": d.choice, "confidence": round(d.confidence, 3)}
@@ -918,6 +931,11 @@ class AgentLoop:
         return await workflows.run(wf, dict(args.get("params") or {}), self.actor(), self.task,
                                    control=self.control, ask=self._ask)
 
+    async def _do_no_model(self, _args: dict, _prefetch) -> str:
+        if getattr(self.decider, "label", None) == "clef":
+            raise AgentFailure("Clef is still loading, so I only know exact commands. Try again in a moment")
+        raise AgentFailure("I didn't understand that. Turn Clef on, or add an API key in Settings › Models")
+
     async def _do_ask_user(self, _args: dict, _prefetch) -> str:
         raise AgentFailure("I'm not sure what you mean. Try saying it another way")
 
@@ -958,9 +976,10 @@ class AgentLoop:
             # unsaved work: leave those to you.
             if bid.lower() not in web_tools.BROWSERS:
                 raise AgentFailure(f"{name} asked to confirm quitting, so I left it open")
-            pid = await osa.run('tell application "System Events" to get unix id of first process '
-                                f"whose bundle identifier is {osa.quote(bid)}")
-            os.kill(int(pid), signal.SIGTERM)
+            pid = await _pid_of(bid)                         # no System Events: that needs another permission
+            if pid is None:
+                raise AgentFailure(f"{name} asked to confirm quitting, so I left it open")
+            os.kill(pid, signal.SIGTERM)
         return f"Closed {name}"
 
     async def _do_hide_app(self, args: dict, prefetch) -> str:

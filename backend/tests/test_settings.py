@@ -19,7 +19,7 @@ class Loaded:
 
 class Backend:
     def __init__(self, folder):
-        self.decider = Loaded()
+        self.decider = self.clef = Loaded()
         self.skills = Library(folder / "skills")
         self.decisions = DecisionLog(folder / "decisions.jsonl")
 
@@ -44,7 +44,7 @@ async def test_snapshot_lists_skills_models_and_storage(backend, tmp_path):
     assert [s.name for s in info.skills] == ["Send weekly report"]
     assert info.skills[0].triggers == ["send the report"]
     assert [(m.name, m.size_bytes > 0, m.loaded) for m in info.models] == \
-        [("Clef", True, False)]                            # only downloads still on disk are listed
+        [("Clef", True, True)]                             # old downloads only while still on disk
     assert info.data_dir == str(tmp_path) and info.decision_log
 
 
@@ -81,7 +81,7 @@ async def test_remove_deletes_every_old_on_device_model(backend, monkeypatch):
     gone = []
     monkeypatch.setattr(settings, "_delete_download", lambda repo: gone.append(repo) or 1_300_000_000)
     msg = await settings.apply(backend, act(K.REMOVE_GEMMA))
-    assert sorted(gone) == sorted(settings.OLD_MODELS.values()) and "3.9 GB" in msg
+    assert sorted(gone) == sorted(settings.OLD_MODELS.values()) and "2.6 GB" in msg   # Clef stays
 
 
 async def test_memory_is_listed_forgotten_and_wiped_from_settings(backend, tmp_path):

@@ -110,6 +110,7 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case forgetMemory = "forget_memory"
     case setMemory = "set_memory"
     case setLiveAnswers = "set_live_answers"
+    case setClef = "set_clef"
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -515,6 +516,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var memoryOn: Bool?
     /// spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
     var liveAnswers: Bool?
+    /// Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides
+    var clefOn: Bool?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -532,6 +535,7 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case memory
         case memoryOn = "memory_on"
         case liveAnswers = "live_answers"
+        case clefOn = "clef_on"
     }
 }
 

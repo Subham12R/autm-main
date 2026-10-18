@@ -25,6 +25,7 @@ from .agent.rules import AppIndex
 from .learn import teach
 from .learn.workflow import Library
 from .models.base import ModelWorker
+from .models.clef import ClefDecider
 from .models.cloud import CloudDecider
 from .models.writer import NoWriter, Writer
 from .memory import Memory
@@ -78,10 +79,11 @@ class Backend:
         self.token = token
         self.demo = demo
         self.load_models = load_models
-        self.worker = ModelWorker()                        # the optional on-device voice engines only
-        # every model is in the cloud, picked in Settings › Models (provider_config): until then the
-        # rules and built-in tools still work, and anything that needs a model says to pick one
-        self.decider = CloudDecider()
+        self.worker = ModelWorker()                        # Clef and the on-device speech engines
+        # Clef decides on this Mac; writing and seeing use the models picked in Settings › Models. While
+        # Clef loads (or if it can't), an API model there decides instead; with neither, the rules run
+        self.clef = ClefDecider(self.worker)
+        self.cloud = CloudDecider()
         self.writer: Writer = NoWriter()
         self.seer: Any = None
         self.apps: AppIndex | None = None
@@ -94,10 +96,21 @@ class Backend:
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
+    @property
+    def decider(self):
+        return self.clef if self.clef.ready.is_set() or not self.cloud.ready.is_set() else self.cloud
+
     async def start_models(self) -> None:
-        """Nothing to load: just index the installed apps."""
+        """Index the installed apps, then load Clef (it stays in memory: every step asks it)."""
         self.apps = await asyncio.to_thread(AppIndex)
         log.info("indexed %d apps", len(self.apps.apps))
+        if not settings.load_prefs().get("clef", True):
+            log.info("clef off in Settings: decisions use the cloud model")
+            return
+        try:
+            await self.clef.load()
+        except Exception:
+            log.exception("clef failed to load; decisions use the cloud model when one is picked")
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Only `/ws?token=<token>` may upgrade; everything else gets 403."""
@@ -215,9 +228,9 @@ class Backend:
         terms = list(payload.terms or [])
         self.writer = RemoteWriter(w, terms) if w.remote else NoWriter()
         self.seer = RemoteEyes(e) if e.api else None        # screenshots never go through a command line
-        self.decider.configure(w if w.api else e if e.api else None)
+        self.cloud.configure(w if w.api else e if e.api else None)
         log.info("models: writing %s, seeing %s, deciding %s", w.label() if w.remote else "none",
-                 e.label() if e.api else "none", self.decider.label)
+                 e.label() if e.api else "none", "clef" if self.clef.ready.is_set() else self.decider.label)
 
     async def _test_provider(self, session: Session, reply_to: str, payload) -> None:
         from .models.providers import Provider, test

@@ -25,10 +25,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("autm.settings")
 
-# Models earlier versions downloaded to this Mac. Nothing loads them any more; Settings lists any
-# still on disk so "Remove" can free the space (about 10 GB for all three).
-OLD_MODELS = {"Clef": "mlx-community/clef-flash-4bit", "Encoder": "mlx-community/all-MiniLM-L6-v2-4bit",
-              "Gemma": "mlx-community/gemma-4-e2b-it-4bit"}
+# Clef is the one model on this Mac (it decides). Earlier versions also downloaded these two;
+# nothing loads them any more, so Settings lists any still on disk and "Remove" frees the space.
+CLEF = ("Clef", "mlx-community/clef-flash-4bit")
+OLD_MODELS = {"Encoder": "mlx-community/all-MiniLM-L6-v2-4bit", "Gemma": "mlx-community/gemma-4-e2b-it-4bit"}
 
 
 # MARK: preferences
@@ -83,12 +83,15 @@ def _decision_count(path: Path) -> int:
 
 
 async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
-    sizes = await asyncio.to_thread(_model_sizes, list(OLD_MODELS.values()))
+    sizes = await asyncio.to_thread(_model_sizes, [CLEF[1], *OLD_MODELS.values()])
+    clef = getattr(backend, "clef", None)
     return SettingsInfo(
         skills=[SkillInfo(name=wf.name, description=wf.description, triggers=list(wf.triggers))
                 for wf in backend.skills.all()],
-        models=[ModelInfo(name=name, repo=repo, size_bytes=sizes[repo], loaded=False)
-                for name, repo in OLD_MODELS.items() if sizes.get(repo)],
+        models=[ModelInfo(name=CLEF[0], repo=CLEF[1], size_bytes=sizes.get(CLEF[1], 0),
+                          loaded=bool(clef is not None and clef.ready.is_set()))]
+               + [ModelInfo(name=name, repo=repo, size_bytes=sizes[repo], loaded=False)
+                  for name, repo in OLD_MODELS.items() if sizes.get(repo)],
         decision_log=backend.decisions.enabled,
         store=store.items(backend.skills),
         autopilot=bool(load_prefs().get("autopilot", True)),
@@ -96,6 +99,7 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         browser_tool=bool(load_prefs().get("browser_tool", True)),
         memory_on=bool(load_prefs().get("memory", True)),
         live_answers=bool(load_prefs().get("live_answers", True)),
+        clef_on=bool(load_prefs().get("clef", True)),
         memory=[MemoryItem(id=str(e.id), kind=e.kind, task=e.task, summary=(e.fix if e.kind == "reflection" else e.summary)
                            or None, ok=e.ok, count=e.count, tool=e.tool or None)
                 for e in (backend.memory.items(60) if getattr(backend, "memory", None) is not None else [])],
@@ -130,17 +134,25 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
                 p.unlink(missing_ok=True)
             return "Cleared the decision log"
 
-        case SettingsActionKind.REMOVE_GEMMA:              # "Remove" on any listed model: all of them go
+        case SettingsActionKind.REMOVE_GEMMA:              # "Remove" on the old downloads (Clef stays)
             freed = 0
             for repo in OLD_MODELS.values():
                 freed += await asyncio.to_thread(_delete_download, repo)
-            return f"Removed the on-device models ({freed / 1e9:.1f} GB freed)" if freed else \
-                "No on-device models are downloaded"
+            return f"Removed the old models ({freed / 1e9:.1f} GB freed)" if freed else \
+                "No old models are downloaded"
 
         case SettingsActionKind.INSTALL_SKILL:
             if not action.name:
                 return "Which one?"
             return store.install(backend.skills, action.name)
+
+        case SettingsActionKind.SET_CLEF:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"clef": on})
+            if on and getattr(backend, "clef", None) is not None:
+                asyncio.create_task(backend.clef.load())
+            return ("Clef decides on this Mac" if on else
+                    "Clef off after a restart: decisions use your cloud model (an API key in Models)")
 
         case SettingsActionKind.SET_AUTOPILOT:
             on = bool(action.value)

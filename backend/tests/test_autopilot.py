@@ -482,3 +482,13 @@ async def test_clef_failure_falls_back():
     seer = ScriptedSeer([{"action": "done", "summary": "fine"}])
     h, _ = hooks()
     assert await autopilot.Autopilot(FakeControl(), seer, Words(""), h, decider=Broken([])).run("order a hub on amazon") == "fine"
+
+
+async def test_type_into_a_button_types_into_the_search_box_instead():
+    """On 18 Oct Clef answered "type into it" on buttons and links, and every one went to the slower model."""
+    clef = ScriptedClef([("Add to Cart", "type into it", 0.8, 0.9, 0.0), (None, "the goal is done", 0.2, 0.9, 0.95)])
+    seer, writer, ctl = ScriptedSeer([]), Words("usb c hub"), FakeControl()
+    h, _ = hooks()
+    assert await autopilot.Autopilot(ctl, seer, writer, h, decider=clef).run("find a usb c hub on amazon") == "Done"
+    assert [c[0] for c in ctl.calls][:3] == ["click", "type", "key"] and ctl.calls[1][1] == "usb c hub"
+    assert seer.prompts == []
