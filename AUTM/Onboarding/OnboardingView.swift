@@ -22,7 +22,7 @@ struct OnboardingView: View {
                 case .permissions: PermissionsStep(center: center, voice: voice, onRelaunch: onRelaunch)
                 case .hearing: HearingStep(voice: voice)
                 case .writing: WritingStep()
-                case .apps: AppsStep(settings: settings)
+                case .apps: ScrollView { AppsStep(settings: settings) }.scrollIndicators(.never)   // five apps never push the buttons off
                 case .ready: ReadyStep()
                 }
             }
@@ -279,40 +279,32 @@ private struct WritingStep: View {
 
 private struct AppsStep: View {
     let settings: SettingsModel
-    @State private var key = ""
 
     var body: some View {
         VStack(spacing: 10) {
             StepHeader(title: "Connect your apps.",
-                       detail: "Gmail, Outlook and Slack connect through one free Composio key (composio.dev). Apple Mail already works. Nothing is sent without your OK.")
-            OnboardingCard(symbol: "key.fill", title: "Composio key",
-                           detail: Secrets.has(ModelSettings.composioAccount) ? "Saved in your Keychain" : "Paste it here, or add it later in Settings › Connectors") {
-                HStack(spacing: 6) {
-                    SecureField("Key", text: $key).textFieldStyle(.roundedBorder).frame(width: 130).onSubmit(save)
-                    Button("Save", action: save).buttonStyle(.rich(.zinc, size: .small)).disabled(key.isEmpty)
+                       detail: "Then \u{201C}check my mail\u{201D} reads Gmail directly, and \u{201C}reply to Priya\u{201D} answers her. Nothing is sent without your OK.")
+            VStack(spacing: 0) {
+                ComposioKeyBox {
+                    ModelSettings.shared.onChange?()
+                    Task { try? await Task.sleep(for: .milliseconds(400)); settings.refresh() }
+                }
+                ForEach(settings.info?.connectors ?? [], id: \.slug) { c in
+                    Rectangle().fill(.white.opacity(0.07)).frame(height: 1).padding(.leading, 16)
+                    ConnectorRow(info: c, busy: settings.busy,
+                                 perform: { settings.perform($0, name: c.slug) },
+                                 refresh: { settings.refresh() })
                 }
             }
-            ForEach(settings.info?.connectors ?? [], id: \.slug) { c in
-                OnboardingCard(symbol: ConnectorsPage.symbol(c.slug), title: c.name, detail: c.detail ?? "") {
-                    switch c.status {
-                    case "connected": Check(on: true)
-                    case "off": Button("Connect") { settings.perform(.connectApp, name: c.slug) }.buttonStyle(.rich(.light, size: .small))
-                    case "connecting": Button("Check") { settings.refresh() }.buttonStyle(.rich(.zinc, size: .small))
-                    case "on_mac": Check(on: true)
-                    default: EmptyView()
-                    }
-                }
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(.white.opacity(0.06))
+                    .strokeBorder(.white.opacity(0.08), lineWidth: 1)
             }
+            Text("You can skip this and connect later in Settings › Connectors.")
+                .font(.system(.callout)).foregroundStyle(Theme.textMuted)
         }
         .onAppear { settings.refresh() }
-    }
-
-    private func save() {
-        guard !key.isEmpty else { return }
-        Secrets.set(ModelSettings.composioAccount, key.trimmingCharacters(in: .whitespacesAndNewlines))
-        key = ""
-        ModelSettings.shared.onChange?()
-        Task { try? await Task.sleep(for: .milliseconds(400)); settings.refresh() }
     }
 }
 

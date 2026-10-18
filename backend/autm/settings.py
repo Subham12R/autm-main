@@ -128,9 +128,9 @@ async def connectors() -> list[ConnectorInfo]:
                  not CLIENT._pending[slug].done() else "off")
         out.append(ConnectorInfo(slug=slug, name=t.name, status=state, detail=problem or t.blurb))
     out.append(ConnectorInfo(slug="apple_mail", name="Apple Mail", status="on_mac",
-                             detail="Reads and sends with the accounts in Mail, on this Mac"))
+                             detail="Read and send with the accounts in Mail"))
     out.append(ConnectorInfo(slug="discord", name="Discord", status="on_screen",
-                             detail="Messages go through the Discord app on screen (Discord has no API for your own DMs)"))
+                             detail="Works through the Discord app on screen"))
     return out
 
 
