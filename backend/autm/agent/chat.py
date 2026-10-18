@@ -11,7 +11,7 @@ import logging
 import re
 from typing import Any
 
-from ..models.gemma import clean_reply
+from ..models.writer import clean_reply
 from ..protocol import ChatReply, ChatTurn
 from . import rules
 from ..tools import select as tool_select

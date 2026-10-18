@@ -1,18 +1,16 @@
-"""Bring-your-own models for writing and seeing (Settings › Models).
-
-Clef always runs on this Mac and makes every decision (which tool, which element, approvals). What
-can move off device, by your choice, per area:
+"""The cloud models Autm thinks with (Settings › Models). No model runs on this Mac.
 
   writer  compose, answers, chat, scripts, sheets and docs, tool arguments, planning
   eyes    understanding a screenshot of the window in front
+  brain   every decision (which tool, which element, approvals): the writer's API model, else the
+          eyes' (models/cloud.py)
 
-Providers: "local" (Gemma 4 on this Mac, the default), "openai" (any OpenAI-compatible server:
-OpenAI, Groq, OpenRouter, Gemini's OpenAI endpoint, LM Studio, Ollama...), "anthropic" (Claude), and
-the sign-in command lines "claude_cli", "codex_cli", "gemini_cli" (your subscription, no key; cli.py;
-writing only, screenshots never go through them).
-`RemoteWriter` / `RemoteEyes` keep Gemma's interface, so nothing else changes; if the provider fails,
-the request falls back to Gemma on this Mac and the notch says so. Keys are held in memory only and
-registered with the log redactor.
+Providers: "openai" (any OpenAI-compatible server: OpenAI, Groq, OpenRouter, Gemini's OpenAI
+endpoint, LM Studio, Ollama...), "anthropic" (Claude), and the sign-in command lines "claude_cli",
+"codex_cli", "gemini_cli" (your subscription, no key; cli.py; writing only, too slow for decisions,
+and screenshots never go through them). If the provider fails, the request fails and the notch says
+so; nothing falls back to a model on this Mac. Keys are held in memory only and registered with the
+log redactor.
 """
 
 from __future__ import annotations
@@ -26,7 +24,7 @@ from typing import Any
 
 from .. import guard, prompts
 from . import cli
-from .gemma import Generation, GemmaWriter, parse_json
+from .writer import Generation, Writer
 
 log = logging.getLogger("autm.providers")
 
@@ -54,6 +52,11 @@ class Provider:
     @property
     def remote(self) -> bool:
         return self.kind in ("openai", "anthropic", "groq", "gemini", *cli.KINDS)
+
+    @property
+    def api(self) -> bool:
+        """A model reached over an API (fast enough for decisions, takes screenshots)."""
+        return self.kind in ("openai", "anthropic", "groq", "gemini")
 
     @property
     def is_cli(self) -> bool:
@@ -156,29 +159,15 @@ class _Client:
         return sorted(m.id for m in page.data)
 
 
-class RemoteWriter(GemmaWriter):
-    """Gemma's interface on someone else's model. Falls back to `local` when the provider fails."""
+class RemoteWriter(Writer):
+    """The writer on the model you picked. A failure raises; the task says what went wrong."""
 
-    def __init__(self, provider: Provider, local: GemmaWriter, terms: list[str] | None = None):
-        # no model to load: skip GemmaWriter.__init__, keep what its helpers read
-        self.provider, self.local, self.client = provider, local, _Client(provider)
-        self.worker, self.model_id = local.worker, provider.label()
+    def __init__(self, provider: Provider, terms: list[str] | None = None):
+        self.provider, self.client = provider, _Client(provider)
+        self.model_id = provider.label()
         self.terms = terms or []
-        self.fallbacks = 0
+        self.failures = 0
         self.calls = 0
-
-    @property
-    def loaded(self) -> bool:
-        return True
-
-    def prewarm(self) -> None:
-        pass
-
-    async def ensure_loaded(self) -> None:
-        pass
-
-    async def unload(self) -> None:
-        await self.local.unload()
 
     def _system(self, skill: str) -> str:
         system = prompts.GEMMA_SYSTEM.get(skill, prompts.GEMMA_SYSTEM["chat"])
@@ -190,22 +179,14 @@ class RemoteWriter(GemmaWriter):
         t = time.perf_counter()
         try:
             text = await self.client.text(self._system(skill), user, max(max_tokens, 64))
-            self.calls += 1
-            ms = (time.perf_counter() - t) * 1000
-            log.info("%s %s in %.0fms", self.provider.label(), skill, ms)
-            return Generation(text, ms, len(text.split()), 0.0)
         except Exception as e:
-            self.fallbacks += 1
-            log.warning("%s failed (%s); using Gemma on this Mac", self.provider.label(), type(e).__name__)
-            return await self.local.generate(skill, user, max_tokens)
-
-    async def generate_json(self, skill: str, user: str, max_tokens: int = 120) -> dict:
-        g = await self.generate(skill, user, max_tokens)
-        try:
-            return parse_json(g.text)
-        except ValueError:
-            g = await self.generate(skill, user + "\n\nReply with the JSON object only.", max_tokens)
-            return parse_json(g.text)
+            self.failures += 1
+            log.warning("%s %s failed (%s)", self.provider.label(), skill, type(e).__name__)
+            raise
+        self.calls += 1
+        ms = (time.perf_counter() - t) * 1000
+        log.info("%s %s in %.0fms", self.provider.label(), skill, ms)
+        return Generation(text, ms, len(text.split()), 0.0)
 
     async def tool_calls(self, request: str, declarations: list[dict], context: str = "",
                          max_tokens: int = 220) -> list[tuple[str, dict]]:
@@ -213,75 +194,58 @@ class RemoteWriter(GemmaWriter):
         t = time.perf_counter()
         try:
             calls = await self.client.tools(system, request, declarations, max(max_tokens, 256))
-            log.info("%s tool calls in %.0fms: %s", self.provider.label(), (time.perf_counter() - t) * 1000,
-                     [c[0] for c in calls])
-            return calls
         except Exception as e:
-            self.fallbacks += 1
-            log.warning("%s tool calls failed (%s); using Gemma on this Mac", self.provider.label(), type(e).__name__)
-            return await self.local.tool_calls(request, declarations, context, max_tokens)
+            self.failures += 1
+            log.warning("%s tool calls failed (%s)", self.provider.label(), type(e).__name__)
+            raise
+        log.info("%s tool calls in %.0fms: %s", self.provider.label(), (time.perf_counter() - t) * 1000,
+                 [c[0] for c in calls])
+        return calls
+
+
+def image_content(p: Provider, image: str, prompt: str) -> list:
+    """A screenshot plus text, in the provider's message format."""
+    with open(image, "rb") as f:
+        data = base64.standard_b64encode(f.read()).decode()
+    mime = "image/jpeg" if image.endswith((".jpg", ".jpeg")) else "image/png"
+    if p.kind == "anthropic":
+        return [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}},
+                {"type": "text", "text": prompt}]
+    return [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
+            {"type": "text", "text": prompt}]
 
 
 class RemoteEyes:
     """Screen understanding on a vision model you chose: the screenshot plus the OCR'd text."""
 
-    def __init__(self, provider: Provider, local: Any):
-        self.provider, self.local, self.client = provider, local, _Client(provider)
+    def __init__(self, provider: Provider):
+        self.provider, self.client = provider, _Client(provider)
 
     @property
     def loaded(self) -> bool:
         return True
 
-    async def look(self, image: str, question: str, screen_text: str = "", max_tokens: int = 220) -> str:
-        prompt = prompts.look(question, screen_text)
-        try:
-            with open(image, "rb") as f:
-                data = base64.standard_b64encode(f.read()).decode()
-            if self.provider.kind == "anthropic":
-                content: Any = [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": data}},
-                                {"type": "text", "text": prompt}]
-            else:
-                content = [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}},
-                           {"type": "text", "text": prompt}]
-            return await self.client.text(prompts.GEMMA_SYSTEM["chat"], content, max(max_tokens, 128))
-        except Exception as e:
-            log.warning("%s vision failed (%s); using Gemma on this Mac", self.provider.label(), type(e).__name__)
-            if self.local is None:
-                raise
-            return await self.local.look(image, question, screen_text, max_tokens)
-
-    async def see(self, image: str, system: str, prompt: str, max_tokens: int = 300) -> str:
-        """Any prompt about a screenshot (Autopilot's turns). Falls back to Gemma's eyes like `look`."""
-        try:
-            with open(image, "rb") as f:
-                data = base64.standard_b64encode(f.read()).decode()
-            mime = "image/jpeg" if image.endswith((".jpg", ".jpeg")) else "image/png"
-            if self.provider.kind == "anthropic":
-                content: Any = [{"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}},
-                                {"type": "text", "text": prompt}]
-            else:
-                content = [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}},
-                           {"type": "text", "text": prompt}]
-            return await self.client.text(system, content, max(max_tokens, 200))
-        except Exception as e:
-            log.warning("%s vision failed (%s); using Gemma on this Mac", self.provider.label(), type(e).__name__)
-            if self.local is None:
-                raise
-            return await self.local.see(image, system, prompt, max_tokens)
-
     @property
     def remote(self) -> bool:
         return True
 
-    def __getattr__(self, name: str) -> Any:                # anything else (unload...) goes to the local eyes
-        return getattr(self.local, name)
+    async def unload(self) -> None:
+        pass
+
+    async def look(self, image: str, question: str, screen_text: str = "", max_tokens: int = 220) -> str:
+        content = image_content(self.provider, image, prompts.look(question, screen_text))
+        return await self.client.text(prompts.GEMMA_SYSTEM["chat"], content, max(max_tokens, 128))
+
+    async def see(self, image: str, system: str, prompt: str, max_tokens: int = 300) -> str:
+        """Any prompt about a screenshot (Autopilot's turns)."""
+        return await self.client.text(system, image_content(self.provider, image, prompt), max(max_tokens, 200))
 
 
 async def test(p: Provider) -> tuple[bool, str, list[str], float]:
     """Settings › Test: one tiny request and the model list."""
     t = time.perf_counter()
     if not p.remote:
-        return True, "On this Mac", [], 0.0
+        return False, "Pick a provider: nothing runs on this Mac", [], 0.0
     if p.is_cli and not cli.find(p.kind):
         return False, f"{cli.PROGRAM[p.kind]} isn't installed on this Mac", [], 0.0
     c = _Client(p)

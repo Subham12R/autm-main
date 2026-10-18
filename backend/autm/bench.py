@@ -1,7 +1,8 @@
-"""Latency benchmark for the local models: `python -m autm.bench`.
+"""Latency benchmark for the cloud models: `python -m autm.bench` (AUTM_PROVIDER, AUTM_MODEL and
+the provider's key; models/cloud.py `from_env`).
 
-Prints load times, warm per-call latency (p50/p95) for the Clef decisions the loop makes,
-and Gemma time-to-first-token / tokens per second per skill.
+Prints warm per-call latency (p50/p95) for the decisions the loop makes, and the writer's time per
+skill.
 """
 
 from __future__ import annotations
@@ -12,10 +13,7 @@ import time
 
 from . import prompts
 from .agent.rules import AppIndex, match
-from .models.base import ModelWorker
-from .models.gemma import GemmaWriter
-from .models.clef import ClefDecider
-from .models.embedder import Embedder
+from .models.cloud import from_env
 
 LABELS = [f'button "{w}"' for w in (
     "Reply", "Reply All", "Forward", "Archive", "Delete", "Junk", "Flag", "Mute", "Move", "Print",
@@ -43,16 +41,12 @@ def row(name: str, xs: list[float]) -> None:
 
 
 async def main() -> None:
-    worker = ModelWorker()
+    decider, gemma = from_env()
     print("rules")
     apps = AppIndex()
     row("rule match (open Safari)", await timed(200, lambda: asyncio.sleep(0, match("open Safari", apps))))
 
     print("decider")
-    decider = ClefDecider(worker, Embedder(worker))
-    t = time.perf_counter()
-    await decider.load()
-    print(f"  load + warm-up                     {time.perf_counter() - t:7.2f} s")
     row(f"route ({len(prompts.DECIDER_ROUTE)} skills)", await timed(20, lambda: decider.route("archive the email from Sam", "Mail")))
     state = {"task": "archive the email from Sam", "app": "Mail", "done so far": "nothing yet", "focused": "nothing"}
     row(f"step ({len(LABELS)} elements)", await timed(20, lambda: decider.step(state, LABELS)))
@@ -62,11 +56,7 @@ async def main() -> None:
     print(f"  -> picks {LABELS[d.target] if d.target is not None else None!r} ({d.target_confidence:.2f}), "
           f"action {d.action}, risky {d.risky:.2f}")
 
-    print("gemma")
-    gemma = GemmaWriter(worker)
-    t = time.perf_counter()
-    await gemma.ensure_loaded()
-    print(f"  load + warm-up                     {time.perf_counter() - t:7.2f} s")
+    print("writer")
     for skill, prompt, fn in [
         ("command", "How big is my Downloads folder?", lambda: gemma.generate("command", "How big is my Downloads folder?", 60)),
         ("compose", "Write a two-line thank-you note to Sam for lunch.",

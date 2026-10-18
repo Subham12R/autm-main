@@ -156,6 +156,9 @@ _QUIT_FRONT = re.compile(r"^(?:close|quit|exit|kill)\s+(?:the|this|that|current)
                          r"(?:[, ]+(?P<app>[\w .&'+-]{2,40}))?$", re.I)
 _QUIT_RUNNING = re.compile(r"^(?P<app>[\w .&'+-]{2,30}?) is (?:still )?(?:running|open)(?: in the background)?[.,]?\s+"
                            r"(?:close|quit|kill|end|stop) (?:it|that|the (?:process|app)|its process)$", re.I)
+# "close my browser", "close Safari and all its tabs": the whole app, not the tab in front
+_QUIT_BROWSER = re.compile(r"^(?:close|quit|exit|kill|shut(?: down)?)\s+(?:the\s+|my\s+)?(?P<app>(?:web\s+)?browser|[\w .&'+-]{2,30}?)"
+                           r"(?:\s+(?:and|with)\s+(?:all\s+)?(?:of\s+)?(?:its|the|my|their)?\s*(?:tabs|windows))?$", re.I)
 _HIDE = re.compile(r"^(?:hide|minimi[sz]e)\s+(?:the\s+|my\s+)?(?P<app>[\w .&'+-]{2,40}?)(?:\s+app)?$", re.I)
 _WINDOW_KEYS = [
     (re.compile(r"^(?:close|shut)\s+(?:this|the|that|current)\s+(?:window)$", re.I), "cmd+w"),
@@ -234,6 +237,23 @@ def parse_combo(text: str) -> str | None:
             return None
         i += 1
     return "+".join(mods + [key]) if key else None
+
+
+def quit_browser(text: str, apps: AppIndex) -> RuleMatch | None:
+    """Quitting a browser by name ("close my browser", "quit Dia and all its tabs"). Checked before the
+    tab tools, which used to close one tab and leave the browser running."""
+    t = clean(text)
+    m = _QUIT_BROWSER.match(t)
+    if not m:
+        return None
+    said = m["app"].lower().strip()
+    found = apps.find(said)
+    if not found:
+        return None
+    from ..tools.domains.web import BROWSERS
+    if not (said.endswith("browser") or found[1].lower() in BROWSERS or "tabs" in t.lower() or "windows" in t.lower()):
+        return None
+    return RuleMatch("quit_app", {"bundle_id": found[1], "name": found[0]})
 
 
 def match(text: str, apps: AppIndex) -> RuleMatch | None:

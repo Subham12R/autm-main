@@ -45,6 +45,10 @@ final class BackendBridge {
     var onPromptText: ((String) -> Void)?
     /// The request running now was spoken (push-to-talk, wake word), not typed.
     private(set) var lastTaskByVoice = false
+    /// Counts requests sent, so a delayed "On it" knows whether it's still the same one.
+    private(set) var taskSerial = 0
+    /// A spoken request was just sent.
+    var onVoiceTask: (() -> Void)?
     /// After ⌥Esc, refuse desktop actions until you give a new task (spec 11).
     private var stopped = false
 
@@ -87,8 +91,10 @@ final class BackendBridge {
         if case .userTask(let t) = message {               // a new request lifts the stop
             stopped = false
             lastTaskByVoice = t.source == .voice
+            taskSerial += 1
         }
         client.send(message)
+        if case .userTask(let t) = message, t.source == .voice { onVoiceTask?() }
     }
 
     /// ⌥Esc (or "stop"): stop now, even if Python is stuck. Deny any pending prompt, tell Python

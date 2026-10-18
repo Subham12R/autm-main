@@ -45,7 +45,7 @@ from urllib.parse import urlparse
 
 from .. import guard, prompts
 from ..control import Control, ControlError
-from ..models.gemma import parse_json
+from ..models.writer import parse_json
 from ..perception import eyes as seen
 from ..perception import snapshot
 from ..protocol import TaskStep, TaskSteps, TaskStepState
@@ -437,9 +437,18 @@ class Autopilot:
         if s.done >= CLEF_DONE or (s.action == "the goal is done" and s.action_confidence >= CLEF_ACTION_FLOOR):
             return {"action": "done", "summary": "Done", "_by": "clef"}
         if s.action_confidence < CLEF_ACTION_FLOOR:
+            log.info("clef hands over: unsure what to do (%.2f)", s.action_confidence)
             return None
         mark = boxes[s.target] if s.target is not None and s.target_confidence >= CLEF_TARGET_FLOOR else None
         a = s.action
+        if a == "type into it" and mark is not None and mark.kind not in ("field", "search"):
+            # Clef's favourite answer, often on a button or a link (18 of 46 turns on 18 Oct, all handed
+            # back): type into the page's text box if there is one, else click what it pointed at
+            box = next((m for m in boxes if m.kind == "search"), None) or next((m for m in boxes if m.kind == "field"), None)
+            if box is None:
+                return {"action": "click", "mark": mark.n, "_by": "clef"}
+            log.info("clef: typing into [%s] instead of the %s it pointed at", box.n, mark.kind)
+            mark = box
         if a == "click it" and mark:
             return {"action": "click", "mark": mark.n, "_by": "clef"}
         if a == "type into it" and mark and mark.kind in ("field", "search"):
@@ -456,6 +465,7 @@ class Autopilot:
             return {"action": "key", "keys": "cmd+[", "_by": "clef"}
         if a == "wait for the page to load":
             return {"action": "wait", "seconds": 2, "_by": "clef"}
+        log.info("clef hands over: %s%s", a, "" if mark else " with no box sure enough")
         return None                                      # open, ask, can't be done, or no box: the model's call
 
     async def _shortlist(self, marks: list[Mark]) -> list[Mark]:

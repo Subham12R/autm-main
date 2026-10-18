@@ -110,6 +110,9 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case forgetMemory = "forget_memory"
     case setMemory = "set_memory"
     case setLiveAnswers = "set_live_answers"
+    case setClef = "set_clef"
+    case connectApp = "connect_app"
+    case disconnectApp = "disconnect_app"
 }
 
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
@@ -121,6 +124,7 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case gemini
     case deepgram
     case cartesia
+    case xai
     case apple
     case parakeet
     case whisper
@@ -462,7 +466,7 @@ nonisolated struct TaskQueued: Codable, Sendable, Equatable {
 /// From the Settings window. The backend answers with settings_info (also for refresh).
 nonisolated struct SettingsAction: Codable, Sendable, Equatable {
     var action: SettingsActionKind
-    /// delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp
+    /// delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp; connect_app / disconnect_app: the app (gmail, outlook, slack)
     var name: String?
     /// set_decision_log: on/off
     var value: Bool?
@@ -515,6 +519,10 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
     var memoryOn: Bool?
     /// spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
     var liveAnswers: Bool?
+    /// Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides
+    var clefOn: Bool?
+    /// Apps Autm can reach for you, and whether each is connected
+    var connectors: [ConnectorInfo]?
 
     enum CodingKeys: String, CodingKey {
         case skills
@@ -532,6 +540,8 @@ nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
         case memory
         case memoryOn = "memory_on"
         case liveAnswers = "live_answers"
+        case clefOn = "clef_on"
+        case connectors
     }
 }
 
@@ -565,6 +575,15 @@ nonisolated struct ProviderConfig: Codable, Sendable, Equatable {
     var eyes: Provider
     /// Dictionary terms, so writing spells them right
     var terms: [String]?
+    /// Composio API key (Settings › Connectors): Gmail, Outlook and Slack. Held in memory, never logged or saved
+    var composioKey: String?
+
+    enum CodingKeys: String, CodingKey {
+        case writer
+        case eyes
+        case terms
+        case composioKey = "composio_key"
+    }
 }
 
 /// Settings › Test: reach the provider, list its models.
@@ -687,6 +706,17 @@ nonisolated struct MemoryItem: Codable, Sendable, Equatable {
     var ok: Bool?
     var count: Int?
     var tool: String?
+}
+
+/// One app in Settings › Connectors.
+nonisolated struct ConnectorInfo: Codable, Sendable, Equatable {
+    /// gmail | outlook | slack | apple_mail | discord
+    var slug: String
+    var name: String
+    /// connected | connecting | off | needs_key | on_mac | on_screen
+    var status: String
+    /// What it does, or why it's off
+    var detail: String?
 }
 
 /// Every message, keyed by its wire `type`. Unknown types decode to `.unknown`.

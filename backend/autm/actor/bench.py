@@ -84,18 +84,14 @@ async def run(fixtures: list[Fixture], decider=None, verbose: bool = False) -> d
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--decider", action="store_true", help="load Clef for embeddings and the yes/no check (Mac)")
+    ap.add_argument("--decider", action="store_true", help="the cloud model for the yes/no check (models/cloud.py from_env)")
     ap.add_argument("--verbose", "-v", action="store_true")
     args = ap.parse_args()
     fixtures = builtin() + load_dir(data_dir() / "fixtures")
     decider = None
     if args.decider:
-        from ..models.base import ModelWorker
-        from ..models.clef import ClefDecider
-        from ..models.embedder import Embedder
-        w = ModelWorker()
-        decider = ClefDecider(w, Embedder(w))
-        await decider.load()
+        from ..models.cloud import from_env
+        decider, _ = from_env()
     r = await run(fixtures, decider, args.verbose)
     print(f"\n{r['n']} steps over {len(fixtures)} fixtures ({r['mode']} double-check)")
     print(f"  top-1 (matcher alone)   {r['top1']:.0%}")

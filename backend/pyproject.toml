@@ -6,11 +6,11 @@ requires-python = ">=3.12"
 dependencies = [
     "anthropic>=1.11.0",
     "mlx-audio>=0.5.7",
-    "mlx-embeddings>=0.1.0",
-    "mlx-lm>=0.32.0",
     "mlx-vlm>=0.7.4,<0.8",
+    "numpy>=2",
     "openai>=3.24.0",
     "parakeet-mlx>=0.5.3",
+    "pillow>=11",
     "piper-tts>=1.8.0",
     "playwright>=1.63.0",
     "pydantic>=2.8",
@@ -33,3 +33,8 @@ build-backend = "hatchling.build"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.uv]
+# uv's own python-build-standalone builds, the same ones scripts/bundle.sh ships: python.org's
+# framework build can't load sqlite extensions (sqlite-vec, memory)
+python-preference = "only-managed"

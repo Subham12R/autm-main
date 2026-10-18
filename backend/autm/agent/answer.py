@@ -343,5 +343,5 @@ class Answerer:
 
 
 def _clean(text: str) -> str:
-    from ..models.gemma import clean_reply
+    from ..models.writer import clean_reply
     return clean_reply(text or "")

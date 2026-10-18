@@ -8,7 +8,7 @@ enum TextPreset: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .onDevice: "On this Mac (Gemma)"
+        case .onDevice: "None picked yet"
         case .claudeCLI: "Claude sign-in (Claude Code)"
         case .codexCLI: "ChatGPT sign-in (Codex)"
         case .geminiCLI: "Google sign-in (Gemini CLI)"
@@ -65,7 +65,7 @@ enum TextPreset: String, CaseIterable, Identifiable, Codable {
 
 /// A talk-back voice engine (Settings › Voice).
 enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
-    case apple, piper, kokoro, openai, elevenlabs, gemini, cartesia
+    case apple, piper, kokoro, xai, openai, elevenlabs, gemini, cartesia
 
     var id: String { rawValue }
     var title: String {
@@ -77,6 +77,7 @@ enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
         case .elevenlabs: "ElevenLabs"
         case .gemini: "Google Gemini"
         case .cartesia: "Cartesia"
+        case .xai: "xAI Grok"
         }
     }
     var detail: String {
@@ -88,6 +89,7 @@ enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
         case .elevenlabs: "Flash v2.5: the most natural voices"
         case .gemini: "Gemini TTS voices"
         case .cartesia: "Sonic: the fastest (~40 ms)"
+        case .xai: "Grok voices: warm and quick, the ones VoiceOS uses"
         }
     }
     var onDevice: Bool { self == .apple || self == .piper || self == .kokoro }
@@ -97,6 +99,7 @@ enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
         case .kokoro: ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"]
         case .openai: ["coral", "alloy", "ash", "echo", "sage", "shimmer", "verse"]
         case .gemini: ["Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"]
+        case .xai: ["eve", "ara", "leo", "rex", "sal"]
         case .elevenlabs, .cartesia, .apple: []
         }
     }
@@ -143,6 +146,8 @@ final class ModelSettings {
     // MARK: to the backend
 
     static func keyAccount(_ preset: TextPreset) -> String { "text.\(preset.rawValue)" }
+    /// Settings › Connectors: one Composio key for Gmail, Outlook and Slack.
+    static let composioAccount = "connect.composio"
 
     func provider(_ c: Choice) -> Provider {
         let p = c.preset
@@ -152,12 +157,14 @@ final class ModelSettings {
     }
 
     func config() -> ProviderConfig {
-        ProviderConfig(writer: provider(writer), eyes: provider(eyes), terms: DictionaryStore.shared.terms)
+        ProviderConfig(writer: provider(writer), eyes: provider(eyes), terms: DictionaryStore.shared.terms,
+                       composioKey: Secrets.get(Self.composioAccount))
     }
 
     /// Speech to text for engines that aren't Apple's.
     func hearingProvider(_ e: SpeechEngine) -> Provider {
         let kind: ProviderKind = switch e {
+        case .local: .local
         case .parakeet: .parakeet
         case .whisper: .whisper
         case .whistle: .whistle

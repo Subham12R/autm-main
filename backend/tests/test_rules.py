@@ -52,3 +52,15 @@ def test_hints_and_risk_words():
     assert hint("write a thank you note to Sam") == "compose_text"
     assert is_risky_label('button "Send"') and is_risky_label('button "Move to Trash and Delete"')
     assert not is_risky_label('button "Sender details"')
+
+
+@pytest.mark.parametrize("text, app", [
+    ("close my browser", "dia"), ("quit the browser", "dia"), ("close Safari and all its tabs", "safari"),
+    ("close safari", "safari"), ("Close this tab", None), ("close notes", None), ("close the youtube tab", None),
+])
+def test_closing_a_browser_quits_it(text, app, monkeypatch):
+    from autm.agent import rules as r
+    monkeypatch.setattr(r, "default_browser", lambda: "company.thebrowser.dia")
+    apps = AppIndex({"safari": "com.apple.Safari", "dia": "company.thebrowser.dia", "notes": "com.apple.Notes"})
+    m = r.quit_browser(text, apps)
+    assert (m.args["name"] if m else None) == app and (m is None or m.skill == "quit_app")

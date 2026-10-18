@@ -23,7 +23,7 @@ struct ConfirmView: View {
                         .lineLimit(2)                       // the warning ("This can't be undone") must show
                         .minimumScaleFactor(0.85)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let detail = request.detail {
+                    if let detail = request.detail, request.preview == nil {
                         Text(detail)
                             .font(request.risk == .terminal ? .system(.subheadline, design: .monospaced) : .system(.subheadline))
                             .foregroundStyle(Theme.textMuted)
@@ -33,6 +33,17 @@ struct ConfirmView: View {
                     }
                 }
                 Spacer(minLength: 0)
+            }
+            if let preview = request.preview {
+                Text(preview)
+                    .font(.system(.subheadline))
+                    .foregroundStyle(Theme.textPrimary.opacity(0.88))
+                    .lineLimit(ConfirmRequest.maxPreviewLines)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
             }
             HStack(spacing: 10) {
                 if listening {

@@ -135,7 +135,7 @@ class PickDecider(FakeDecider):
         self.description, self.route = description, None
 
     async def choose(self, state, instructions, options):
-        from autm.models.clef import Decision
+        from autm.models.cloud import Decision
         hit = next((o for o in options if o.endswith(self.description)), "something else")
         return Decision(hit, 0.9)
 

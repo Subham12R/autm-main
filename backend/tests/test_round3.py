@@ -105,11 +105,14 @@ async def test_quitting_a_browser_that_refuses_the_apple_event(scripts, monkeypa
             return "true"
         if script.endswith("to quit"):
             raise osa.OsaError("execution error: Dia got an error: User cancelled. (-128)")
-        if "unix id" in script:
-            return "4242"
+        if "System Events" in script:                        # needs a permission Autm may not have (-1743)
+            raise osa.OsaError("Not authorized to send Apple events to System Events. (-1743)", not_allowed=True)
         return ""
 
+    async def pid_of(bundle_id):
+        return 4242 if bundle_id == "company.thebrowser.dia" else None
     monkeypatch.setattr(osa, "run", fake_run)
+    monkeypatch.setattr("autm.agent.loop._pid_of", pid_of)
     monkeypatch.setattr("autm.agent.loop.os.kill", lambda pid, sig: killed.append(pid))
     from tests.test_app_control import APPS
     APPS.apps["dia"] = "company.thebrowser.dia"
@@ -128,3 +131,27 @@ async def test_a_mute_request_never_kills_an_app(scripts, monkeypatch):
     loop.task = "turn the browser sound off"
     with pytest.raises(Exception, match="isn't what you asked"):
         await loop._do_terminal({}, None)
+
+
+async def test_an_automation_refusal_says_what_to_allow(scripts, monkeypatch):
+    async def fake_run(script, language="AppleScript", timeout=10):
+        if "is running" in script:
+            return "true"
+        raise osa.OsaError("Not authorized to send Apple events to Spotify. (-1743)", not_allowed=True)
+    monkeypatch.setattr(osa, "run", fake_run)
+    s = FakeSession()
+    await run_loop(s, FakeControl([Tree(app="com.apple.Safari", nodes=[])])).run("close Spotify")
+    assert not s.finished().ok and "Automation" in s.finished().summary
+
+
+async def test_without_an_api_model_an_unknown_request_says_so():
+    from autm.agent.loop import AgentLoop
+    from autm.actor.log import NullLog
+    from autm.models.cloud import CloudDecider
+    from tests.test_app_control import APPS
+    from tests.test_loop import FakeGemma
+    s = FakeSession()
+    loop = AgentLoop(s, CloudDecider(), FakeGemma(), APPS, control=FakeControl([Tree(app="com.apple.Safari", nodes=[])]),
+                     decisions=NullLog())
+    await loop.run("make the thing do the stuff")
+    assert not s.finished().ok and "Settings › Models" in s.finished().summary

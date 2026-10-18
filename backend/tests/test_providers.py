@@ -1,4 +1,4 @@
-"""Bring-your-own models and voices: provider clients, fallback to Gemma, keys never logged."""
+"""Bring-your-own models and voices: provider clients, honest failures (no local model), keys never logged."""
 
 import json
 import os
@@ -10,22 +10,6 @@ import pytest
 from autm import guard
 from autm.models.providers import Provider, RemoteWriter, _Client
 from autm.voice import stt, tts
-from tests.test_loop import FakeGemma
-
-
-class LocalGemma(FakeGemma):
-    def __init__(self):
-        super().__init__()
-        self.worker = None
-        self.asked = []
-
-    async def generate(self, skill, user, max_tokens=160):
-        from autm.models.gemma import Generation
-        self.asked.append(skill)
-        return Generation("local answer", 0, 2, 0)
-
-    async def tool_calls(self, request, declarations, context="", max_tokens=220):
-        return [("local_tool", {})]
 
 
 def openai_reply(text=None, calls=()):
@@ -46,8 +30,7 @@ class FakeOpenAI:
 
 
 def writer(client_openai) -> RemoteWriter:
-    w = RemoteWriter(Provider(kind="openai", base_url="http://localhost:11434/v1", model="llama3.2"), LocalGemma(),
-                     terms=["Autm", "Clef"])
+    w = RemoteWriter(Provider(kind="openai", base_url="http://localhost:11434/v1", model="llama3.2"), terms=["Autm", "Clef"])
     w.client.openai = client_openai
     return w
 
@@ -71,11 +54,19 @@ async def test_openai_tool_calls_parse():
     assert fake.sent[0]["tools"][0]["function"]["name"] == "notes_find"
 
 
-async def test_provider_down_falls_back_to_gemma():
+async def test_provider_down_raises_instead_of_running_a_local_model():
     w = writer(FakeOpenAI(fail=True))
-    g = await w.generate("chat", "hi")
-    assert g.text == "local answer" and w.fallbacks == 1
-    assert await w.tool_calls("x", []) == [("local_tool", {})]
+    with pytest.raises(ConnectionError):
+        await w.generate("chat", "hi")
+    with pytest.raises(ConnectionError):
+        await w.tool_calls("x", [])
+    assert w.failures == 2
+
+
+async def test_no_writer_says_to_pick_a_model():
+    from autm.models.writer import NoModel, NoWriter
+    with pytest.raises(NoModel, match="Pick a model"):
+        await NoWriter().generate("chat", "hi")
 
 
 async def test_anthropic_tool_use_blocks():
@@ -105,10 +96,11 @@ def test_server_switches_models_on_config():
     cfg = NS(writer=NS(kind=NS(value="openai"), base_url="http://localhost:1234/v1", api_key=None, model="qwen", voice=None),
              eyes=NS(kind=NS(value="local"), base_url=None, api_key=None, model=None, voice=None), terms=["Autm"])
     b._configure(cfg)
-    assert isinstance(b.writer, RemoteWriter) and b.seer is b.eyes
+    assert isinstance(b.writer, RemoteWriter) and b.seer is None and b.decider.ready.is_set()
     cfg.writer = NS(kind=NS(value="local"), base_url=None, api_key=None, model=None, voice=None)
     b._configure(cfg)
-    assert b.writer is b.gemma
+    from autm.models.writer import NoWriter
+    assert isinstance(b.writer, NoWriter) and not b.decider.ready.is_set()
 
 
 async def test_transcribe_deletes_the_recording_and_rejects_unknown_engines():
@@ -130,7 +122,7 @@ class Writes:
         self.text, self.asked = text, []
 
     async def generate(self, skill, user, max_tokens=160):
-        from autm.models.gemma import Generation
+        from autm.models.writer import Generation
         self.asked.append((skill, user))
         return Generation(self.text, 0, 0, 0)
 
@@ -194,3 +186,22 @@ def test_voice_eval_word_error_rate():
     assert wer("set the brightness to 40 percent", "Set the brightness to 40%.") == (0, 6)
     assert wer("add buy milk to my to-do list", "add by milk to my to do list") == (1, 8)
     assert wer("open the chat with Meera", "") == (5, 5)
+
+
+async def test_xai_voice_posts_text_and_saves_mp3(monkeypatch):
+    import httpx
+
+    from autm.voice import tts
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+        seen["url"], seen["auth"], seen["body"] = str(request.url), request.headers["authorization"], json.loads(request.content)
+        return httpx.Response(200, content=b"ID3fake")
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    path = await tts.synthesize("Hi", Provider(kind="xai", api_key="xai-key-123", voice="ara"), speed=1.2)
+    assert open(path, "rb").read() == b"ID3fake" and path.endswith(".mp3")
+    assert seen["url"] == "https://api.x.ai/v1/tts" and seen["auth"] == "Bearer xai-key-123"
+    assert seen["body"]["voice_id"] == "ara" and seen["body"]["speed"] == 1.2
+    assert tts.voices("xai") == ["eve", "ara", "leo", "rex", "sal"]

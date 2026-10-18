@@ -3,12 +3,13 @@ import SwiftUI
 
 /// Settings › Dictation: its own shortcut, how it types, cleanup, the indicator, and history.
 struct DictationPage: View {
+    @Bindable var voice: VoiceSettings
     @Bindable private var s = DictationSettings.shared
     @Bindable private var hotkeys = HotkeySettings.shared
     private let history = DictationHistory.shared
 
     var body: some View {
-        GlassSection(title: "Dictation", footer: "Separate from talking to Autm: what you say is typed where your cursor is, in any app, and never runs as a request. It uses your Hearing engine, Dictionary and Snippets.") {
+        GlassSection(title: "Dictation", footer: "Separate from talking to Autm: what you say is typed where your cursor is, in any app, and never runs as a request. It uses your Hearing engine (Parakeet + Whisper on this Mac by default), Dictionary and Snippets.") {
             GlassRow(title: "Dictation", detail: "On: the shortcut below works in every app", symbol: "mic.badge.plus") {
                 Toggle("", isOn: $s.enabled).toggleStyle(GlassToggleStyle())
             }
@@ -16,6 +17,8 @@ struct DictationPage: View {
             GlassRow(title: "Shortcut", detail: s.mode == .hold ? "Hold it while you talk" : "Press to start, press again to stop") {
                 ShortcutRecorder(action: .dictate, settings: hotkeys)
             }
+            RowDivider()
+            LanguageRow(voice: voice)
             RowDivider()
             GlassRow(title: "Mode") {
                 GlassSegments(options: DictationSettings.Mode.allCases, title: \.rawValue, selection: $s.mode)
@@ -26,7 +29,7 @@ struct DictationPage: View {
             }
         }
 
-        GlassSection(title: "Clean up", footer: "Mind uses your Writing model (Gemma on this Mac, or the one you picked in Models). If its version changes your words, what you said is kept instead.") {
+        GlassSection(title: "Clean up", footer: "Uses the Writing model you picked in Models: only the text goes, never the audio. If its version changes your words, what you said is kept instead.") {
             GlassRow(title: "Remove filler words", detail: "um, uh, repeated words; adds a capital and a full stop", symbol: "scissors") {
                 Toggle("", isOn: $s.removeFillers).toggleStyle(GlassToggleStyle())
             }
@@ -36,7 +39,7 @@ struct DictationPage: View {
             }
         }
 
-        GlassSection(title: "Screen", footer: "Reads the text in the window you're in (Accessibility; a screenshot only if that has too little). It stays on this Mac: replies are written by the model on this Mac. Say “reply to this”, or “write back saying I'm free Friday”, and the draft is pasted into the reply box. Autm never presses Send.") {
+        GlassSection(title: "Screen", footer: "Reads the text in the window you're in (Accessibility; a screenshot only if that has too little). Replies are drafted by your Writing model, which gets that text. Say “reply to this”, or “write back saying I'm free Friday”, and the draft is pasted into the reply box. Autm never presses Send.") {
             GlassRow(title: "Use what's on screen", detail: "Fixes names and terms you say; drafts replies", symbol: "rectangle.and.text.magnifyingglass") {
                 Toggle("", isOn: $s.screenAware).toggleStyle(GlassToggleStyle())
             }

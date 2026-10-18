@@ -176,6 +176,12 @@ async def gmail_draft(ctx: Ctx) -> str:
     return "Your draft is open in Gmail. Check it and press Send"
 
 
+async def _send_email(ctx: Ctx) -> str:
+    """Connected mail sends after your OK; with nothing connected it's a Gmail draft, as above."""
+    from .connect import send_email
+    return await send_email(ctx)
+
+
 async def maps_directions(ctx: Ctx) -> str:
     dest = await arg(ctx, "destination", "where to")
     if not dest:
@@ -230,7 +236,7 @@ TOOLS = [
                     "write a document about how notch apps work", "start a doc for the project proposal",
                     "create a google doc with a weekly report template", "write me a doc on the product roadmap"],
                    ["put together a write-up on the new feature in google docs"]), spoken=True),
-    Tool("gmail.draft", "write an email draft in Gmail (you send it)", gmail_draft,
+    Tool("gmail.draft", "write an email and send it after you OK it (Gmail, Outlook or Apple Mail)", _send_email,
          [Param("to", description="who it's for: an email address or name, as said"),
           Param("subject", description="the subject, if said"),
           Param("body", description="what the email should say, as said", required=True)],

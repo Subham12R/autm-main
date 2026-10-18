@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let permissions = PermissionCenter()
     private let voiceSettings = VoiceSettings()
     private lazy var bridge = BackendBridge(feed: notch.feed, state: notch.state, permissions: permissions)
-    private lazy var onboarding = OnboardingWindow(center: permissions, voice: voiceSettings)
+    private lazy var onboarding = OnboardingWindow(center: permissions, voice: voiceSettings, settings: settingsModel)
     private lazy var voice = VoiceController(state: notch.state, permissions: permissions, settings: voiceSettings,
                                              feed: notch.feed,
                                              send: { [bridge] in bridge.send($0) })
@@ -67,9 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   !a.path.isEmpty else { return nil }
             return URL(fileURLWithPath: a.path)
         }
-        voice.transcribe = { [bridge] url, engine in
+        voice.transcribe = { [bridge] url, engine, onScreen in
+            let terms = DictionaryStore.shared.terms + onScreen.filter { !DictionaryStore.shared.terms.contains($0) }
             let req = Transcribe(path: url.path, provider: ModelSettings.shared.hearingProvider(engine),
-                                 terms: DictionaryStore.shared.terms, language: nil)
+                                 terms: terms, language: HearingChoice.language.code)
             guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else {
                 return Heard(text: "", confidence: nil, error: "no answer from the backend")
             }
@@ -90,7 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return t
         }
         // which models write and see: sent on every (re)connect and whenever Settings changes them
-        bridge.onConnected = { [bridge] in bridge.send(.providerConfig(ModelSettings.shared.config())) }
+        bridge.onConnected = { [bridge, speaker] in
+            bridge.send(.providerConfig(ModelSettings.shared.config()))
+            speaker.prepareAcknowledgements()                         // "On it" ready in your voice
+        }
         ModelSettings.shared.onChange = { [bridge, notch] in
             if notch.state.backendConnected { bridge.send(.providerConfig(ModelSettings.shared.config())) }
         }
@@ -115,10 +119,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard voiceSettings.talkBack != .off, !notch.state.isVoiceActive else { return }
             speaker.say(text)
         }
+        bridge.onVoiceTask = { [weak self] in
+            // still working a moment later: say "On it" so you know it heard you (never over a question)
+            guard let self, voiceSettings.talkBack == .everything else { return }
+            let serial = bridge.taskSerial
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, bridge.taskSerial == serial, notch.state.isWorking, !notch.state.hasPrompt,
+                      !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastSpoke) > 2 else { return }
+                speaker.acknowledge()
+            }
+        }
         bridge.onFinished = { [weak self] ok, summary in
             // "Everything": say what happened, for requests you spoke (unless the answer was just said)
             guard let self, voiceSettings.talkBack == .everything, bridge.lastTaskByVoice,
-                  !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastSpoke) > 3,
+                  !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastAnswer) > 3,
                   let summary, !summary.isEmpty else { return }
             speaker.say(ok ? summary : "That didn't work. \(summary)")
         }
@@ -166,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         let skipOnboarding = false
         #endif
-        let needsOnboarding = !permissions.allRequiredGranted && !uiOnly && !skipOnboarding
+        let needsOnboarding = (!permissions.allRequiredGranted || !OnboardingWindow.seenCurrent) && !uiOnly && !skipOnboarding
         if needsOnboarding || UserDefaults.standard.bool(forKey: "AUTMOnboarding") {
             onboarding.show(onFinish: goLive)
         } else {

@@ -1,7 +1,7 @@
 """Backend side of the Settings window: what Autm stores, and what you can do about it.
 
 Swift sends `settings_action` (refresh, delete a skill, forget every taught skill, clear the
-decision log, remove Gemma's download, turn the decision log on/off) and gets
+decision log, delete the old on-device model downloads, turn the decision log on/off) and gets
 back a `settings_info` snapshot. Preferences live in `<data>/settings.json`.
 """
 
@@ -18,15 +18,17 @@ from .actor.log import data_dir
 from .agent import mcp_client
 from .learn import store
 from .learn.workflow import slug
-from .models import gemma as gemma_mod
-from .models import clef as clef_mod
-from .models import embedder as embedder_mod
-from .protocol import MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
+from .protocol import ConnectorInfo, MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
 
 if TYPE_CHECKING:
     from .server import Backend
 
 log = logging.getLogger("autm.settings")
+
+# Clef is the one model on this Mac (it decides). Earlier versions also downloaded these two;
+# nothing loads them any more, so Settings lists any still on disk and "Remove" frees the space.
+CLEF = ("Clef", "mlx-community/clef-flash-4bit")
+OLD_MODELS = {"Encoder": "mlx-community/all-MiniLM-L6-v2-4bit", "Gemma": "mlx-community/gemma-4-e2b-it-4bit"}
 
 
 # MARK: preferences
@@ -50,13 +52,26 @@ def save_prefs(prefs: dict) -> None:
 
 # MARK: snapshot
 
+def _hf_folder(repo: str) -> Path:
+    """Where the Hugging Face cache keeps a model (no huggingface_hub needed to find it)."""
+    import os
+    home = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface") / "hub")
+    return home / ("models--" + repo.replace("/", "--"))
+
+
+def _folder_size(folder: Path) -> int:
+    total = 0
+    for f in folder.rglob("*"):
+        try:
+            if f.is_file() and not f.is_symlink():
+                total += f.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _model_sizes(repos: list[str]) -> dict[str, int]:
-    try:
-        from huggingface_hub import scan_cache_dir
-        cache = scan_cache_dir()
-    except Exception:
-        return {}
-    return {r.repo_id: r.size_on_disk for r in cache.repos if r.repo_id in repos}
+    return {r: size for r in repos if (size := _folder_size(_hf_folder(r)))}
 
 
 def _decision_count(path: Path) -> int:
@@ -68,19 +83,15 @@ def _decision_count(path: Path) -> int:
 
 
 async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
-    repos = [clef_mod.MODEL_ID, embedder_mod.MODEL_ID, gemma_mod.MODEL_ID]
-    sizes = await asyncio.to_thread(_model_sizes, repos)
+    sizes = await asyncio.to_thread(_model_sizes, [CLEF[1], *OLD_MODELS.values()])
+    clef = getattr(backend, "clef", None)
     return SettingsInfo(
         skills=[SkillInfo(name=wf.name, description=wf.description, triggers=list(wf.triggers))
                 for wf in backend.skills.all()],
-        models=[
-            ModelInfo(name="Clef", repo=clef_mod.MODEL_ID, size_bytes=sizes.get(clef_mod.MODEL_ID, 0),
-                      loaded=backend.decider.ready.is_set()),
-            ModelInfo(name="Encoder", repo=embedder_mod.MODEL_ID, size_bytes=sizes.get(embedder_mod.MODEL_ID, 0),
-                      loaded=backend.embedder.ready.is_set()),
-            ModelInfo(name="Gemma", repo=gemma_mod.MODEL_ID, size_bytes=sizes.get(gemma_mod.MODEL_ID, 0),
-                      loaded=backend.gemma.loaded),
-        ],
+        models=[ModelInfo(name=CLEF[0], repo=CLEF[1], size_bytes=sizes.get(CLEF[1], 0),
+                          loaded=bool(clef is not None and clef.ready.is_set()))]
+               + [ModelInfo(name=name, repo=repo, size_bytes=sizes[repo], loaded=False)
+                  for name, repo in OLD_MODELS.items() if sizes.get(repo)],
         decision_log=backend.decisions.enabled,
         store=store.items(backend.skills),
         autopilot=bool(load_prefs().get("autopilot", True)),
@@ -88,6 +99,7 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         browser_tool=bool(load_prefs().get("browser_tool", True)),
         memory_on=bool(load_prefs().get("memory", True)),
         live_answers=bool(load_prefs().get("live_answers", True)),
+        clef_on=bool(load_prefs().get("clef", True)),
         memory=[MemoryItem(id=str(e.id), kind=e.kind, task=e.task, summary=(e.fix if e.kind == "reflection" else e.summary)
                            or None, ok=e.ok, count=e.count, tool=e.tool or None)
                 for e in (backend.memory.items(60) if getattr(backend, "memory", None) is not None else [])],
@@ -95,8 +107,31 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         autopilot_mcp=await asyncio.to_thread(mcp_client.status),
         decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
         data_dir=str(data_dir()),
+        connectors=await connectors(),
         message=message,
     )
+
+
+async def connectors() -> list[ConnectorInfo]:
+    """Settings › Connectors: each app and whether Autm can reach it now."""
+    from .connectors.composio import CLIENT, TOOLKITS
+    try:
+        accounts = await CLIENT.accounts(refresh=True) if CLIENT.ready else {}
+        problem = None
+    except Exception as e:
+        accounts, problem = {}, str(e)[:100]
+    out = []
+    for slug, t in TOOLKITS.items():
+        status = accounts.get(slug, "")
+        state = ("needs_key" if not CLIENT.ready else "connected" if status == "ACTIVE" else
+                 "connecting" if status in ("INITIATED", "INITIALIZING") or slug in CLIENT._pending and
+                 not CLIENT._pending[slug].done() else "off")
+        out.append(ConnectorInfo(slug=slug, name=t.name, status=state, detail=problem or t.blurb))
+    out.append(ConnectorInfo(slug="apple_mail", name="Apple Mail", status="on_mac",
+                             detail="Reads and sends with the accounts in Mail, on this Mac"))
+    out.append(ConnectorInfo(slug="discord", name="Discord", status="on_screen",
+                             detail="Messages go through the Discord app on screen (Discord has no API for your own DMs)"))
+    return out
 
 
 # MARK: actions
@@ -122,17 +157,40 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
                 p.unlink(missing_ok=True)
             return "Cleared the decision log"
 
-        case SettingsActionKind.REMOVE_GEMMA:
-            if backend.gemma.loaded:
-                await backend.gemma.unload()
-            freed = await asyncio.to_thread(_delete_download, gemma_mod.MODEL_ID)
-            return f"Removed Gemma ({freed / 1e9:.1f} GB). It downloads again when needed" if freed else \
-                "Gemma isn't downloaded"
+        case SettingsActionKind.REMOVE_GEMMA:              # "Remove" on the old downloads (Clef stays)
+            freed = 0
+            for repo in OLD_MODELS.values():
+                freed += await asyncio.to_thread(_delete_download, repo)
+            return f"Removed the old models ({freed / 1e9:.1f} GB freed)" if freed else \
+                "No old models are downloaded"
 
         case SettingsActionKind.INSTALL_SKILL:
             if not action.name:
                 return "Which one?"
             return store.install(backend.skills, action.name)
+
+        case SettingsActionKind.SET_CLEF:
+            on = bool(action.value)
+            save_prefs(load_prefs() | {"clef": on})
+            if on and getattr(backend, "clef", None) is not None:
+                asyncio.create_task(backend.clef.load())
+            return ("Clef decides on this Mac" if on else
+                    "Clef off after a restart: decisions use your cloud model (an API key in Models)")
+
+        case SettingsActionKind.CONNECT_APP:
+            from .agent import osa
+            from .connectors.composio import CLIENT, TOOLKITS
+            if action.name not in TOOLKITS:
+                return "Which app?"
+            await osa.open_url(await CLIENT.connect(action.name))
+            return f"Sign in to {TOOLKITS[action.name].name} in your browser, then come back here"
+
+        case SettingsActionKind.DISCONNECT_APP:
+            from .connectors.composio import CLIENT, TOOLKITS
+            if action.name not in TOOLKITS:
+                return "Which app?"
+            n = await CLIENT.disconnect(action.name)
+            return f"Disconnected {TOOLKITS[action.name].name}" if n else f"{TOOLKITS[action.name].name} wasn't connected"
 
         case SettingsActionKind.SET_AUTOPILOT:
             on = bool(action.value)
@@ -179,8 +237,8 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             on = bool(action.value)
             save_prefs(load_prefs() | {"memory": on})
             if on and getattr(backend, "memory", None) is None:
-                from .memory import Memory, encoder_embed
-                backend.memory = Memory(embed=encoder_embed(backend.decider))
+                from .memory import Memory
+                backend.memory = Memory()
             elif not on:
                 backend.memory = None
             return "Autm remembers what worked and what didn't" if on else "Autm won't remember new tasks"
@@ -206,13 +264,11 @@ def delete_skill(backend: Backend, name: str) -> bool:
 
 
 def _delete_download(repo: str) -> int:
-    from huggingface_hub import scan_cache_dir
-    cache = scan_cache_dir()
-    revisions = [rev.commit_hash for r in cache.repos if r.repo_id == repo for rev in r.revisions]
-    if not revisions:
+    import shutil
+    folder = _hf_folder(repo)
+    freed = _folder_size(folder)
+    if not folder.exists():
         return 0
-    strategy = cache.delete_revisions(*revisions)
-    freed = strategy.expected_freed_size
-    strategy.execute()
+    shutil.rmtree(folder, ignore_errors=True)
     log.info("removed %s (%d bytes)", repo, freed)
     return freed

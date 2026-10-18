@@ -22,6 +22,8 @@ struct HearingSection: View {
             RowDivider()
             GlassRow(title: voice.hearing.title, detail: voice.hearing.detail) { EmptyView() }
             RowDivider()
+            LanguageRow(voice: voice)
+            RowDivider()
             GlassRow(title: "Wake word", detail: WakeEngine.detail(voice.wakeEngine)) {
                 Picker("", selection: $voice.wakeEngine) {
                     ForEach(WakeEngine.allCases) { e in
@@ -158,6 +160,31 @@ struct VoiceEngineSection: View {
         Task {
             result = await model.test(p, area: "voice")
             testing = false
+        }
+    }
+}
+
+
+/// The language you speak, shared by Hearing and Dictation.
+struct LanguageRow: View {
+    @Bindable var voice: VoiceSettings
+
+    var body: some View {
+        GlassRow(title: "Language", detail: detail, symbol: "globe") {
+            Picker("", selection: $voice.language) {
+                ForEach(SpeechLanguage.allCases) { Text($0.title).tag($0) }
+            }
+            .labelsHidden().frame(width: 220)
+        }
+    }
+
+    private var detail: String {
+        switch voice.language {
+        case .auto: "Detected as you speak"
+        case .enIN: "Indian accents, names and places: Whisper on this Mac"
+        case .hinglish: "Hindi and English mixed, typed in Roman letters"
+        case .en: "Parakeet on this Mac: the fastest"
+        default: "Whisper on this Mac"
         }
     }
 }

@@ -93,6 +93,12 @@ def _verb_conflict(task: str, action: Tool | Intent) -> str | None:
     offered = set(re.findall(r"[a-z]+", f"{key} {action.description}".lower()))
     missing = said - offered
     return min(missing) if said and missing == said else None   # form_fill, ui_action and workflows make no Gemma calls
+# a handler's summary that admits nothing was done (they used to be reported as done)
+_SAYS_FAILED = re.compile(r"^\s*(?:I couldn't|I could not|I can't|I cannot|I don't see|I didn't find|I wasn't able|"
+                          r"Couldn't|Can't|Nothing to|No\s+(?:\S+\s+)?(?:tab|window|chat|song|result)s? (?:is|are|was|were) )", re.I)
+# an answer to a question that means "stop", not a value
+_CANCEL_ANSWER = re.compile(r"^(?:no|nope|nah|cancel|stop|never ?mind|forget it|leave it|don't)"
+                            r"(?:[\s,.!]+(?:no|cancel|stop|it|that|thanks|this|please))*[\s.!]*$", re.I)
 SKILL_P = 0.70          # Clef yes/no needed to run a taught skill whose trigger wasn't said verbatim
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 
@@ -139,6 +145,33 @@ class AgentFailure(Exception):
     """Stop the task with a message for the notch."""
 
 
+_PLAIN_WORDS = {"the", "and", "for", "you", "your", "my", "me", "can", "could", "please", "what", "what's", "whats",
+                "this", "that", "with", "from", "into", "onto", "about", "check", "open", "show", "tell", "get",
+                "make", "do", "is", "are", "it", "its", "on", "in", "to", "of", "a", "an", "today", "now", "just"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) >= 3 and w not in _PLAIN_WORDS}
+
+
+async def _pid_of(bundle_id: str) -> int | None:
+    """The running app's pid from Launch Services (`lsappinfo`), which needs no Automation permission."""
+    p = await asyncio.create_subprocess_exec("lsappinfo", "info", "-only", "pid", "-app", bundle_id,
+                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    out, _ = await p.communicate()
+    m = re.search(rb"=\s*(\d+)", out or b"")
+    return int(m.group(1)) if m else None
+
+
+def _shares_a_word(task: str, wf: workflows.Workflow) -> bool:
+    """A taught skill is only considered when the request names something from it (its app, a noun in
+    its name, description or triggers); "mail" matches "email", "orders" matches "order"."""
+    said = _words(task)
+    own = _words(" ".join([wf.name, wf.description or "", *wf.triggers, (wf.app or "").rsplit(".", 1)[-1]]))
+    return any(a == b or (len(a) >= 4 and (a in b or b in a)) or a[:5] == b[:5] and len(a) >= 5 and len(b) >= 5
+               for a in said for b in own)
+
+
 class AgentLoop:
     def __init__(self, session: Any, decider: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
                  decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
@@ -159,7 +192,7 @@ class AgentLoop:
         self.t = Timings()
         self.conversation = conversation or Conversation()
         self.answerer = answerer or Answerer()   # spoken questions: screen, live lookup or Gemma
-        self.eyes = eyes                          # models.eyes.GemmaEyes: answers questions about the screen
+        self.eyes = eyes                          # models.providers.RemoteEyes (None until picked): questions about the screen
         self.context_app: str | None = None      # set by "open X and …": the rest is about X
         self.routed: tuple[str, str | None, str | None] = ("", None, None)
         self.spoken = False                       # the summary is an answer to read aloud
@@ -211,11 +244,15 @@ class AgentLoop:
                     raise AgentFailure("That took too long, so I stopped")
                 finally:
                     self._budget = None
-            ok = True
+            ok = not _SAYS_FAILED.match(summary or "")       # "I couldn't find K" is not a success
         except asyncio.CancelledError:
             summary = "Stopped"
         except (AgentFailure, ActorFailure) as e:
             summary = str(e)
+        except osa.OsaError as e:                            # an app refused an Apple Event
+            summary = ("Allow Autm to control that app in Privacy & Security › Automation" if e.not_allowed
+                       else f"That didn't work: {str(e)[:80]}")
+            log.warning("osascript failed: %s", e)
         except ControlError as e:
             summary = FRIENDLY.get(e.code, e.message)
             if "Screen Recording" in (e.message or ""):          # not the Accessibility message
@@ -258,6 +295,8 @@ class AgentLoop:
                 return "answer", {}
         if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
             return "autopilot", {"goal": autopilot.wants(self.task)}
+        if m := rules.quit_browser(self.task, self.apps):   # "close my browser" quits it, not one tab
+            return m.skill, m.args
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
             return "chain", {"parts": parts}
         self._prefetch = prefetch
@@ -279,7 +318,7 @@ class AgentLoop:
         if pick := self._usable(await self._adapter_for(prefetch)):   # the app's own scripting beats clicking
             return "tool", self._tool_args(pick)
         tools = [t for t in DECIDER_TOOLS if t.name not in self.advice.avoid_tools]
-        if pick := await tool_select.by_decider(self.decider, self.task, tools, gemma=self.gemma):   # said differently
+        if pick := self._usable(await tool_select.by_decider(self.decider, self.task, tools, gemma=self.gemma)):
             return "tool", self._tool_args(pick)
         if wf := await self._taught_skill_for():             # said differently than the trigger
             return "workflow", {"workflow": wf, "params": {}}
@@ -287,8 +326,8 @@ class AgentLoop:
             return "answer", {}                                     # "how big is my downloads folder" still can
         if h := rules.hint(self.task):                        # strong keywords
             return h, {}
-        if not self.decider.ready.is_set():
-            await self._progress("Getting ready…")
+        if not self.decider.ready.is_set():                 # no API model: only the rules above understand
+            return "no_model", {}
         d = await self.decider.route(self.task)                  # yes/no per skill, one call
         log.info("decider route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
         self.trace["decider_route"] = {"choice": d.choice, "confidence": round(d.confidence, 3)}
@@ -311,7 +350,12 @@ class AgentLoop:
         return a
 
     def _usable(self, pick: tool_select.Pick | None) -> tool_select.Pick | None:
-        """A tool that failed for this request before (memory's reflection) isn't picked again."""
+        """A tool that failed for this request before (memory's reflection) isn't picked again, and after
+        "open Discord and …" a tool for another app (WhatsApp's message) isn't used for the rest."""
+        if pick is not None and self.context_app and (a := pick.tool.app) is not None and a.bundle_ids \
+                and self.context_app.lower() not in {b.lower() for b in a.bundle_ids}:
+            log.info("not %s: the request is about %s", pick.tool.name, self.context_app)
+            return None
         if pick is not None and pick.tool.name in self.advice.avoid_tools:
             log.info("memory: not %s again for %r", pick.tool.name, self.task)
             self.trace.setdefault("avoided", []).append(pick.tool.name)
@@ -591,6 +635,9 @@ class AgentLoop:
     async def _taught_skill_for(self) -> workflows.Workflow | None:
         skills = self.skills.all()
         if not skills or not self.decider.ready.is_set() or not hasattr(self.decider, "yes_no"):
+            return None
+        skills = [wf for wf in skills if _shares_a_word(self.task, wf)]   # Swiggy never runs on a Discord sentence
+        if not skills:
             return None
         probs = await self.decider.yes_no({"request": self.task}, [
             prompts.decider_runs_skill(wf.name, wf.description) for wf in skills])
@@ -884,6 +931,11 @@ class AgentLoop:
         return await workflows.run(wf, dict(args.get("params") or {}), self.actor(), self.task,
                                    control=self.control, ask=self._ask)
 
+    async def _do_no_model(self, _args: dict, _prefetch) -> str:
+        if getattr(self.decider, "label", None) == "clef":
+            raise AgentFailure("Clef is still loading, so I only know exact commands. Try again in a moment")
+        raise AgentFailure("I didn't understand that. Turn Clef on, or add an API key in Settings › Models")
+
     async def _do_ask_user(self, _args: dict, _prefetch) -> str:
         raise AgentFailure("I'm not sure what you mean. Try saying it another way")
 
@@ -924,9 +976,10 @@ class AgentLoop:
             # unsaved work: leave those to you.
             if bid.lower() not in web_tools.BROWSERS:
                 raise AgentFailure(f"{name} asked to confirm quitting, so I left it open")
-            pid = await osa.run('tell application "System Events" to get unix id of first process '
-                                f"whose bundle identifier is {osa.quote(bid)}")
-            os.kill(int(pid), signal.SIGTERM)
+            pid = await _pid_of(bid)                         # no System Events: that needs another permission
+            if pid is None:
+                raise AgentFailure(f"{name} asked to confirm quitting, so I left it open")
+            os.kill(pid, signal.SIGTERM)
         return f"Closed {name}"
 
     async def _do_hide_app(self, args: dict, prefetch) -> str:
@@ -1146,6 +1199,9 @@ class AgentLoop:
             return ""
         answer = reply.text.strip() if isinstance(reply, AskResult) else ""
         self.trace["asks"].append({"q": question, "a": answer})
+        if _CANCEL_ANSWER.match(answer) and answer.lower() not in {x.lower() for x in suggestions or []}:
+            log.info("ask %r answered %r: cancelled", question, answer)
+            return ""                                  # "no cancel" isn't the dish to order
         return answer
 
     async def _confirm(self, prompt: str, detail: str | None, risk: ConfirmRisk) -> bool:

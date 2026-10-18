@@ -5,6 +5,9 @@ function. Heard is the text plus a confidence in 0...1 when the engine gives one
 to Apple's live transcript when it's below your floor, or on an error). Adding an engine = one adapter.
 
 On this Mac (models downloaded on first use, kept loaded while you use them):
+  local      picks one of the two below for your language (Settings › Dictation › Language): Parakeet
+             for English and the European languages it knows, Whisper for Indian English, Hindi,
+             Hinglish and the other Indian languages (Parakeet has none of them)
   parakeet   NVIDIA Parakeet TDT 0.6B v3 (mlx-audio): ~50 ms per utterance warm, 25 languages
   whisper    Whisper large-v3 turbo (mlx-audio): most languages; your Dictionary terms go in as its prompt
   whistle    Cactus Whistle (the cactus-needle package's speech model): 16 kHz mono WAV, <= 30 s per
@@ -38,7 +41,7 @@ os.environ.setdefault("NEEDLE_TELEMETRY", "0")      # the speech package's usage
 os.environ.setdefault("DO_NOT_TRACK", "1")
 
 LOCAL = {"parakeet": "mlx-community/parakeet-tdt-0.6b-v3", "whisper": "mlx-community/whisper-large-v3-turbo-asr-fp16"}
-ON_DEVICE = set(LOCAL) | {"whistle"}
+ON_DEVICE = set(LOCAL) | {"whistle", "local"}
 _models = IdleCache()
 
 
@@ -72,16 +75,71 @@ def _local(kind: str, model: str | None):
     return _models.get(repo, load)
 
 
-def _local_sync(path: str, kind: str, model: str | None, terms: list[str], language: str | None) -> str:
+# Languages Parakeet v3 transcribes (its 25 European ones); anything else goes to Whisper
+PARAKEET_LANGS = {"en", "de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "sv", "da", "fi", "no", "cs", "sk",
+                  "sl", "hr", "bg", "ro", "hu", "el", "et", "lv", "lt", "mt"}
+# Whisper's prompt sets the spelling and the script it writes in: a sentence in the style you speak
+STYLE = {
+    "en-IN": "Okay, so I'll send the report to Priya by Friday, and then we'll book the cab to Bengaluru. "
+             "Can you check Swiggy, Zomato and my UPI payments?",
+    "hinglish": "Haan, main kal office aa raha hoon. Meeting ke baad call kar dena, theek hai? "
+                "Mujhe report bhejni hai, so please check kar lo.",
+    "hi": "हाँ, मैं कल ऑफिस आ रहा हूँ। मीटिंग के बाद कॉल कर देना, ठीक है?",
+}
+
+
+def route(language: str | None) -> tuple[str, str | None]:
+    """(engine, Whisper language) for the `local` engine and a language setting."""
+    lang = (language or "auto").lower()
+    if lang in ("auto", ""):
+        return "parakeet", None
+    if lang == "en-in":
+        return "whisper", "en"
+    if lang == "hinglish":
+        return "whisper", None                     # detects Hindi or English per pass; the prompt keeps Roman script
+    base = lang.split("-")[0]
+    return ("parakeet", None) if base in PARAKEET_LANGS else ("whisper", base)
+
+
+def _whisper_prompt(language: str | None, terms: list[str]) -> str | None:
+    lang = (language or "").lower()
+    style = STYLE.get("en-IN" if lang == "en-in" else lang if lang == "hinglish" else lang.split("-")[0], "")
+    words = ", ".join(terms[:40])
+    return " ".join(x for x in (style, words) if x) or None
+
+
+def _confidence(r: Any) -> float | None:
+    """exp(mean log-probability) over Whisper's segments, weighted by length; None without them."""
+    import math
+    segs = [s for s in (getattr(r, "segments", None) or []) if isinstance(s, dict) and "avg_logprob" in s]
+    if not segs:
+        return None
+    weight = [max(1, len(str(s.get("text", "")))) for s in segs]
+    lp = sum(s["avg_logprob"] * w for s, w in zip(segs, weight)) / sum(weight)
+    speech = 1 - max(float(s.get("no_speech_prob", 0) or 0) for s in segs)
+    return round(max(0.0, min(1.0, math.exp(lp) * speech)), 4)
+
+
+def _local_sync(path: str, kind: str, model: str | None, terms: list[str], language: str | None) -> Heard:
+    whisper_lang = language
+    if kind == "local":
+        kind, whisper_lang = route(language)
+        model = None
     m = _local(kind, model)
     kw: dict[str, Any] = {}
     if kind == "whisper":
-        if terms:
-            kw["initial_prompt"] = ", ".join(terms[:40])
-        if language:
-            kw["language"] = language
+        if prompt := _whisper_prompt(language, terms):
+            kw["initial_prompt"] = prompt
+        if whisper_lang and whisper_lang not in ("auto", "hinglish"):
+            kw["language"] = whisper_lang.split("-")[0]
+        kw["condition_on_previous_text"] = False     # long dictation: a bad pass doesn't spill into the next
     r = m.generate(path, **kw)
-    return (getattr(r, "text", "") or "").strip()
+    text = (getattr(r, "text", "") or "").strip()
+    if (language or "").lower() == "hinglish":
+        from .roman import romanize
+        text = romanize(text)                          # any Devanagari that slipped through, in Roman letters
+    log.info("%s heard %d chars (%s)", kind, len(text), language or "auto")
+    return Heard(text, _confidence(r) if kind == "whisper" else None)
 
 
 async def transcribe(path: str, p: Provider, terms: list[str], language: str | None = None, worker: Any = None,
@@ -99,11 +157,22 @@ async def transcribe(path: str, p: Provider, terms: list[str], language: str | N
                 pass
 
 
+@engine("local")
 @engine("parakeet")
 @engine("whisper")
 async def _mlx_audio(path: str, p: Provider, terms: list[str], language: str | None, worker: Any) -> Heard:
     run = worker.run if worker is not None else asyncio.to_thread
-    return Heard(await run(_local_sync, path, p.kind, p.model, terms, language))
+    return await run(_local_sync, path, p.kind, p.model, terms, language)
+
+
+def prewarm(kind: str, language: str | None, worker: Any = None) -> None:
+    """Load the engine you'll need while you're still talking (the first pass otherwise waits for it)."""
+    if kind == "local":
+        kind, _ = route(language)
+    if kind not in LOCAL:
+        return
+    run = worker.run if worker is not None else asyncio.to_thread
+    asyncio.ensure_future(run(_local, kind, None))
 
 
 WHISTLE_PASS_S = 30
@@ -225,7 +294,9 @@ async def test(p: Provider) -> tuple[bool, str, list[str], float]:
         w.setframerate(16000)
         w.writeframes(b"\x00\x00" * 16000)
     try:
-        await transcribe(f.name, p, [], None)
+        await transcribe(f.name, p, [], None, keep=p.kind == "local")
+        if p.kind == "local":                                # both engines it picks from: downloads Whisper too
+            await transcribe(f.name, p, [], "en-IN")
     except Exception as e:
         msg = str(e)
         hint = "check the API key" if "401" in msg or "403" in msg else msg[:120]

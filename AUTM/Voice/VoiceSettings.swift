@@ -91,6 +91,14 @@ final class VoiceSettings {
         }
     }
 
+    /// The language you speak: picks Parakeet or Whisper, and how Whisper writes it.
+    var language: SpeechLanguage {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: Self.languageKey)
+            HearingChoice.set(language)
+        }
+    }
+
     /// Use Apple's live transcript when the engine fails or is unsure (below `fallbackFloor`).
     var fallbackToApple: Bool {
         didSet { UserDefaults.standard.set(fallbackToApple, forKey: Self.fallbackKey) }
@@ -111,7 +119,7 @@ final class VoiceSettings {
 
     private static let wakeKey = "AUTMWakeWord"
     private static let duckKey = "AUTMDuckAudio"
-    private static let hearingKey = "voice.hearing"
+    private static let hearingKey = "voice.hearing", languageKey = "voice.language"
     private static let fallbackKey = "voice.fallbackToApple", floorKey = "voice.fallbackFloor", wakeEngineKey = "voice.wakeEngine"
     private static let talkKey = "voice.talkBack", styleKey = "voice.style", voiceKey = "voice.id", speedKey = "voice.speed"
 
@@ -125,11 +133,13 @@ final class VoiceSettings {
         style = Style(rawValue: d.string(forKey: Self.styleKey) ?? "") ?? .warm
         voiceID = d.string(forKey: Self.voiceKey)
         speed = d.object(forKey: Self.speedKey) as? Double ?? 1
-        hearing = SpeechEngine(rawValue: d.string(forKey: Self.hearingKey) ?? "") ?? .appleSpeech
+        hearing = SpeechEngine(rawValue: d.string(forKey: Self.hearingKey) ?? "") ?? .local
+        language = SpeechLanguage(rawValue: d.string(forKey: Self.languageKey) ?? "") ?? .auto
         fallbackToApple = d.object(forKey: Self.fallbackKey) as? Bool ?? true
         fallbackFloor = d.object(forKey: Self.floorKey) as? Double ?? 0.6
         let wake = WakeEngine(rawValue: d.string(forKey: Self.wakeEngineKey) ?? "") ?? .apple
         wakeEngine = WakeEngine.whistleReady ? wake : .apple
         HearingChoice.set(hearing)
+        HearingChoice.set(language)
     }
 }

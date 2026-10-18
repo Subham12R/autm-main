@@ -277,13 +277,8 @@ async def run(engines: list[str], terms: list[str]) -> dict:
 
 
 async def _decider():
-    from ..models.base import ModelWorker
-    from ..models.clef import ClefDecider
-    from ..models.embedder import Embedder
-    w = ModelWorker()
-    decider = ClefDecider(w, Embedder(w))
-    await decider.load()
-    return decider
+    from ..models.cloud import from_env
+    return from_env()[0]
 
 
 def _pct(vals) -> float | None:

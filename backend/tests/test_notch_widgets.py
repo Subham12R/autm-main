@@ -281,7 +281,7 @@ class ChatGemma:
         self.prompts = []
 
     async def generate(self, skill, user, max_tokens=160):
-        from autm.models.gemma import Generation
+        from autm.models.writer import Generation
         self.prompts.append((skill, user))
         return Generation("Paris is the capital of France.", 0, 8, 0)
 

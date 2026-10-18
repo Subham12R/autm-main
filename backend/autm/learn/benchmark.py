@@ -285,17 +285,11 @@ async def bench_e2e(decider, gemma) -> dict:
 
 
 async def run(skip_gemma: bool, seed: int) -> dict:
-    from ..models.base import ModelWorker
-    from ..models.clef import MODEL_ID, ClefDecider
-    from ..models.embedder import Embedder
-    from ..models.gemma import GemmaWriter
+    from ..models.cloud import from_env
 
-    w = ModelWorker()
-    decider = ClefDecider(w, Embedder(w))
-    await decider.load()
-    gemma = None if skip_gemma else GemmaWriter(w)
-    if gemma:
-        await gemma.ensure_loaded()
+    decider, writer = from_env()
+    MODEL_ID = decider.label
+    gemma = None if skip_gemma else writer
     from ..tools import registry
     out = {"model": MODEL_ID, "tools": len(registry.TOOLS), "when": time.strftime("%Y-%m-%d %H:%M"),
            "rules": bench_rules(random.Random(seed)), "decider": await bench_decider(decider, random.Random(seed)),

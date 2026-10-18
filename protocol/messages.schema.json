@@ -1159,7 +1159,10 @@
         "wipe_memory",
         "forget_memory",
         "set_memory",
-        "set_live_answers"
+        "set_live_answers",
+        "set_clef",
+        "connect_app",
+        "disconnect_app"
       ]
     },
     "SettingsAction": {
@@ -1174,7 +1177,7 @@
         },
         "name": {
           "type": "string",
-          "description": "delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp"
+          "description": "delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp; connect_app / disconnect_app: the app (gmail, outlook, slack)"
         },
         "value": {
           "type": "boolean",
@@ -1303,6 +1306,17 @@
         "live_answers": {
           "type": "boolean",
           "description": "spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only"
+        },
+        "clef_on": {
+          "type": "boolean",
+          "description": "Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides"
+        },
+        "connectors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectorInfo"
+          },
+          "description": "Apps Autm can reach for you, and whether each is connected"
         }
       }
     },
@@ -1332,6 +1346,7 @@
         "gemini",
         "deepgram",
         "cartesia",
+        "xai",
         "apple",
         "parakeet",
         "whisper",
@@ -1390,6 +1405,10 @@
             "type": "string"
           },
           "description": "Dictionary terms, so writing spells them right"
+        },
+        "composio_key": {
+          "type": "string",
+          "description": "Composio API key (Settings › Connectors): Gmail, Outlook and Slack. Held in memory, never logged or saved"
         }
       }
     },
@@ -1706,6 +1725,32 @@
         },
         "tool": {
           "type": "string"
+        }
+      }
+    },
+    "ConnectorInfo": {
+      "type": "object",
+      "description": "One app in Settings › Connectors.",
+      "required": [
+        "slug",
+        "name",
+        "status"
+      ],
+      "properties": {
+        "slug": {
+          "type": "string",
+          "description": "gmail | outlook | slack | apple_mail | discord"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "description": "connected | connecting | off | needs_key | on_mac | on_screen"
+        },
+        "detail": {
+          "type": "string",
+          "description": "What it does, or why it's off"
         }
       }
     }

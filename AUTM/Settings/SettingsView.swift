@@ -24,7 +24,7 @@ struct SettingsView: View {
         case general, appearance
         case nowPlaying, calendar, weather, notifications  // live activities
         case notch, shelf, sound, usage                    // the notch
-        case voice, dictation, dictionary, snippets, skills, store, shortcuts, models   // assistant
+        case voice, dictation, dictionary, snippets, connectors, skills, store, shortcuts, models   // assistant
         case privacy, about                                // system
         var id: String { rawValue }
 
@@ -34,7 +34,7 @@ struct SettingsView: View {
             case .general, .appearance: nil
             case .nowPlaying, .calendar, .weather, .notifications: "Live Activities"
             case .notch, .shelf, .sound, .usage: "Notch"
-            case .voice, .dictation, .dictionary, .snippets, .skills, .store, .shortcuts, .models: "Assistant"
+            case .voice, .dictation, .dictionary, .snippets, .connectors, .skills, .store, .shortcuts, .models: "Assistant"
             case .privacy, .about: "System"
             }
         }
@@ -56,6 +56,7 @@ struct SettingsView: View {
             case .snippets: "Snippets"
             case .dictation: "Dictation"
             case .models: "Models"
+            case .connectors: "Connectors"
             case .skills: "Skills & Autopilot"
             case .store: "Skill Store"
             case .privacy: "Privacy"
@@ -80,7 +81,8 @@ struct SettingsView: View {
             case .dictionary: "Words Autm should hear right"
             case .snippets: "Short triggers that expand into longer text"
             case .dictation: "Speak, and it types where your cursor is"
-            case .models: "Reflex decides on this Mac; pick what writes and sees"
+            case .models: "Clef decides on this Mac; pick what writes and sees"
+            case .connectors: "Gmail, Outlook, Slack and Apple Mail"
             case .skills: "What you taught Autm, and how it does long tasks on screen"
             case .store: "Ready-made workflows: rides, shopping, food, routines"
             case .privacy: "What Autm keeps, and how to make it forget"
@@ -106,6 +108,7 @@ struct SettingsView: View {
             case .snippets: "text.badge.plus"
             case .dictation: "mic.badge.plus"
             case .models: "cpu.fill"
+            case .connectors: "link"
             case .skills: "graduationcap.fill"
             case .store: "storefront.fill"
             case .privacy: "hand.raised.fill"
@@ -131,6 +134,7 @@ struct SettingsView: View {
             case .snippets: Color(red: 0.20, green: 0.66, blue: 0.62)
             case .dictation: Color(red: 0.93, green: 0.36, blue: 0.36)
             case .models: Color(red: 0.36, green: 0.42, blue: 0.95)
+            case .connectors: Color(red: 0.12, green: 0.62, blue: 0.55)
             case .skills: Color(red: 0.96, green: 0.58, blue: 0.16)
             case .store: Color(red: 0.36, green: 0.40, blue: 0.98)
             case .privacy: Color(red: 0.16, green: 0.62, blue: 0.95)
@@ -254,7 +258,7 @@ private struct Sidebar: View {
                                  startPoint: .top, endPoint: .bottom))   // fades out where it scrolls under the footer
 
             Spacer(minLength: 6)
-            Text("Everything runs on this Mac")
+            Text("Decisions, dictation and approvals stay on this Mac")
                 .font(.system(size: 11, weight: .medium))
                 .tracking(-0.05)
                 .foregroundStyle(Glass.faint)
@@ -277,7 +281,8 @@ private struct Sidebar: View {
 
     private var status: String {
         if voice.paused { return "Listening paused" }
-        guard let clef = model.info?.models.first(where: { $0.name == "Clef" }) else { return "Starting…" }
+        guard let info = model.info else { return "Starting…" }
+        guard info.clefOn ?? true, let clef = info.models.first(where: { $0.name == "Clef" }) else { return "Ready" }
         return clef.loaded ? "Ready" : "Getting ready…"
     }
 }
@@ -337,8 +342,9 @@ private struct Detail: View {
                     case .dictionary: DictionaryPage(voice: voice)
                     case .snippets: SnippetsPage()
                     case .notifications: NotificationsPage()
-                    case .dictation: DictationPage()
+                    case .dictation: DictationPage(voice: voice)
                     case .models: ModelsPage(model: model)
+                    case .connectors: ConnectorsPage(model: model)
                     case .skills: SkillsPage(model: model)
                     case .store: SkillStorePage(model: model)
                     case .privacy: PrivacyPage(model: model)
@@ -682,43 +688,45 @@ private struct ModelsPage: View {
 
     var body: some View {
         ProviderSection(title: "Writing & chat",
-                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. A cloud model gets your request and recent chat; if it can't be reached, Gemma on this Mac answers.",
+                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. It gets your request and recent chat. Nothing writes on this Mac, so if it can't be reached Autm says so.",
                         area: "writer", choice: $choices.writer, model: model)
         ProviderSection(title: "Seeing the screen",
                         footer: "Understands a screenshot of the window in front when you ask about it. A cloud model gets that screenshot and its text.",
                         area: "eyes", choice: $choices.eyes, model: model)
-        GlassSection(title: "On this Mac", footer: "Reflex always runs here: it decides which tool or button, and every approval stays on this Mac.") {
-            if let models = model.info?.models {
-                ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
-                    let always = ModelName.alwaysLoaded.contains(m.name)
+            .alert("Remove the old models?", isPresented: $confirmRemove) {
+                Button("Remove", role: .destructive) { model.perform(.removeGemma) }
+                Button("Cancel", role: .cancel) {}
+            }
+        GlassSection(title: "On this Mac", footer: "Clef decides which tool, button or step, right here (about 7 GB in memory). Off: the Writing model decides instead, which needs an API key. Applies after a restart.") {
+            let clef = model.info?.models.first { $0.name == "Clef" }
+            GlassRow(title: ModelName.display("Clef"), detail: ModelName.detail("Clef"), symbol: ModelName.symbol("Clef")) {
+                HStack(spacing: 8) {
+                    if let clef {
+                        StatusChip(text: clef.loaded ? "In memory" : clef.sizeBytes > 0 ? "Loading…" : "Downloading…",
+                                   color: clef.loaded ? Glass.accent : .orange, dot: true)
+                    }
+                    Toggle("", isOn: Binding(get: { model.info?.clefOn ?? true }, set: { model.perform(.setClef, value: $0) }))
+                        .toggleStyle(GlassToggleStyle())
+                }
+            }
+        }
+        // earlier versions also downloaded Recall and Mind to this Mac; nothing loads them now
+        let old = (model.info?.models ?? []).filter { $0.name != "Clef" }
+        if !old.isEmpty {
+            GlassSection(title: "Old downloads", footer: "Nothing loads these any more. Removing them frees the space.") {
+                ForEach(Array(old.enumerated()), id: \.element.repo) { i, m in
                     if i > 0 { RowDivider() }
-                    GlassRow(title: ModelName.display(m.name), detail: ModelName.detail(m.name), symbol: ModelName.symbol(m.name)) {
-                        HStack(spacing: 8) {
-                            RowValue(text: m.sizeBytes > 0
-                                     ? ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file)
-                                     : "Not downloaded")
-                            // Clef and the encoder are always meant to be loaded, so "not loaded" means still starting
-                            StatusChip(text: m.loaded ? "In memory" : always ? "Loading…" : "Idle",
-                                       color: m.loaded ? Glass.accent : always ? .orange : Glass.faint,
-                                       dot: true)
-                        }
+                    GlassRow(title: ModelName.display(m.name), detail: "Not used", symbol: ModelName.symbol(m.name)) {
+                        RowValue(text: ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file))
                     }
                 }
-            } else {
-                GlassRow(title: "Checking models…") { ProgressView().controlSize(.small) }
+                RowDivider()
+                GlassRow(title: "Remove all of them", detail: "Frees disk space; nothing is downloaded again") {
+                    Button("Remove…") { confirmRemove = true }
+                        .buttonStyle(.rich(.rose, size: .small))
+                        .disabled(model.busy)
+                }
             }
-        }
-
-        GlassSection(title: "Storage") {
-            GlassRow(title: "Remove Mind’s download", detail: "Frees disk space. It downloads again when needed") {
-                Button("Remove…") { confirmRemove = true }
-                    .buttonStyle(.rich(.rose, size: .small))
-                    .disabled((model.info?.models.first { $0.name == "Gemma" }?.sizeBytes ?? 0) == 0 || model.busy)
-            }
-        }
-        .alert("Remove Mind’s download?", isPresented: $confirmRemove) {
-            Button("Remove", role: .destructive) { model.perform(.removeGemma) }
-            Button("Cancel", role: .cancel) {}
         }
     }
 }
@@ -878,7 +886,7 @@ private struct AboutPage: View {
                 StatusChip(text: "Version \(SettingsModel.version)", color: Glass.text)
                 StatusChip(text: "Build \(SettingsModel.shortSHA)", color: Glass.text)
             }
-            Text("An on-device agent in your notch.\nSpeech, Reflex and Mind all run on this Mac.")
+            Text("An agent in your notch.\nClef decides and dictation runs on this Mac; the model you pick writes.")
                 .font(.system(size: 12.5))
                 .tracking(-0.1)
                 .foregroundStyle(Glass.muted)
@@ -942,7 +950,7 @@ enum ModelName {
 
     static func detail(_ name: String) -> String {
         switch name {
-        case "Clef": "Decides and acts: which tool, what to click. Always loaded"
+        case "Clef": "Decides and acts: which tool, what to click"
         case "Encoder": "Finds the tools and past tasks closest to a request. Always loaded"
         default: "Writes, answers and reads your screen. Loads when needed"
         }

@@ -12,7 +12,7 @@ import re
 from ..agent.apps import ADAPTERS
 from ..agent.apps.base import AppAdapter, Intent
 from ..agent.apps.notch import NOTCH, POLICY
-from .domains import agent, content, google, mac, media, more, organize, page, prompter, terminal, web
+from .domains import agent, connect, content, google, mac, media, more, organize, page, prompter, terminal, web
 from .domains import browser as browser_tools
 from .spec import Param, Tool
 
@@ -103,7 +103,7 @@ def _wrap(a: AppAdapter, i: Intent) -> Tool:
 
 
 WRAPPED: list[Tool] = [_wrap(a, i) for a in [*ADAPTERS] for i in a.intents]
-NEW: list[Tool] = [*browser_tools.TOOLS, *media.TOOLS, *mac.TOOLS, *organize.TOOLS, *content.TOOLS, *more.TOOLS, *web.TOOLS, *google.TOOLS, *page.TOOLS, *prompter.TOOLS, *agent.TOOLS, *terminal.TOOLS]
+NEW: list[Tool] = [*browser_tools.TOOLS, *media.TOOLS, *mac.TOOLS, *organize.TOOLS, *content.TOOLS, *more.TOOLS, *web.TOOLS, *google.TOOLS, *page.TOOLS, *prompter.TOOLS, *agent.TOOLS, *terminal.TOOLS, *connect.TOOLS]
 TOOLS: list[Tool] = WRAPPED + NEW
 BY_NAME: dict[str, Tool] = {t.name: t for t in TOOLS}
 BY_FN: dict[str, Tool] = {t.fn: t for t in TOOLS}

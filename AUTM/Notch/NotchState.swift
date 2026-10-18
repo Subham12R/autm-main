@@ -19,6 +19,7 @@ final class NotchState {
     var promptSize: CGSize {
         var h = Theme.confirmSize.height
         if let c = pendingConfirm, c.prompt.count > 38 { h += 24 }
+        if let c = pendingConfirm, c.previewLines > 0 { h += CGFloat(c.previewLines) * 18 + 30 }
         if let a = pendingAsk {
             if a.question.count > 40 { h += 20 }
             let chips = Array(a.suggestions.prefix(AskView.maxSuggestions)) + ["Cancel"]

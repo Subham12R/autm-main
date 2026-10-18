@@ -5,19 +5,25 @@ import SwiftUI
 final class OnboardingWindow: NSObject, NSWindowDelegate {
     private let center: PermissionCenter
     private let voice: VoiceSettings
+    private let settings: SettingsModel
     private var window: NSWindow?
     private var onFinish: (() -> Void)?
 
-    init(center: PermissionCenter, voice: VoiceSettings) {
+    init(center: PermissionCenter, voice: VoiceSettings, settings: SettingsModel) {
         self.center = center
         self.voice = voice
+        self.settings = settings
     }
+
+    /// Bumped when onboarding gains steps worth seeing once, even if every permission is granted.
+    static let version = 2
+    static var seenCurrent: Bool { UserDefaults.standard.integer(forKey: "AUTMOnboardingVersion") >= version }
 
     /// `onFinish` runs once when the window closes (Done, Later, or the close button).
     func show(onFinish: (() -> Void)? = nil) {
         self.onFinish = onFinish
         if window == nil {
-            let view = OnboardingView(center: center, voice: voice,
+            let view = OnboardingView(center: center, voice: voice, settings: settings,
                                       onDone: { [weak self] in self?.close() },
                                       onRelaunch: { Self.relaunch() })
             let w = NSWindow(contentRect: .zero,
@@ -52,6 +58,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        UserDefaults.standard.set(Self.version, forKey: "AUTMOnboardingVersion")
         let finish = onFinish
         onFinish = nil
         finish?()

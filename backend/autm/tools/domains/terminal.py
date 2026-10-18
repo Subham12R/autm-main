@@ -55,6 +55,9 @@ async def open_pane(ctx: Ctx) -> str:
     p = await m.open(session, split=split if had else None)
     _current[session] = p.id
     where = f"a new pane {split} in “{session}”" if had and split else f"terminal session “{session}”"
+    if m.persistent and not await m.watched(session):      # it used to open in a session nobody could see
+        await attach(session)
+        return f"Opened {where} in a terminal window"
     return f"Opened {where}" + ("" if m.persistent else " (built in: it ends when Autm quits)")
 
 

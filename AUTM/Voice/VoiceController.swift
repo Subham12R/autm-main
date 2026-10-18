@@ -36,7 +36,8 @@ final class VoiceController {
     /// Engines that transcribe the whole utterance (Parakeet, Whisper, cloud) get it recorded here.
     private var recorder: UtteranceRecorder?
     /// Send a recorded utterance to the backend's engine; nil if the backend didn't answer.
-    var transcribe: ((URL, SpeechEngine) async -> Heard?)?
+    /// (recording, engine, extra terms: the names on screen while dictating) -> what it heard.
+    var transcribe: ((URL, SpeechEngine, [String]) async -> Heard?)?
     private var ready = false
     private var starting: Task<Bool, Never>?
     private var limit: Task<Void, Never>?
@@ -178,7 +179,12 @@ final class VoiceController {
             if let rec = recorder, let url = rec.finish(), started, !tooShort, let transcribe {
                 // your engine's text replaces Apple's live preview, unless it failed or was unsure and
                 // falling back is on (Settings › Voice › Hearing)
-                let heard = await transcribe(url, settings.hearing)
+                // dictating with the screen on: names in the thread you're answering help the engine spell them
+                var onScreen: [String] = []
+                if dictating, DictationSettings.shared.screenAware, let read = screenRead, let ctx = await read.value {
+                    onScreen = ctx.names
+                }
+                let heard = await transcribe(url, settings.hearing, onScreen)
                 let pick = Heard.choose(heard, apple: text, fallback: settings.fallbackToApple, floor: settings.fallbackFloor)
                 FileLog.write("voice", "\(settings.hearing.rawValue) -> \(pick.used) conf=\(heard?.confidence.map { String(format: "%.2f", $0) } ?? "-") (\(pick.text.count) chars)")
                 text = pick.text

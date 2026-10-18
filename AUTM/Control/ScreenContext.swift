@@ -18,6 +18,24 @@ nonisolated struct ScreenContext: Sendable {
     /// Visible text, top to bottom, trimmed to a budget.
     var text = ""
 
+    /// Names and terms on screen (people in the thread, product names), for the speech engine's
+    /// vocabulary: capitalised words that aren't just starting a sentence, most frequent first.
+    var names: [String] {
+        let common: Set<String> = ["The", "This", "That", "And", "But", "For", "You", "Your", "Hi", "Hey", "Thanks", "Yes",
+                                   "Today", "Yesterday", "Tomorrow", "Reply", "Forward", "Send", "Inbox", "Monday", "Tuesday",
+                                   "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        var counts: [String: Int] = [:]
+        var afterStop = true                                  // the first word of a sentence is capitalised anyway
+        for token in text.split(whereSeparator: \.isWhitespace) {
+            let word = token.trimmingCharacters(in: .punctuationCharacters)
+            defer { afterStop = token.last.map { ".!?:\n".contains($0) } ?? false }
+            guard !afterStop, word.count >= 3, word.first?.isUppercase == true, !common.contains(word),
+                  word.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "'" || $0 == "-" }) else { continue }
+            counts[word, default: 0] += 1
+        }
+        return counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(30).map(\.key)
+    }
+
     /// Thin when the tree gave us little to go on (web views that hide their text, canvases).
     var isThin: Bool { text.count < 120 }
 

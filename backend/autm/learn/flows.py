@@ -276,17 +276,12 @@ def _check(f: Flow, trace: dict) -> tuple[bool, str]:
 async def bench() -> dict:
     from ..actor.log import data_dir
     from ..agent import osa
-    from ..models.base import ModelWorker
-    from ..models.gemma import GemmaWriter
-    from ..models.clef import MODEL_ID, ClefDecider
-    from ..models.embedder import Embedder
+    from ..models.cloud import from_env
     from ..tools import registry
     from ..tools.domains import google, web
 
-    w = ModelWorker()
-    decider, gemma = ClefDecider(w, Embedder(w)), GemmaWriter(w)
-    await decider.load()
-    await gemma.ensure_loaded()
+    decider, gemma = from_env()
+    MODEL_ID = decider.label
 
     world = _World()
 
