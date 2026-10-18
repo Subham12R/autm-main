@@ -184,6 +184,27 @@ async def reply(source: str, msg: Message, body: str) -> None:
 
 # MARK: sending
 
+_NUMBERS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+            "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
+            "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20",
+            "thirty": "30", "twenty five": "25"}
+
+
+def spoken_address(said: str) -> str:
+    """"dev at the rate subham dot me" / "gdg kolkata twenty five at gmail dot com" -> an address, when
+    it was spelled out; anything else comes back as said (a name to look up)."""
+    s = " " + said.lower().strip() + " "
+    if not re.search(r" (?:at the rate|at the red|at rate|at) .+ dot ", s) and "@" not in s:
+        return said
+    s = re.sub(r" (?:at the rate(?: of)?|at the red|at rate|at) ", "@", s, count=1)
+    s = re.sub(r" dot ", ".", s)
+    s = re.sub(r" (?:underscore) ", "_", s)
+    s = re.sub(r" (?:dash|hyphen) ", "-", s)
+    for w, d in sorted(_NUMBERS.items(), key=lambda kv: -len(kv[0])):
+        s = re.sub(rf"\b{w}\b", d, s)
+    s = re.sub(r"\s+", "", s)
+    return s if EMAIL.match(s) else said
+
 async def address_of(name: str) -> str | None:
     """An email address for a name, from Contacts on this Mac."""
     if EMAIL.match(name):

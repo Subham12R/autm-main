@@ -35,9 +35,11 @@ _OPEN_ONLY = re.compile(r"^(?:open|launch|go to|switch to|show) (?:my |the )?(?:
                         r"the mail app|slack)(?: app| website| tab)?$", re.I)
 _MARK = re.compile(r"\bmark\b.*\b(?:as )?(?:read|red|reed|seen|done)\b|\bclear (?:my |the )?(?:unread|notifications)\b", re.I)
 _ARCHIVE = re.compile(r"\barchive\b|\bclean (?:up )?(?:my |the )?inbox\b|\bclear (?:out )?(?:my |the )?inbox\b", re.I)
-_REPLY = re.compile(r"\b(?:reply|respond|answer|write back|get back)\b", re.I)
-_SEND = re.compile(r"^(?:(?:can you|could you|please|now|and|then|also)\s+)*(?:send|write|draft|compose|shoot)\b"
-                   r"|^(?:(?:can you|could you|please)\s+)*e-?mail\s+\w", re.I)
+_LEAD = r"^(?:(?:okay|ok|so|hey|uh|um|can you|could you|please|now|and|then|also|just|i said you need to|i want you to)[,\s]+)*"
+_REPLY = re.compile(_LEAD + r"(?:write |send |draft )?(?:a )?(?:reply|respond|answer(?! the)|write back|get back to)\b", re.I)
+_SEND = re.compile(_LEAD + r"(?:send|write|draft|compose|shoot)\b"
+                   r"|" + _LEAD + r"e-?mail\s+\w"
+                   r"|\b(?:create|make|write|draft|compose|send|start)\s+(?:an?\s+|the\s+)?(?:new\s+|quick\s+)?(?:e-?mail|mail|draft)\b", re.I)
 _READ = re.compile(r"\b(?:check|read|show|open|tell|what|whats|what's|any|anything|do i|did i|have i|is there|are there|"
                    r"summar\w*|go through|look|find|search|latest|newest|new|unread|backlogs?|important|urgent|got)\b", re.I)
 _SLACK_READ = re.compile(r"\b(?:check|read|show|catch me up|what|whats|what's|any|latest|new)\b", re.I)
@@ -59,8 +61,8 @@ def intent(task: str, after_mail: bool = False) -> str | None:
         return "mail.mark_read"
     if _ARCHIVE.search(t):
         return "mail.archive"
-    if _REPLY.search(t):
-        return "mail.reply"
+    if _REPLY.search(t) or (after_mail and _THEM.search(t) and re.search(r"\breply\b", t, re.I)):
+        return "mail.reply"                            # "reply…" leads; a "get back to me" inside the text doesn't count
     if _SEND.search(t):
         return "gmail.draft"
     if _READ.search(t):
@@ -293,13 +295,17 @@ async def send_email(ctx: Ctx) -> str:
     who = ctx.args.get("to") or await arg(ctx, "to", "who it's for: an email address or name") or ""
     if not about or not who:
         raise WidgetFailure("Who's it for, and what should it say?")
-    to = await mail.address_of(who)
+    to = await mail.address_of(mail.spoken_address(who))
     if not to:
         to = (await ctx.ask(f"What's {who}'s email address?", None) or "").strip()
         if not mail.EMAIL.match(to):
             raise WidgetFailure(f"I need an email address for {who}")
-    subject, body = await _write_email(ctx, who, about)
-    subject = ctx.args.get("subject") or subject
+    if ctx.how == "assistant" and ctx.args.get("body"):      # the assistant already wrote it, from the chat and screen
+        body = about
+        subject = ctx.args.get("subject") or " ".join(about.split()[:6]).rstrip(",.").capitalize()
+    else:
+        subject, body = await _write_email(ctx, who, about)
+        subject = ctx.args.get("subject") or subject
     if not await ctx.confirm(f"Send this email to {who}?", f"To: {to}\nSubject: {subject}\n\n{body}"[:600]):
         raise WidgetFailure("Okay, I didn't send it")
     await ctx.progress(f"Sending with {mail.NAMES[source]}")
