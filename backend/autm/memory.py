@@ -1,7 +1,7 @@
 """Autm's long-term memory: what it did, what worked, what failed and why. Local SQLite + sqlite-vec.
 
-<data>/memory.db, embeddings from the small sentence encoder (models/embedder.py, always loaded; 384
-numbers per task). A memory.db written with vectors of another size (the old 1024-d ones) is
+<data>/memory.db, embeddings hashed from each task's words (`hashed_embed`, 256 numbers, no model
+on this Mac). A memory.db written with vectors of another size (the old encoder's 384-d ones) is
 re-embedded on first use. Kinds:
 
   outcome     a task, how it was routed, which tool ran with what, ok or not and the summary
@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from . import guard
-from .models.embedder import DIM
+DIM = 256          # hashed vectors; any other size in an old memory.db is re-embedded
 
 log = logging.getLogger("autm.memory")
 
@@ -283,8 +283,7 @@ class Memory:
 
 
 def hashed_embed(dim: int = DIM) -> Embed:
-    """A stand-in when the encoder isn't loaded (tests, first seconds after launch): hashed word and word-pair
-    counts, normalised. Close wordings land close; it's no substitute for the encoder."""
+    """Hashed word and word-pair counts, normalised: close wordings land close, with no model to load."""
     import hashlib
 
     import numpy as np
@@ -300,16 +299,4 @@ def hashed_embed(dim: int = DIM) -> Embed:
             if n:
                 out[i] /= n
         return out
-    return embed
-
-
-def encoder_embed(decider: Any, wait_s: float = 20.0) -> Embed:
-    """The sentence encoder's vectors (through the decider). One encoder for every row (mixing two kinds
-    of vectors would make distances meaningless), so while the models are still loading this waits a
-    little, then gives up: that task just isn't remembered."""
-    async def embed(texts: list[str]):
-        import numpy as np
-        await asyncio.wait_for(decider.ready.wait(), wait_s)
-        v = np.asarray(await decider.embed(texts), dtype=np.float32)
-        return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
     return embed

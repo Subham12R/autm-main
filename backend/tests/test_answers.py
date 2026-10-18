@@ -6,7 +6,7 @@ from autm.agent import answer as answers
 from autm.agent.answer import Answerer, live_need
 from autm.agent.loop import AgentLoop
 from autm.actor.log import NullLog
-from autm.models.gemma import Generation
+from autm.models.writer import Generation
 
 from .test_eyes import FakeEyes, SeeingControl, seen
 from .test_loop import APPS, FakeControl, FakeGemma, FakeDecider, FakeSession, tree

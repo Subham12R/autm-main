@@ -273,7 +273,7 @@ async def test_without_eyes_the_writer_gets_the_list():
 
         async def generate(self, skill, user, max_tokens=160):
             self.seen.append((skill, user))
-            from autm.models.gemma import Generation
+            from autm.models.writer import Generation
             return Generation('{"action": "done", "summary": "fine"}', 1.0, 3, 0.0)
 
     class Blind(FakeControl):
@@ -377,7 +377,7 @@ async def test_eyes_that_wont_load_fall_back_to_the_list():
 
     class Writer:
         async def generate(self, skill, user, max_tokens=160):
-            from autm.models.gemma import Generation
+            from autm.models.writer import Generation
             return Generation('{"action": "done", "summary": "ok without eyes"}', 1.0, 3, 0.0)
 
     h, _ = hooks()
@@ -421,7 +421,7 @@ class ScriptedClef:
         self.seen: list[tuple[list[str], list | None]] = []
 
     async def step(self, state, candidates, images=None, actions=None):
-        from autm.models.clef import StepDecision
+        from autm.models.cloud import StepDecision
         assert "the goal is done" in actions and state["goal"]
         self.seen.append((candidates, images))
         label, action, tc, ac, done = self.script.pop(0) if self.script else (None, "it can't be done", 0.9, 0.9, 0.0)

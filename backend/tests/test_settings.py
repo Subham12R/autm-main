@@ -17,16 +17,9 @@ class Loaded:
         self.ready.set()
 
 
-class Gemma:
-    loaded = True
-
-    async def unload(self):
-        self.loaded = False
-
-
 class Backend:
     def __init__(self, folder):
-        self.decider, self.embedder, self.gemma = Loaded(), Loaded(), Gemma()
+        self.decider = Loaded()
         self.skills = Library(folder / "skills")
         self.decisions = DecisionLog(folder / "decisions.jsonl")
 
@@ -51,7 +44,7 @@ async def test_snapshot_lists_skills_models_and_storage(backend, tmp_path):
     assert [s.name for s in info.skills] == ["Send weekly report"]
     assert info.skills[0].triggers == ["send the report"]
     assert [(m.name, m.size_bytes > 0, m.loaded) for m in info.models] == \
-        [("Clef", True, True), ("Encoder", False, True), ("Gemma", False, True)]
+        [("Clef", True, False)]                            # only downloads still on disk are listed
     assert info.data_dir == str(tmp_path) and info.decision_log
 
 
@@ -84,10 +77,11 @@ async def test_clear_decisions(backend, tmp_path):
     assert (await settings.info(backend)).decision_count == 0
 
 
-async def test_remove_gemma_unloads_it_first(backend, monkeypatch):
-    monkeypatch.setattr(settings, "_delete_download", lambda repo: 2_600_000_000)
+async def test_remove_deletes_every_old_on_device_model(backend, monkeypatch):
+    gone = []
+    monkeypatch.setattr(settings, "_delete_download", lambda repo: gone.append(repo) or 1_300_000_000)
     msg = await settings.apply(backend, act(K.REMOVE_GEMMA))
-    assert not backend.gemma.loaded and "2.6 GB" in msg
+    assert sorted(gone) == sorted(settings.OLD_MODELS.values()) and "3.9 GB" in msg
 
 
 async def test_memory_is_listed_forgotten_and_wiped_from_settings(backend, tmp_path):

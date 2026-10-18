@@ -1,7 +1,7 @@
 """Backend side of the Settings window: what Autm stores, and what you can do about it.
 
 Swift sends `settings_action` (refresh, delete a skill, forget every taught skill, clear the
-decision log, remove Gemma's download, turn the decision log on/off) and gets
+decision log, delete the old on-device model downloads, turn the decision log on/off) and gets
 back a `settings_info` snapshot. Preferences live in `<data>/settings.json`.
 """
 
@@ -18,15 +18,17 @@ from .actor.log import data_dir
 from .agent import mcp_client
 from .learn import store
 from .learn.workflow import slug
-from .models import gemma as gemma_mod
-from .models import clef as clef_mod
-from .models import embedder as embedder_mod
 from .protocol import MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
 
 if TYPE_CHECKING:
     from .server import Backend
 
 log = logging.getLogger("autm.settings")
+
+# Models earlier versions downloaded to this Mac. Nothing loads them any more; Settings lists any
+# still on disk so "Remove" can free the space (about 10 GB for all three).
+OLD_MODELS = {"Clef": "mlx-community/clef-flash-4bit", "Encoder": "mlx-community/all-MiniLM-L6-v2-4bit",
+              "Gemma": "mlx-community/gemma-4-e2b-it-4bit"}
 
 
 # MARK: preferences
@@ -50,13 +52,26 @@ def save_prefs(prefs: dict) -> None:
 
 # MARK: snapshot
 
+def _hf_folder(repo: str) -> Path:
+    """Where the Hugging Face cache keeps a model (no huggingface_hub needed to find it)."""
+    import os
+    home = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or Path.home() / ".cache/huggingface") / "hub")
+    return home / ("models--" + repo.replace("/", "--"))
+
+
+def _folder_size(folder: Path) -> int:
+    total = 0
+    for f in folder.rglob("*"):
+        try:
+            if f.is_file() and not f.is_symlink():
+                total += f.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _model_sizes(repos: list[str]) -> dict[str, int]:
-    try:
-        from huggingface_hub import scan_cache_dir
-        cache = scan_cache_dir()
-    except Exception:
-        return {}
-    return {r.repo_id: r.size_on_disk for r in cache.repos if r.repo_id in repos}
+    return {r: size for r in repos if (size := _folder_size(_hf_folder(r)))}
 
 
 def _decision_count(path: Path) -> int:
@@ -68,19 +83,12 @@ def _decision_count(path: Path) -> int:
 
 
 async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
-    repos = [clef_mod.MODEL_ID, embedder_mod.MODEL_ID, gemma_mod.MODEL_ID]
-    sizes = await asyncio.to_thread(_model_sizes, repos)
+    sizes = await asyncio.to_thread(_model_sizes, list(OLD_MODELS.values()))
     return SettingsInfo(
         skills=[SkillInfo(name=wf.name, description=wf.description, triggers=list(wf.triggers))
                 for wf in backend.skills.all()],
-        models=[
-            ModelInfo(name="Clef", repo=clef_mod.MODEL_ID, size_bytes=sizes.get(clef_mod.MODEL_ID, 0),
-                      loaded=backend.decider.ready.is_set()),
-            ModelInfo(name="Encoder", repo=embedder_mod.MODEL_ID, size_bytes=sizes.get(embedder_mod.MODEL_ID, 0),
-                      loaded=backend.embedder.ready.is_set()),
-            ModelInfo(name="Gemma", repo=gemma_mod.MODEL_ID, size_bytes=sizes.get(gemma_mod.MODEL_ID, 0),
-                      loaded=backend.gemma.loaded),
-        ],
+        models=[ModelInfo(name=name, repo=repo, size_bytes=sizes[repo], loaded=False)
+                for name, repo in OLD_MODELS.items() if sizes.get(repo)],
         decision_log=backend.decisions.enabled,
         store=store.items(backend.skills),
         autopilot=bool(load_prefs().get("autopilot", True)),
@@ -122,12 +130,12 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
                 p.unlink(missing_ok=True)
             return "Cleared the decision log"
 
-        case SettingsActionKind.REMOVE_GEMMA:
-            if backend.gemma.loaded:
-                await backend.gemma.unload()
-            freed = await asyncio.to_thread(_delete_download, gemma_mod.MODEL_ID)
-            return f"Removed Gemma ({freed / 1e9:.1f} GB). It downloads again when needed" if freed else \
-                "Gemma isn't downloaded"
+        case SettingsActionKind.REMOVE_GEMMA:              # "Remove" on any listed model: all of them go
+            freed = 0
+            for repo in OLD_MODELS.values():
+                freed += await asyncio.to_thread(_delete_download, repo)
+            return f"Removed the on-device models ({freed / 1e9:.1f} GB freed)" if freed else \
+                "No on-device models are downloaded"
 
         case SettingsActionKind.INSTALL_SKILL:
             if not action.name:
@@ -179,8 +187,8 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             on = bool(action.value)
             save_prefs(load_prefs() | {"memory": on})
             if on and getattr(backend, "memory", None) is None:
-                from .memory import Memory, encoder_embed
-                backend.memory = Memory(embed=encoder_embed(backend.decider))
+                from .memory import Memory
+                backend.memory = Memory()
             elif not on:
                 backend.memory = None
             return "Autm remembers what worked and what didn't" if on else "Autm won't remember new tasks"
@@ -206,13 +214,11 @@ def delete_skill(backend: Backend, name: str) -> bool:
 
 
 def _delete_download(repo: str) -> int:
-    from huggingface_hub import scan_cache_dir
-    cache = scan_cache_dir()
-    revisions = [rev.commit_hash for r in cache.repos if r.repo_id == repo for rev in r.revisions]
-    if not revisions:
+    import shutil
+    folder = _hf_folder(repo)
+    freed = _folder_size(folder)
+    if not folder.exists():
         return 0
-    strategy = cache.delete_revisions(*revisions)
-    freed = strategy.expected_freed_size
-    strategy.execute()
+    shutil.rmtree(folder, ignore_errors=True)
     log.info("removed %s (%d bytes)", repo, freed)
     return freed

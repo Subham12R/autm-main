@@ -107,7 +107,7 @@ def test_untrusted_text_cannot_close_its_tag():
 
 
 def test_refusals_are_never_typed():
-    from autm.models.gemma import clean_reply
+    from autm.models.writer import clean_reply
     assert clean_reply("I can't help with that request.") == ""
     assert clean_reply('"Thanks for lunch, Sam!"') == "Thanks for lunch, Sam!"
 

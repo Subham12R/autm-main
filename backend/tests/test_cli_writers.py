@@ -76,17 +76,12 @@ async def test_tool_calls_as_json(bin_dir):
     assert calls == [("timer.set", {"minutes": 5})]
 
 
-async def test_failure_falls_back_to_gemma(bin_dir):
+async def test_failure_is_reported_not_hidden(bin_dir):
     program(bin_dir, "claude", 'exit 3\n')
-
-    class Gemma:
-        worker = None
-
-        async def generate(self, skill, user, max_tokens=160):
-            return type("G", (), {"text": "from gemma"})()
-
-    w = RemoteWriter(Provider(kind="claude_cli"), Gemma())
-    assert (await w.generate("chat", "hi")).text == "from gemma" and w.fallbacks == 1
+    w = RemoteWriter(Provider(kind="claude_cli"))
+    with pytest.raises(cli.CliError):
+        await w.generate("chat", "hi")
+    assert w.failures == 1
 
 
 def test_cli_kinds_are_remote_and_never_see():

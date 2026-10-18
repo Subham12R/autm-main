@@ -159,7 +159,7 @@ class AgentLoop:
         self.t = Timings()
         self.conversation = conversation or Conversation()
         self.answerer = answerer or Answerer()   # spoken questions: screen, live lookup or Gemma
-        self.eyes = eyes                          # models.eyes.GemmaEyes: answers questions about the screen
+        self.eyes = eyes                          # models.providers.RemoteEyes (None until picked): questions about the screen
         self.context_app: str | None = None      # set by "open X and …": the rest is about X
         self.routed: tuple[str, str | None, str | None] = ("", None, None)
         self.spoken = False                       # the summary is an answer to read aloud

@@ -45,7 +45,7 @@ from urllib.parse import urlparse
 
 from .. import guard, prompts
 from ..control import Control, ControlError
-from ..models.gemma import parse_json
+from ..models.writer import parse_json
 from ..perception import eyes as seen
 from ..perception import snapshot
 from ..protocol import TaskStep, TaskSteps, TaskStepState

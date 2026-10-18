@@ -25,11 +25,9 @@ from .agent.rules import AppIndex
 from .learn import teach
 from .learn.workflow import Library
 from .models.base import ModelWorker
-from .models.eyes import GemmaEyes
-from .models.gemma import GemmaWriter
-from .models.clef import ClefDecider
-from .models.embedder import Embedder
-from .memory import Memory, encoder_embed
+from .models.cloud import CloudDecider
+from .models.writer import NoWriter, Writer
+from .memory import Memory
 from .protocol import (
     Envelope,
     ErrorCode,
@@ -80,32 +78,26 @@ class Backend:
         self.token = token
         self.demo = demo
         self.load_models = load_models
-        self.worker = ModelWorker()
-        self.embedder = Embedder(self.worker)              # small sentence encoder: shortlists, matcher, memory
-        self.decider = ClefDecider(self.worker, self.embedder)
-        self.gemma = GemmaWriter(self.worker)
-        self.eyes = GemmaEyes(self.worker)
-        # what writes and what sees: Gemma on this Mac unless you picked a provider (Settings › Models)
-        self.writer: GemmaWriter = self.gemma
-        self.seer = self.eyes
+        self.worker = ModelWorker()                        # the optional on-device voice engines only
+        # every model is in the cloud, picked in Settings › Models (provider_config): until then the
+        # rules and built-in tools still work, and anything that needs a model says to pick one
+        self.decider = CloudDecider()
+        self.writer: Writer = NoWriter()
+        self.seer: Any = None
         self.apps: AppIndex | None = None
         self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
         self.teacher = teach.Teacher()
         self.skills = Library()
         self.conversation = Conversation()          # follow-ups ("bit more", "play it") across tasks
         self.answerer = Answerer()                  # spoken questions and their follow-ups ("and in euros?")
-        self.memory = Memory(embed=encoder_embed(self.decider)) if settings.load_prefs().get("memory", True) else None
+        self.memory = Memory() if settings.load_prefs().get("memory", True) else None
         self.session: Session | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
     async def start_models(self) -> None:
-        """Clef and the encoder stay loaded (decisions on every step); Gemma loads on demand."""
+        """Nothing to load: just index the installed apps."""
         self.apps = await asyncio.to_thread(AppIndex)
         log.info("indexed %d apps", len(self.apps.apps))
-        try:
-            await self.decider.load()
-        except Exception:
-            log.exception("clef failed to load")
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Only `/ws?token=<token>` may upgrade; everything else gets 403."""
@@ -221,11 +213,11 @@ class Backend:
         from .models.providers import Provider, RemoteEyes, RemoteWriter
         w, e = Provider.of(payload.writer), Provider.of(payload.eyes)
         terms = list(payload.terms or [])
-        self.writer = RemoteWriter(w, self.gemma, terms) if w.remote else self.gemma
-        seeing_remote = e.remote and not e.is_cli           # screenshots never go through a command line
-        self.seer = RemoteEyes(e, self.eyes) if seeing_remote else self.eyes
-        log.info("models: writing %s, seeing %s", w.label() if w.remote else "Gemma on this Mac",
-                 e.label() if seeing_remote else "Gemma on this Mac")
+        self.writer = RemoteWriter(w, terms) if w.remote else NoWriter()
+        self.seer = RemoteEyes(e) if e.api else None        # screenshots never go through a command line
+        self.decider.configure(w if w.api else e if e.api else None)
+        log.info("models: writing %s, seeing %s, deciding %s", w.label() if w.remote else "none",
+                 e.label() if e.api else "none", self.decider.label)
 
     async def _test_provider(self, session: Session, reply_to: str, payload) -> None:
         from .models.providers import Provider, test
@@ -262,8 +254,8 @@ class Backend:
 
     async def _polish(self, session: Session, reply_to: str, payload) -> None:
         """Dictation cleanup with the writer you chose; the words stay yours (checked), or the plain cleanup.
-        With the screen: a spoken reply request is drafted from the visible thread (always by the local model,
-        so what's on your screen never leaves this Mac), and otherwise names on screen fix the spelling."""
+        With the screen: a spoken reply request is drafted from the visible thread by the writer, and
+        otherwise names on screen fix the spelling."""
         from .protocol import Transcript
         from .voice import polish, screen
         t = time.perf_counter()
@@ -278,7 +270,7 @@ class Backend:
                     r = Transcript(text="", error="I couldn't read anything on screen to reply to",
                                    ms=round((time.perf_counter() - t) * 1000))
                 else:
-                    text = await screen.draft(self.gemma, payload.text, gist, on_screen, payload.field,
+                    text = await screen.draft(self.writer, payload.text, gist, on_screen, payload.field,
                                               payload.app, payload.name)
                     r = Transcript(text=text, draft=True, ms=round((time.perf_counter() - t) * 1000),
                                    error=None if text else "the draft came back empty")
@@ -295,13 +287,15 @@ class Backend:
         await session.send("polished", r, reply_to=reply_to)
 
     async def _read_screen(self, session: Session) -> str:
-        """The tree had too little text: OCR the front window and let Gemma's eyes describe the thread."""
+        """The tree had too little text: OCR the front window and let the eyes describe the thread."""
         from .control import Control
         from .perception import eyes
         st = await Control(session).screen_text("window", keep_image=True)
         if not st.path:
             return ""
         seen = eyes.as_text(st)
+        if self.seer is None:
+            return seen
         described = await self.seer.look(st.path, "Quote the visible message or email thread: who wrote what, in order.", seen)
         return described or seen
 
@@ -319,12 +313,14 @@ class Backend:
         await session.send("audio_clip", r, reply_to=reply_to)
 
     async def _look(self, session: Session, question: str) -> str:
-        """Ask Autm, about the screen: OCR + Gemma's vision on the front window."""
+        """Ask Autm, about the screen: OCR + the eyes' vision on the front window."""
         from .control import Control
         from .perception import eyes
         st = await Control(session).screen_text("window", keep_image=True)
         if not st.path:
             return "I couldn't see the screen. Allow Screen Recording for Autm in Privacy & Security"
+        if self.seer is None:
+            return "Pick a vision model in Settings › Models so I can look at the screen"
         return await self.seer.look(st.path, question, eyes.as_text(st)) or "I looked, but couldn't make sense of it"
 
     async def _notify_queued(self, label: str, position: int) -> None:

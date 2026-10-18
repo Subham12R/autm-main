@@ -69,8 +69,8 @@ async def test_vectors_of_another_size_are_rebuilt_and_re_embedded(tmp_path):
     await old.remember("show my calendar", True, route="tool", tool="notch.show_calendar")
     await old.remember("add milk to my to-dos", False, route="tool", tool="notch.add_reminder", summary="wrong list")
     old.db.close()
-    new = Memory(tmp_path / "memory.db")                   # the encoder's 384
-    assert "float[384]" in new.db.execute("select sql from sqlite_master where name='vectors'").fetchone()[0]
+    new = Memory(tmp_path / "memory.db")                   # hashed vectors, 256
+    assert "float[256]" in new.db.execute("select sql from sqlite_master where name='vectors'").fetchone()[0]
     assert new.db.execute("select count(*) from vectors").fetchone()[0] == 0          # until first use
     a = await new.advice("add milk to my to-dos")
     assert "notch.add_reminder" in a.avoid_tools

@@ -18,7 +18,7 @@ from typing import Any, Awaitable, Callable
 
 from .. import guard, prompts
 from ..browser import Browser, BrowserError, elements
-from ..models.gemma import parse_json
+from ..models.writer import parse_json
 from .autopilot import Finished
 from .loopguard import LoopGuard, action_key, screen_key
 

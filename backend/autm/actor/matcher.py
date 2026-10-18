@@ -2,7 +2,7 @@
 
 Score = word/synonym overlap with the label (and, weaker, its context) + how well the element
 kind fits the verb + context fit ("this email" -> the open message's toolbar) + (optional)
-sentence-encoder cosine similarity (models/embedder.py). The gap between first and second tells the caller whether to
+hashed word-vector cosine similarity (models/cloud.py). The gap between first and second tells the caller whether to
 act directly or double-check (near-ties are where mistakes live).
 """
 
