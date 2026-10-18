@@ -18,7 +18,7 @@ from .actor.log import data_dir
 from .agent import mcp_client
 from .learn import store
 from .learn.workflow import slug
-from .protocol import MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
+from .protocol import ConnectorInfo, MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
 
 if TYPE_CHECKING:
     from .server import Backend
@@ -107,8 +107,31 @@ async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
         autopilot_mcp=await asyncio.to_thread(mcp_client.status),
         decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
         data_dir=str(data_dir()),
+        connectors=await connectors(),
         message=message,
     )
+
+
+async def connectors() -> list[ConnectorInfo]:
+    """Settings › Connectors: each app and whether Autm can reach it now."""
+    from .connectors.composio import CLIENT, TOOLKITS
+    try:
+        accounts = await CLIENT.accounts(refresh=True) if CLIENT.ready else {}
+        problem = None
+    except Exception as e:
+        accounts, problem = {}, str(e)[:100]
+    out = []
+    for slug, t in TOOLKITS.items():
+        status = accounts.get(slug, "")
+        state = ("needs_key" if not CLIENT.ready else "connected" if status == "ACTIVE" else
+                 "connecting" if status in ("INITIATED", "INITIALIZING") or slug in CLIENT._pending and
+                 not CLIENT._pending[slug].done() else "off")
+        out.append(ConnectorInfo(slug=slug, name=t.name, status=state, detail=problem or t.blurb))
+    out.append(ConnectorInfo(slug="apple_mail", name="Apple Mail", status="on_mac",
+                             detail="Reads and sends with the accounts in Mail, on this Mac"))
+    out.append(ConnectorInfo(slug="discord", name="Discord", status="on_screen",
+                             detail="Messages go through the Discord app on screen (Discord has no API for your own DMs)"))
+    return out
 
 
 # MARK: actions
@@ -153,6 +176,21 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
                 asyncio.create_task(backend.clef.load())
             return ("Clef decides on this Mac" if on else
                     "Clef off after a restart: decisions use your cloud model (an API key in Models)")
+
+        case SettingsActionKind.CONNECT_APP:
+            from .agent import osa
+            from .connectors.composio import CLIENT, TOOLKITS
+            if action.name not in TOOLKITS:
+                return "Which app?"
+            await osa.open_url(await CLIENT.connect(action.name))
+            return f"Sign in to {TOOLKITS[action.name].name} in your browser, then come back here"
+
+        case SettingsActionKind.DISCONNECT_APP:
+            from .connectors.composio import CLIENT, TOOLKITS
+            if action.name not in TOOLKITS:
+                return "Which app?"
+            n = await CLIENT.disconnect(action.name)
+            return f"Disconnected {TOOLKITS[action.name].name}" if n else f"{TOOLKITS[action.name].name} wasn't connected"
 
         case SettingsActionKind.SET_AUTOPILOT:
             on = bool(action.value)

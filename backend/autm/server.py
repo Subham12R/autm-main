@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
-from . import __version__, settings
+from . import __version__, guard, settings
 from .actor.log import DecisionLog
 from .agent.conversation import Conversation
 from .agent.answer import Answerer
@@ -238,6 +238,10 @@ class Backend:
         self.writer = RemoteWriter(w, terms) if w.remote else NoWriter()
         self.seer = RemoteEyes(e) if e.api else None        # screenshots never go through a command line
         self.cloud.configure(w if w.api else e if e.api else None)
+        from .connectors.composio import CLIENT
+        key = getattr(payload, "composio_key", None)
+        CLIENT.configure(key)
+        guard.register_secret(key)
         log.info("models: writing %s, seeing %s, deciding %s", w.label() if w.remote else "none",
                  e.label() if e.api else "none", "clef" if self.clef.ready.is_set() else self.decider.label)
 

@@ -141,6 +141,8 @@ class SettingsActionKind(StrEnum):
     SET_MEMORY = "set_memory"
     SET_LIVE_ANSWERS = "set_live_answers"
     SET_CLEF = "set_clef"
+    CONNECT_APP = "connect_app"
+    DISCONNECT_APP = "disconnect_app"
 
 
 class ProviderKind(StrEnum):
@@ -398,7 +400,7 @@ class TaskQueued(Model):
 class SettingsAction(Model):
     """From the Settings window. The backend answers with settings_info (also for refresh)."""
     action: SettingsActionKind
-    name: str | None = None  # delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp
+    name: str | None = None  # delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp; connect_app / disconnect_app: the app (gmail, outlook, slack)
     value: bool | None = None  # set_decision_log: on/off
 
 
@@ -433,6 +435,7 @@ class SettingsInfo(Model):
     memory_on: bool | None = None
     live_answers: bool | None = None  # spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
     clef_on: bool | None = None  # Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides
+    connectors: list[ConnectorInfo] | None = None  # Apps Autm can reach for you, and whether each is connected
 
 
 class ErrorPayload(Model):
@@ -454,6 +457,7 @@ class ProviderConfig(Model):
     writer: Provider
     eyes: Provider
     terms: list[str] | None = None  # Dictionary terms, so writing spells them right
+    composio_key: str | None = None  # Composio API key (Settings › Connectors): Gmail, Outlook and Slack. Held in memory, never logged or saved
 
 
 class TestProvider(Model):
@@ -546,6 +550,14 @@ class MemoryItem(Model):
     ok: bool | None = None
     count: int | None = None
     tool: str | None = None
+
+
+class ConnectorInfo(Model):
+    """One app in Settings › Connectors."""
+    slug: str  # gmail | outlook | slack | apple_mail | discord
+    name: str
+    status: str  # connected | connecting | off | needs_key | on_mac | on_screen
+    detail: str | None = None  # What it does, or why it's off
 
 
 class Envelope(Model):

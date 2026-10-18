@@ -49,7 +49,7 @@ struct NotchView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.top, state.collapsedSize.height + 6)
-                    .frame(width: Theme.confirmSize.width, height: Theme.confirmSize.height, alignment: .top)
+                    .frame(width: Theme.confirmSize.width, height: state.promptSize.height, alignment: .top)
                 } else if let request = state.pendingAsk {
                     AskView(request: request, listening: state.replyListening, level: state.micLevel)
                         .padding(.horizontal, 24)

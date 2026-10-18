@@ -143,6 +143,8 @@ final class ModelSettings {
     // MARK: to the backend
 
     static func keyAccount(_ preset: TextPreset) -> String { "text.\(preset.rawValue)" }
+    /// Settings › Connectors: one Composio key for Gmail, Outlook and Slack.
+    static let composioAccount = "connect.composio"
 
     func provider(_ c: Choice) -> Provider {
         let p = c.preset
@@ -152,7 +154,8 @@ final class ModelSettings {
     }
 
     func config() -> ProviderConfig {
-        ProviderConfig(writer: provider(writer), eyes: provider(eyes), terms: DictionaryStore.shared.terms)
+        ProviderConfig(writer: provider(writer), eyes: provider(eyes), terms: DictionaryStore.shared.terms,
+                       composioKey: Secrets.get(Self.composioAccount))
     }
 
     /// Speech to text for engines that aren't Apple's.
