@@ -47,8 +47,8 @@ def test_messages_are_found_however_they_nest():
     gmail = {"messages": [{"sender": "Priya Rao <priya@x.in>", "subject": "Report", "preview": {"body": "Ready"}}]}
     outlook = {"response": {"value": [{"from": {"emailAddress": {"name": "Rahul", "address": "r@x"}},
                                        "subject": "Lunch?", "bodyPreview": "1pm"}]}}
-    assert mail.messages_in(gmail)[0] == mail.Message("Priya Rao", "Report", "Ready")
-    assert mail.messages_in(outlook)[0] == mail.Message("Rahul", "Lunch?", "1pm")
+    assert mail.messages_in(gmail)[0] == mail.Message("Priya Rao", "Report", "Ready", address="priya@x.in")
+    assert mail.messages_in(outlook)[0] == mail.Message("Rahul", "Lunch?", "1pm", address="r@x")
     assert mail.messages_in({"nothing": 1}) == []
 
 
@@ -213,3 +213,99 @@ async def test_settings_lists_every_app(monkeypatch):
     monkeypatch.setattr(CLIENT, "accounts", accounts)
     rows = {c.slug: c.status for c in await settings.connectors()}
     assert rows["gmail"] == "connected" and rows["slack"] == "connecting" and rows["outlook"] == "off"
+
+
+# MARK: connected apps come first
+
+@pytest.mark.parametrize("said, after_mail, tool", [
+    ("Can you check my emails and tell if there are backlogs to deploy", False, "mail.check"),
+    ("mark all my emails as red", False, "mail.mark_read"),
+    ("mark them as read", True, "mail.mark_read"),
+    ("mark them as read", False, None),
+    ("write a reply to him", True, "mail.reply"),
+    ("write a reply to him", False, None),
+    ("archive my emails", False, "mail.archive"),
+    ("email priya the report", False, "gmail.draft"),
+    ("open gmail", False, None),
+    ("message kustav on slack saying hi", False, "slack.send"),
+    ("check slack general", False, "slack.read"),
+    ("what's the weather", False, None),
+])
+def test_what_a_connector_claims(said, after_mail, tool):
+    assert connect.intent(rules.clean(said) or said, after_mail) == tool
+
+
+async def test_only_connected_apps_claim(fake):
+    assert await connect.claims("check my emails and tell me what's urgent") == "mail.check"
+    assert await connect.claims("message kustav on slack saying hi") is None      # Slack isn't connected
+    fake.connected.add("slack")
+    assert await connect.claims("message kustav on slack saying hi") == "slack.send"
+    fake.connected.clear()
+    assert await connect.claims("check my mail") is None                          # Apple Mail: a taught skill may win
+
+
+class Writer:
+    def __init__(self, text):
+        self.text, self.prompts = text, []
+
+    async def generate(self, skill, user, max_tokens=160):
+        from autm.models.writer import Generation
+        self.prompts.append(user)
+        return Generation(self.text, 0.0, 0, 0.0)
+
+
+@pytest.fixture
+def inbox(fake, monkeypatch):
+    msgs = [mail.Message("Kustav", "Deploy backlog", "3 PRs waiting for prod", "m1", "t1", "k@x.in"),
+            mail.Message("Swiggy", "Your order", "", "m2", "t2", "no-reply@swiggy.in")]
+
+    async def read(source, limit=5, query=None):
+        return None, msgs
+    monkeypatch.setattr(mail, "inbox", read)
+    connect._LAST.clear()
+    yield msgs
+    connect._LAST.clear()
+
+
+async def test_a_question_about_mail_is_answered(fake, inbox):
+    ctx = ctx_for(fake, "check my emails and tell me if there are backlogs to deploy")
+    ctx.gemma = Writer("Yes, Kustav says 3 PRs are waiting for prod.")
+    assert await connect.check_mail(ctx) == "Yes, Kustav says 3 PRs are waiting for prod."
+    assert "Deploy backlog" in ctx.gemma.prompts[0]
+    assert connect.recently_read()
+
+
+async def test_mark_read_asks_then_marks_those_emails(fake, inbox):
+    await connect.check_mail(ctx_for(fake, "check my mail"))
+    out = await connect.mark_read(ctx_for(fake, "mark them as read"))
+    assert fake.confirms[0][0] == "Mark 2 emails as read?" and "Kustav · Deploy backlog" in fake.confirms[0][1]
+    assert fake.runs[-1] == ("GMAIL_BATCH_MODIFY_MESSAGES", {"messageIds": ["m1", "m2"], "removeLabelIds": ["UNREAD"]})
+    assert out == "Marked 2 as read in Gmail"
+
+
+async def test_declined_mark_read_changes_nothing(fake, inbox):
+    fake.approve = False
+    with pytest.raises(WidgetFailure, match="left them unread"):
+        await connect.mark_read(ctx_for(fake, "mark all my emails as read"))
+    assert not any(t == "GMAIL_BATCH_MODIFY_MESSAGES" for t, _ in fake.runs)
+
+
+async def test_reply_goes_to_the_email_just_read(fake, inbox):
+    await connect.check_mail(ctx_for(fake, "check my mail"))
+    ctx = ctx_for(fake, "write a reply to kustav saying I'll deploy at 6")
+    ctx.gemma = Writer("Thanks Kustav, I'll deploy them at 6.")
+    assert await connect.reply_mail(ctx) == "Replied to Kustav"
+    assert fake.confirms[-1] == ("Reply to Kustav?", "To: k@x.in\nRe: Deploy backlog\n\nThanks Kustav, I'll deploy them at 6.")
+    assert fake.runs[-1] == ("GMAIL_REPLY_TO_THREAD", {"thread_id": "t1", "to": "k@x.in",
+                                                       "body": "Thanks Kustav, I'll deploy them at 6."})
+
+
+async def test_connected_gmail_beats_a_taught_skill(fake, inbox):
+    import asyncio
+    from tests.test_loop import FakeControl, FakeDecider, FakeGemma, FakeSession, loop, tree
+    agent = loop(FakeSession(), FakeDecider(), FakeGemma(), FakeControl([tree()]))
+    agent.skills.match = lambda task: pytest.fail("the taught skill ran instead of Gmail")
+    agent.task = rules.clean("Can you check my emails and tell if there are backlogs to deploy")
+    agent.advice = __import__("autm.memory", fromlist=["Advice"]).Advice()
+    skill, args = await agent._route(asyncio.get_running_loop().create_future())
+    assert skill == "tool" and args["pick"].tool.name == "mail.check"

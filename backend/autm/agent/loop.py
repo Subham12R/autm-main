@@ -43,6 +43,7 @@ from ..tools import registry as tool_registry
 from ..tools import select as tool_select
 from ..tools.spec import ArgError, Tool
 from ..tools.domains import browser as browser_tools
+from ..tools.domains import connect as connectors
 from ..tools.domains import page as page_tools
 from ..tools.domains import web as web_tools
 from .policy import Verdict
@@ -284,6 +285,8 @@ class AgentLoop:
             return "teach", {"hint": hint}
         if (r := teach.routine(self.task)) is not None:    # "when I say start dev, open Cursor and …"
             return "routine", {"trigger": r[0], "steps": r[1]}
+        if pick := await self._connector():                 # Gmail/Outlook/Slack connected: they answer mail and Slack
+            return "tool", self._tool_args(pick)
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
         if pick := self._shortcut():                        # worked the same way several times before
@@ -361,6 +364,17 @@ class AgentLoop:
             self.trace.setdefault("avoided", []).append(pick.tool.name)
             return None
         return pick
+
+    async def _connector(self) -> tool_select.Pick | None:
+        """A connected account's tool before a taught skill, the browser or the terminal: "check my
+        emails and tell me …" reads Gmail instead of clicking through it, "mark them as read" marks
+        them there, and "write a reply to him" (just after) replies to that email."""
+        if not (name := await connectors.claims(self.task, after_mail=connectors.recently_read())):
+            return None
+        t = tool_registry.BY_NAME[name]
+        m = t.trigger(self.task)
+        log.info("connector %r -> %s", self.task, name)
+        return tool_select.Pick(t, m, "rule", 1.0, args={k: v for k, v in (m.groupdict() if m else {}).items() if v})
 
     def _shortcut(self) -> tool_select.Pick | None:
         sc = self.advice.shortcut
