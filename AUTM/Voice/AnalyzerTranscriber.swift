@@ -18,8 +18,12 @@ nonisolated final class AnalyzerTranscriber: Transcriber, @unchecked Sendable {
 
     func prepare() async throws {
         let wanted = HearingChoice.language.appleLocale
-        let want = await SpeechTranscriber.supportedLocale(equivalentTo: wanted)
-            ?? SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
+        var want = Locale(identifier: "en-US")
+        if let l = await SpeechTranscriber.supportedLocale(equivalentTo: wanted) {
+            want = l
+        } else if let l = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) {
+            want = l
+        }
         if lock.withLock({ prepared && self.locale == want }) { return }   // a new Language prepares again
         let locale = want
         let module = Self.module(locale)
