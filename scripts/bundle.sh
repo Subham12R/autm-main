@@ -44,12 +44,12 @@ rsync -a --exclude "__pycache__" --exclude "*.pyc" backend/autm "$RES/backend/"
 echo "==> slimming + byte-compiling"
 find "$RES/python" "$RES/backend" -name "__pycache__" -type d -prune -exec rm -rf {} +
 # type stubs aren't needed, except __init__.pyi: lazy_loader packages (librosa, scikit-image) import from it,
-# and without it Gemma's eyes (mlx-vlm -> transformers -> librosa) can't load
+# and without it the speech engines' librosa can't load
 find "$RES/python" -name "*.pyi" ! -name "__init__.pyi" -delete
 "$PY" -m compileall -q -j 0 -o 1 "$RES/backend" "$LIB" >/dev/null || true   # faster cold start; bundle is read-only later
 
 echo "==> smoke test"
 PYTHONHOME="$RES/python" PYTHONPATH="$RES/backend" PYTHONNOUSERSITE=1 \
-  "$PY" -c 'import autm.server, autm.models.clef, autm.models.embedder, autm.models.gemma, mlx.core, mlx_lm, mlx_vlm, mlx_embeddings; print("imports ok")'
+  "$PY" -c 'import autm.server, autm.models.cloud, autm.voice.stt, mlx.core, parakeet_mlx, mlx_audio; print("imports ok")'
 
 du -sh "$RES/python" "$RES/backend"

@@ -163,6 +163,10 @@ class Tmux:
     async def detach(self, session: str = DEFAULT_SESSION) -> None:
         await self._tmux("detach-client", "-s", session, check=False)
 
+    async def watched(self, session: str = DEFAULT_SESSION) -> bool:
+        """Whether a terminal window is attached (else the session runs where nobody can see it)."""
+        return bool((await self._tmux("list-clients", "-t", session, check=False)).strip())
+
 
 # MARK: built-in
 
@@ -268,6 +272,9 @@ class Builtin:
 
     async def detach(self, session: str = DEFAULT_SESSION) -> None:
         return None
+
+    async def watched(self, session: str = DEFAULT_SESSION) -> bool:
+        return True                                          # its output shows in the notch
 
 
 _MUX: Tmux | Builtin | None = None

@@ -1,4 +1,6 @@
-"""One task at a time; later requests wait their turn (they never replace the running one)."""
+"""One task at a time; later requests wait their turn. Two kinds don't wait: a stop phrase cancels,
+and a quick command (quit/close/hide an app, pause the music) cancels the running task and runs now,
+because saying one mid-task almost always means the running task went the wrong way."""
 
 from __future__ import annotations
 
@@ -15,10 +17,30 @@ STOP = {"stop", "cancel", "never mind", "nevermind", "stop it", "stop that", "ca
 STOP_ALL = {"stop everything", "cancel everything", "stop all", "cancel all", "clear the queue"}
 
 
+# how the wake word comes back from speech ("Autm" is often heard as "autumn" or "Adam")
+_WAKE = r"(?:autm|autumn|atom|adam|auto)"
+_LEAD = re.compile(rf"^(?:(?:hey|ok|okay)\s+\w+|{_WAKE})[,.!]?\s+")
+_QUICK = re.compile(r"^(?:quit|close|hide|force quit|pause|stop|mute)\s+(?!all\b|everything\b|it\b|that\b)"
+                    r"(?:the\s+|my\s+)?[\w.' ]{2,40}$")
+
+
+def _plain(text: str) -> str:
+    t = text.strip().lower()
+    t = _LEAD.sub("", t)
+    t = re.sub(r"[^\w\s'.]", "", t).strip(" .")
+    return re.sub(r"\s+(?:please|now)$", "", re.sub(r"^please\s+", "", t))
+
+
+def is_quick(text: str) -> bool:
+    """A one-step command that should never wait behind a long task: "quit Cursor and Discord",
+    "stop the music", "close Safari". Not "close this tab and send the report" (that's a task)."""
+    t = _plain(text)
+    return bool(_QUICK.match(t)) and len(t.split()) <= 7 and " then " not in t
+
+
 def stop_kind(text: str) -> str | None:
     """'current', 'all', or None if this isn't a stop request."""
-    t = re.sub(r"^(?:(?:hey|ok|okay)\s+\w+[,.]?\s+)?", "", text.strip().lower())
-    t = re.sub(r"[^\w\s']", "", t).strip()
+    t = _plain(text)
     if t in STOP_ALL:
         return "all"
     if t in STOP:
@@ -47,6 +69,11 @@ class TaskQueue:
         if not self.busy:
             self._start(text, source)
             return "started"
+        if is_quick(text):
+            log.info("quick command %r replaces the running task", text)
+            self.pending.appendleft((text, source))
+            self.current.cancel()                          # _run_then_next starts it next
+            return "preempted"
         if len(self.pending) >= self.limit:
             log.info("queue full, dropping %r", text)
             return "full"

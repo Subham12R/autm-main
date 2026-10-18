@@ -8,7 +8,7 @@ enum TextPreset: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .onDevice: "On this Mac (Gemma)"
+        case .onDevice: "None picked yet"
         case .claudeCLI: "Claude sign-in (Claude Code)"
         case .codexCLI: "ChatGPT sign-in (Codex)"
         case .geminiCLI: "Google sign-in (Gemini CLI)"

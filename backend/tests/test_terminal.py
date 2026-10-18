@@ -117,3 +117,33 @@ async def test_keys_split_and_close_through_the_tools(builtin):
 
 def test_output_is_redacted_before_it_reaches_the_notch():
     assert "sk-ant-" not in tools._tail("key: sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789")
+
+
+async def test_a_new_tmux_session_opens_in_a_window_you_can_see(monkeypatch):
+    """terminal.open used to start `tmux -L autm` with nothing attached, so nothing appeared."""
+    class Mux:
+        persistent, watching, sessions_ = True, False, []
+
+        async def sessions(self):
+            return self.sessions_
+
+        async def open(self, session, split=None):
+            self.sessions_.append(session)
+            return terminal.Pane(id="%1", session=session)
+
+        async def watched(self, session):
+            return self.watching
+
+    m, attached = Mux(), []
+
+    async def fake_attach(session, app=None):
+        attached.append(session)
+        m.watching = True
+        return "Attached"
+    monkeypatch.setattr(tools, "mux", lambda: m)
+    monkeypatch.setattr(tools, "attach", fake_attach)
+    c, _ = ctx("open a terminal pane")
+    assert (await tools.open_pane(c)).endswith("in a terminal window") and attached == ["autm"]
+    c, _ = ctx("split the terminal to the right")
+    await tools.open_pane(c)
+    assert attached == ["autm"]                                   # already on screen: not a second window

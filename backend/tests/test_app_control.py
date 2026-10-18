@@ -357,3 +357,43 @@ async def test_play_a_song_means_spotify_when_nothing_else_is_named(scripts):
     await run_loop(s, c).run("play rehbara")
     assert any(x.lower().startswith("open spotify:search:rehbara") for x in scripts)
     assert s.finished().summary.startswith("Playing Rehbara")
+
+
+async def test_after_open_discord_the_message_is_not_sent_on_whatsapp(scripts):
+    """'open Discord and message K, what's the update' once ran WhatsApp's message tool (rule, 1.0)."""
+    apps = AppIndex(dict(APPS.apps) | {"discord": "com.hnc.Discord"})
+    c, s = FakeControl([Tree(app="com.hnc.Discord", nodes=[])]), FakeSession(approve=True)
+    loop = AgentLoop(s, FakeDecider(route="ui_action"), FakeGemma(), apps, control=c, decisions=NullLog())
+    await loop.run("open Discord and message Kustav, or K, just K, what's the update")
+    assert loop.context_app == "com.hnc.Discord"
+    assert not loop.routed or loop.routed[1] != "WhatsApp"
+    assert not any("WhatsApp" in str(x) for x in scripts)
+
+
+@pytest.mark.parametrize("said, skill, runs", [
+    ("K and Smiley is the dude. Check what's the message", "Order food on Swiggy", False),
+    ("What's the dollar price today?", "Read my unread email", False),
+    ("it is open, you can see it on the screen", "Read my unread email", False),
+    ("check my mail", "Read my unread email", True),
+    ("get me some biryani from swiggy", "Order food on Swiggy", True),
+])
+def test_taught_skills_need_a_word_from_the_skill(said, skill, runs):
+    from autm.agent.loop import _shares_a_word
+    from autm.learn.workflow import Workflow
+    wf = Workflow(name=skill, description="", triggers=[skill.lower()], steps=[])
+    assert _shares_a_word(said, wf) == runs
+
+
+@pytest.mark.parametrize("answer, cancelled", [("No cancel", True), ("no, stop", True), ("never mind", True),
+                                               ("cancel it", True), ("Paneer biryani", False), ("no onions", False)])
+def test_no_or_cancel_answers_cancel(answer, cancelled):
+    from autm.agent.loop import _CANCEL_ANSWER
+    assert bool(_CANCEL_ANSWER.match(answer)) == cancelled
+
+
+@pytest.mark.parametrize("summary, failed", [("I couldn't find “Kustav, or K, just K” in WhatsApp", True),
+                                             ("No  tab is open", True), ("Sent to Archie 🦋", False),
+                                             ("Closed the YouTube tab", False), ("Can't reach Spotify", True)])
+def test_summaries_that_admit_failure_are_not_success(summary, failed):
+    from autm.agent.loop import _SAYS_FAILED
+    assert bool(_SAYS_FAILED.match(summary)) == failed

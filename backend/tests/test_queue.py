@@ -2,13 +2,14 @@ import asyncio
 
 import pytest
 
-from autm.agent.queue import TaskQueue, stop_kind
+from autm.agent.queue import TaskQueue, is_quick, stop_kind
 
 
 @pytest.mark.parametrize("text, kind", [
     ("stop", "current"), ("Hey Autm, cancel.", "current"), ("never mind", "current"),
     ("stop everything", "all"), ("cancel all", "all"),
     ("stop the music", None), ("open Safari", None),
+    ("Autumn, stop everything.", "all"), ("Adam stop", "current"), ("stop everything please", "all"),
 ])
 def test_stop_phrases(text, kind):
     assert stop_kind(text) == kind
@@ -65,3 +66,23 @@ async def test_queue_limit():
     q.submit("a")
     await asyncio.sleep(0)
     assert [q.submit(t) for t in ("b", "c", "d")] == ["queued", "queued", "full"]
+
+
+@pytest.mark.parametrize("text, quick", [
+    ("quit Cursor", True), ("quit Cursor and Discord", True), ("Stop the music", True), ("close my browser", True),
+    ("Autumn, close Safari.", True), ("stop everything", False), ("open Discord and message K", False),
+    ("close this tab then email the report to Priya and Sam", False),
+])
+def test_quick_commands(text, quick):
+    assert is_quick(text) == quick
+
+
+async def test_quit_mid_task_replaces_the_running_one():
+    q, started, gates, _ = await make_queue()
+    q.submit("order food on swiggy")
+    await asyncio.sleep(0)
+    q.submit("check the weather")
+    assert q.submit("quit Cursor") == "preempted"
+    await asyncio.sleep(0.01)
+    assert started == ["order food on swiggy", "quit Cursor"] and [t for t, _ in q.pending] == ["check the weather"]
+    q.cancel(all=True)

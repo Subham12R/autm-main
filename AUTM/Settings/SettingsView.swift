@@ -80,7 +80,7 @@ struct SettingsView: View {
             case .dictionary: "Words Autm should hear right"
             case .snippets: "Short triggers that expand into longer text"
             case .dictation: "Speak, and it types where your cursor is"
-            case .models: "Reflex decides on this Mac; pick what writes and sees"
+            case .models: "Pick the cloud models that decide, write and see"
             case .skills: "What you taught Autm, and how it does long tasks on screen"
             case .store: "Ready-made workflows: rides, shopping, food, routines"
             case .privacy: "What Autm keeps, and how to make it forget"
@@ -254,7 +254,7 @@ private struct Sidebar: View {
                                  startPoint: .top, endPoint: .bottom))   // fades out where it scrolls under the footer
 
             Spacer(minLength: 6)
-            Text("Everything runs on this Mac")
+            Text("Dictation and approvals stay on this Mac")
                 .font(.system(size: 11, weight: .medium))
                 .tracking(-0.05)
                 .foregroundStyle(Glass.faint)
@@ -277,8 +277,7 @@ private struct Sidebar: View {
 
     private var status: String {
         if voice.paused { return "Listening paused" }
-        guard let clef = model.info?.models.first(where: { $0.name == "Clef" }) else { return "Starting…" }
-        return clef.loaded ? "Ready" : "Getting ready…"
+        return model.info == nil ? "Starting…" : "Ready"
     }
 }
 
@@ -682,43 +681,31 @@ private struct ModelsPage: View {
 
     var body: some View {
         ProviderSection(title: "Writing & chat",
-                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. A cloud model gets your request and recent chat; if it can't be reached, Gemma on this Mac answers.",
+                        footer: "Writes replies, answers, scripts, sheets and docs, and fills in tool details. It also decides which tool or button when it's an API key (a sign-in is too slow for that). It gets your request and recent chat; nothing runs on this Mac, so if it can't be reached Autm says so.",
                         area: "writer", choice: $choices.writer, model: model)
         ProviderSection(title: "Seeing the screen",
                         footer: "Understands a screenshot of the window in front when you ask about it. A cloud model gets that screenshot and its text.",
                         area: "eyes", choice: $choices.eyes, model: model)
-        GlassSection(title: "On this Mac", footer: "Reflex always runs here: it decides which tool or button, and every approval stays on this Mac.") {
-            if let models = model.info?.models {
+            .alert("Remove the old on-device models?", isPresented: $confirmRemove) {
+                Button("Remove", role: .destructive) { model.perform(.removeGemma) }
+                Button("Cancel", role: .cancel) {}
+            }
+        // earlier versions downloaded Reflex, Recall and Mind to this Mac; nothing loads them now
+        if let models = model.info?.models, !models.isEmpty {
+            GlassSection(title: "Old downloads", footer: "Nothing loads these any more. Removing them frees the space.") {
                 ForEach(Array(models.enumerated()), id: \.element.repo) { i, m in
-                    let always = ModelName.alwaysLoaded.contains(m.name)
                     if i > 0 { RowDivider() }
-                    GlassRow(title: ModelName.display(m.name), detail: ModelName.detail(m.name), symbol: ModelName.symbol(m.name)) {
-                        HStack(spacing: 8) {
-                            RowValue(text: m.sizeBytes > 0
-                                     ? ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file)
-                                     : "Not downloaded")
-                            // Clef and the encoder are always meant to be loaded, so "not loaded" means still starting
-                            StatusChip(text: m.loaded ? "In memory" : always ? "Loading…" : "Idle",
-                                       color: m.loaded ? Glass.accent : always ? .orange : Glass.faint,
-                                       dot: true)
-                        }
+                    GlassRow(title: ModelName.display(m.name), detail: "Not used", symbol: ModelName.symbol(m.name)) {
+                        RowValue(text: ByteCountFormatter.string(fromByteCount: Int64(m.sizeBytes), countStyle: .file))
                     }
                 }
-            } else {
-                GlassRow(title: "Checking models…") { ProgressView().controlSize(.small) }
+                RowDivider()
+                GlassRow(title: "Remove all of them", detail: "Frees disk space; nothing is downloaded again") {
+                    Button("Remove…") { confirmRemove = true }
+                        .buttonStyle(.rich(.rose, size: .small))
+                        .disabled(model.busy)
+                }
             }
-        }
-
-        GlassSection(title: "Storage") {
-            GlassRow(title: "Remove Mind’s download", detail: "Frees disk space. It downloads again when needed") {
-                Button("Remove…") { confirmRemove = true }
-                    .buttonStyle(.rich(.rose, size: .small))
-                    .disabled((model.info?.models.first { $0.name == "Gemma" }?.sizeBytes ?? 0) == 0 || model.busy)
-            }
-        }
-        .alert("Remove Mind’s download?", isPresented: $confirmRemove) {
-            Button("Remove", role: .destructive) { model.perform(.removeGemma) }
-            Button("Cancel", role: .cancel) {}
         }
     }
 }
@@ -878,7 +865,7 @@ private struct AboutPage: View {
                 StatusChip(text: "Version \(SettingsModel.version)", color: Glass.text)
                 StatusChip(text: "Build \(SettingsModel.shortSHA)", color: Glass.text)
             }
-            Text("An on-device agent in your notch.\nSpeech, Reflex and Mind all run on this Mac.")
+            Text("An agent in your notch.\nDictation runs on this Mac; the models you pick do the thinking.")
                 .font(.system(size: 12.5))
                 .tracking(-0.1)
                 .foregroundStyle(Glass.muted)

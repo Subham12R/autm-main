@@ -26,7 +26,7 @@ struct DictationPage: View {
             }
         }
 
-        GlassSection(title: "Clean up", footer: "Mind uses your Writing model (Gemma on this Mac, or the one you picked in Models). If its version changes your words, what you said is kept instead.") {
+        GlassSection(title: "Clean up", footer: "Uses the Writing model you picked in Models: only the text goes, never the audio. If its version changes your words, what you said is kept instead.") {
             GlassRow(title: "Remove filler words", detail: "um, uh, repeated words; adds a capital and a full stop", symbol: "scissors") {
                 Toggle("", isOn: $s.removeFillers).toggleStyle(GlassToggleStyle())
             }
@@ -36,7 +36,7 @@ struct DictationPage: View {
             }
         }
 
-        GlassSection(title: "Screen", footer: "Reads the text in the window you're in (Accessibility; a screenshot only if that has too little). It stays on this Mac: replies are written by the model on this Mac. Say “reply to this”, or “write back saying I'm free Friday”, and the draft is pasted into the reply box. Autm never presses Send.") {
+        GlassSection(title: "Screen", footer: "Reads the text in the window you're in (Accessibility; a screenshot only if that has too little). Replies are drafted by your Writing model, which gets that text. Say “reply to this”, or “write back saying I'm free Friday”, and the draft is pasted into the reply box. Autm never presses Send.") {
             GlassRow(title: "Use what's on screen", detail: "Fixes names and terms you say; drafts replies", symbol: "rectangle.and.text.magnifyingglass") {
                 Toggle("", isOn: $s.screenAware).toggleStyle(GlassToggleStyle())
             }
