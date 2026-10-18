@@ -65,7 +65,7 @@ enum TextPreset: String, CaseIterable, Identifiable, Codable {
 
 /// A talk-back voice engine (Settings › Voice).
 enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
-    case apple, piper, kokoro, openai, elevenlabs, gemini, cartesia
+    case apple, piper, kokoro, xai, openai, elevenlabs, gemini, cartesia
 
     var id: String { rawValue }
     var title: String {
@@ -77,6 +77,7 @@ enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
         case .elevenlabs: "ElevenLabs"
         case .gemini: "Google Gemini"
         case .cartesia: "Cartesia"
+        case .xai: "xAI Grok"
         }
     }
     var detail: String {
@@ -88,6 +89,7 @@ enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
         case .elevenlabs: "Flash v2.5: the most natural voices"
         case .gemini: "Gemini TTS voices"
         case .cartesia: "Sonic: the fastest (~40 ms)"
+        case .xai: "Grok voices: warm and quick, the ones VoiceOS uses"
         }
     }
     var onDevice: Bool { self == .apple || self == .piper || self == .kokoro }
@@ -97,6 +99,7 @@ enum VoiceEngine: String, CaseIterable, Identifiable, Codable {
         case .kokoro: ["af_heart", "af_bella", "af_nicole", "am_michael", "am_fenrir", "bf_emma", "bm_george"]
         case .openai: ["coral", "alloy", "ash", "echo", "sage", "shimmer", "verse"]
         case .gemini: ["Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"]
+        case .xai: ["eve", "ara", "leo", "rex", "sal"]
         case .elevenlabs, .cartesia, .apple: []
         }
     }

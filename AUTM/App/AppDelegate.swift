@@ -91,7 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return t
         }
         // which models write and see: sent on every (re)connect and whenever Settings changes them
-        bridge.onConnected = { [bridge] in bridge.send(.providerConfig(ModelSettings.shared.config())) }
+        bridge.onConnected = { [bridge, speaker] in
+            bridge.send(.providerConfig(ModelSettings.shared.config()))
+            speaker.prepareAcknowledgements()                         // "On it" ready in your voice
+        }
         ModelSettings.shared.onChange = { [bridge, notch] in
             if notch.state.backendConnected { bridge.send(.providerConfig(ModelSettings.shared.config())) }
         }
@@ -116,10 +119,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard voiceSettings.talkBack != .off, !notch.state.isVoiceActive else { return }
             speaker.say(text)
         }
+        bridge.onVoiceTask = { [weak self] in
+            // still working a moment later: say "On it" so you know it heard you (never over a question)
+            guard let self, voiceSettings.talkBack == .everything else { return }
+            let serial = bridge.taskSerial
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                guard let self, bridge.taskSerial == serial, notch.state.isWorking, !notch.state.hasPrompt,
+                      !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastSpoke) > 2 else { return }
+                speaker.acknowledge()
+            }
+        }
         bridge.onFinished = { [weak self] ok, summary in
             // "Everything": say what happened, for requests you spoke (unless the answer was just said)
             guard let self, voiceSettings.talkBack == .everything, bridge.lastTaskByVoice,
-                  !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastSpoke) > 3,
+                  !notch.state.isVoiceActive, Date.now.timeIntervalSince(speaker.lastAnswer) > 3,
                   let summary, !summary.isEmpty else { return }
             speaker.say(ok ? summary : "That didn't work. \(summary)")
         }

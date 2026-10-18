@@ -154,6 +154,7 @@ class ProviderKind(StrEnum):
     GEMINI = "gemini"
     DEEPGRAM = "deepgram"
     CARTESIA = "cartesia"
+    XAI = "xai"
     APPLE = "apple"
     PARAKEET = "parakeet"
     WHISPER = "whisper"

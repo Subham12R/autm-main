@@ -186,3 +186,22 @@ def test_voice_eval_word_error_rate():
     assert wer("set the brightness to 40 percent", "Set the brightness to 40%.") == (0, 6)
     assert wer("add buy milk to my to-do list", "add by milk to my to do list") == (1, 8)
     assert wer("open the chat with Meera", "") == (5, 5)
+
+
+async def test_xai_voice_posts_text_and_saves_mp3(monkeypatch):
+    import httpx
+
+    from autm.voice import tts
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        import json
+        seen["url"], seen["auth"], seen["body"] = str(request.url), request.headers["authorization"], json.loads(request.content)
+        return httpx.Response(200, content=b"ID3fake")
+    real = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    path = await tts.synthesize("Hi", Provider(kind="xai", api_key="xai-key-123", voice="ara"), speed=1.2)
+    assert open(path, "rb").read() == b"ID3fake" and path.endswith(".mp3")
+    assert seen["url"] == "https://api.x.ai/v1/tts" and seen["auth"] == "Bearer xai-key-123"
+    assert seen["body"]["voice_id"] == "ara" and seen["body"]["speed"] == 1.2
+    assert tts.voices("xai") == ["eve", "ara", "leo", "rex", "sal"]

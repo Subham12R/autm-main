@@ -124,6 +124,7 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case gemini
     case deepgram
     case cartesia
+    case xai
     case apple
     case parakeet
     case whisper

@@ -5,7 +5,7 @@ On this Mac:
   piper    Piper (ONNX, CPU): tiny voices (~60 MB), real time on one core: the lowest system use
   kokoro   Kokoro-82M (mlx-audio, GPU): the most natural local voice (~330 MB)
 Cloud (your key): openai (gpt-4o-mini-tts), elevenlabs (Flash v2.5), gemini (Gemini TTS),
-cartesia (Sonic).
+cartesia (Sonic), xai (Grok voices: eve, ara, leo, rex, sal).
 """
 
 from __future__ import annotations
@@ -91,6 +91,8 @@ async def synthesize(text: str, p: Provider, speed: float = 1.0, worker: Any = N
         return await _gemini(text, p, voice)
     if p.kind == "cartesia":
         return await _cartesia(text, p, voice, speed)
+    if p.kind == "xai":
+        return await _xai(text, p, voice, speed)
     raise ValueError(f"no voice engine {p.kind!r}")
 
 
@@ -151,8 +153,27 @@ async def _cartesia(text: str, p: Provider, voice: str, speed: float) -> str:
     return path
 
 
+XAI_VOICES = ["eve", "ara", "leo", "rex", "sal"]
+
+
+async def _xai(text: str, p: Provider, voice: str, speed: float) -> str:
+    """xAI's Grok voices (POST /v1/tts): mp3 back, language picked from the text."""
+    import httpx
+    body: dict = {"text": text, "voice_id": voice if voice in XAI_VOICES else "eve", "language": "auto",
+                  "output_format": {"codec": "mp3", "sample_rate": 24000}}
+    if abs(speed - 1.0) > 0.01:
+        body["speed"] = max(0.7, min(1.5, speed))
+    async with httpx.AsyncClient(timeout=30) as c:
+        r = await c.post(p.base_url or "https://api.x.ai/v1/tts", json=body,
+                         headers={"Authorization": f"Bearer {p.api_key or ''}"})
+    r.raise_for_status()
+    path = _out(".mp3")
+    Path(path).write_bytes(r.content)
+    return path
+
+
 def voices(kind: str) -> list[str]:
-    return {"piper": list(PIPER_VOICES), "kokoro": KOKORO_VOICES, "openai": OPENAI_VOICES,
+    return {"xai": XAI_VOICES, "piper": list(PIPER_VOICES), "kokoro": KOKORO_VOICES, "openai": OPENAI_VOICES,
             "gemini": ["Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"]}.get(kind, [])
 
 
