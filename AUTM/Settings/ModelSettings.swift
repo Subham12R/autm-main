@@ -158,6 +158,7 @@ final class ModelSettings {
     /// Speech to text for engines that aren't Apple's.
     func hearingProvider(_ e: SpeechEngine) -> Provider {
         let kind: ProviderKind = switch e {
+        case .local: .local
         case .parakeet: .parakeet
         case .whisper: .whisper
         case .whistle: .whistle

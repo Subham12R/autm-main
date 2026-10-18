@@ -94,6 +94,8 @@ class Backend:
         self.answerer = Answerer()                  # spoken questions and their follow-ups ("and in euros?")
         self.memory = Memory() if settings.load_prefs().get("memory", True) else None
         self.session: Session | None = None
+        self._heard_with: tuple[str, str | None] | None = None    # the last local engine and language used
+        self._voice: str | None = None
         self.tasks = TaskQueue(self._run_task, self._notify_queued)   # one at a time, the rest wait
 
     @property
@@ -191,7 +193,14 @@ class Backend:
                 asyncio.create_task(self._polish(session, env.id, payload))
             case "confirm_result" | "ask_result":
                 pass        # answer to a question whose task was already stopped
-            case "voice_state" | "permission_status":
+            case "voice_state":
+                log.info("%s: %s", env.type, payload)
+                state = payload.state.value if getattr(payload, "state", None) is not None else None
+                if state == "listening" and self._voice != "listening" and self._heard_with:
+                    from .voice import stt
+                    stt.prewarm(*self._heard_with, worker=self.worker)   # loaded by the time you stop talking
+                self._voice = state
+            case "permission_status":
                 log.info("%s: %s", env.type, payload)
             case "error":
                 log.warning("app reported error: %s", payload)
@@ -256,6 +265,7 @@ class Backend:
         t = time.perf_counter()
         try:
             prov = Provider.of(payload.provider)
+            self._heard_with = (prov.kind, payload.language)
             heard = await stt.transcribe(payload.path, prov, list(payload.terms or []), payload.language,
                                          worker=self.worker)
             r = Transcript(text=heard.text, ms=round((time.perf_counter() - t) * 1000), confidence=heard.confidence,

@@ -3,12 +3,13 @@ import SwiftUI
 
 /// Settings › Dictation: its own shortcut, how it types, cleanup, the indicator, and history.
 struct DictationPage: View {
+    @Bindable var voice: VoiceSettings
     @Bindable private var s = DictationSettings.shared
     @Bindable private var hotkeys = HotkeySettings.shared
     private let history = DictationHistory.shared
 
     var body: some View {
-        GlassSection(title: "Dictation", footer: "Separate from talking to Autm: what you say is typed where your cursor is, in any app, and never runs as a request. It uses your Hearing engine, Dictionary and Snippets.") {
+        GlassSection(title: "Dictation", footer: "Separate from talking to Autm: what you say is typed where your cursor is, in any app, and never runs as a request. It uses your Hearing engine (Parakeet + Whisper on this Mac by default), Dictionary and Snippets.") {
             GlassRow(title: "Dictation", detail: "On: the shortcut below works in every app", symbol: "mic.badge.plus") {
                 Toggle("", isOn: $s.enabled).toggleStyle(GlassToggleStyle())
             }
@@ -16,6 +17,8 @@ struct DictationPage: View {
             GlassRow(title: "Shortcut", detail: s.mode == .hold ? "Hold it while you talk" : "Press to start, press again to stop") {
                 ShortcutRecorder(action: .dictate, settings: hotkeys)
             }
+            RowDivider()
+            LanguageRow(voice: voice)
             RowDivider()
             GlassRow(title: "Mode") {
                 GlassSegments(options: DictationSettings.Mode.allCases, title: \.rawValue, selection: $s.mode)

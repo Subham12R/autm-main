@@ -338,7 +338,7 @@ private struct Detail: View {
                     case .dictionary: DictionaryPage(voice: voice)
                     case .snippets: SnippetsPage()
                     case .notifications: NotificationsPage()
-                    case .dictation: DictationPage()
+                    case .dictation: DictationPage(voice: voice)
                     case .models: ModelsPage(model: model)
                     case .skills: SkillsPage(model: model)
                     case .store: SkillStorePage(model: model)

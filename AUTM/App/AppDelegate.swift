@@ -67,9 +67,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                   !a.path.isEmpty else { return nil }
             return URL(fileURLWithPath: a.path)
         }
-        voice.transcribe = { [bridge] url, engine in
+        voice.transcribe = { [bridge] url, engine, onScreen in
+            let terms = DictionaryStore.shared.terms + onScreen.filter { !DictionaryStore.shared.terms.contains($0) }
             let req = Transcribe(path: url.path, provider: ModelSettings.shared.hearingProvider(engine),
-                                 terms: DictionaryStore.shared.terms, language: nil)
+                                 terms: terms, language: HearingChoice.language.code)
             guard case .transcript(let t)? = await bridge.request(.transcribe(req), timeout: 45) else {
                 return Heard(text: "", confidence: nil, error: "no answer from the backend")
             }
