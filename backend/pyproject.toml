@@ -32,3 +32,8 @@ build-backend = "hatchling.build"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+
+[tool.uv]
+# uv's own python-build-standalone builds, the same ones scripts/bundle.sh ships: python.org's
+# framework build can't load sqlite extensions (sqlite-vec, memory)
+python-preference = "only-managed"
