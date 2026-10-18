@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let permissions = PermissionCenter()
     private let voiceSettings = VoiceSettings()
     private lazy var bridge = BackendBridge(feed: notch.feed, state: notch.state, permissions: permissions)
-    private lazy var onboarding = OnboardingWindow(center: permissions, voice: voiceSettings)
+    private lazy var onboarding = OnboardingWindow(center: permissions, voice: voiceSettings, settings: settingsModel)
     private lazy var voice = VoiceController(state: notch.state, permissions: permissions, settings: voiceSettings,
                                              feed: notch.feed,
                                              send: { [bridge] in bridge.send($0) })
@@ -180,7 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         let skipOnboarding = false
         #endif
-        let needsOnboarding = !permissions.allRequiredGranted && !uiOnly && !skipOnboarding
+        let needsOnboarding = (!permissions.allRequiredGranted || !OnboardingWindow.seenCurrent) && !uiOnly && !skipOnboarding
         if needsOnboarding || UserDefaults.standard.bool(forKey: "AUTMOnboarding") {
             onboarding.show(onFinish: goLive)
         } else {
