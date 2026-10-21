@@ -1,7 +1,8 @@
 """Your email, wherever it lives: Gmail or Outlook through Composio when connected, else Apple Mail
 on this Mac (AppleScript, nothing leaves the Mac but what Mail itself sends).
 
-`inbox()` reads the newest unread messages; `send()` sends one you've already approved.
+`inbox()` reads the newest unread messages (or a search); `send()`, `reply()`, `mark_read()` and
+`archive()` act on messages you've already approved on a confirm card.
 """
 
 from __future__ import annotations
@@ -31,6 +32,9 @@ class Message:
     sender: str
     subject: str
     preview: str = ""
+    id: str = ""            # the app's message id (Gmail/Outlook), for marking read, archiving, replying
+    thread: str = ""
+    address: str = ""       # the sender's email address
 
 
 async def sources(named: str | None = None) -> list[str]:
@@ -65,6 +69,14 @@ def _who(v: Any) -> str:
     return m.group(1).strip() if m else s.strip()
 
 
+def _address(v: Any) -> str:
+    if isinstance(v, dict):
+        v = v.get("emailAddress", v)
+        return str(v.get("address") or v.get("email") or "")
+    m = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", str(v or ""))
+    return m.group(0) if m else ""
+
+
 def messages_in(data: Any, limit: int = 5) -> list[Message]:
     """The messages in a Gmail/Outlook tool's reply, however it nests them: the first list of
     dicts that have a subject."""
@@ -81,8 +93,11 @@ def messages_in(data: Any, limit: int = 5) -> list[Message]:
         preview = m.get("preview") or m.get("bodyPreview") or m.get("snippet") or m.get("messageText") or ""
         if isinstance(preview, dict):
             preview = preview.get("body") or ""
-        out.append(Message(_who(m.get("sender") or m.get("from") or m.get("From")),
-                           str(m.get("subject") or "(no subject)").strip(), " ".join(str(preview).split())[:160]))
+        sender = m.get("sender") or m.get("from") or m.get("From")
+        out.append(Message(_who(sender), str(m.get("subject") or "(no subject)").strip(),
+                           " ".join(str(preview).split())[:160],
+                           str(m.get("messageId") or m.get("id") or ""),
+                           str(m.get("threadId") or m.get("conversationId") or ""), _address(sender)))
     return out
 
 
@@ -105,20 +120,90 @@ end tell'''
     msgs = []
     for line in lines[1:]:
         sender, _, subject = line.partition(SEP)
-        msgs.append(Message(_who(sender), subject.strip() or "(no subject)"))
+        msgs.append(Message(_who(sender), subject.strip() or "(no subject)", address=_address(sender)))
     return total, msgs
 
 
-async def inbox(source: str, limit: int = 5) -> tuple[int | None, list[Message]]:
-    """(unread count if known, newest unread messages)."""
+async def inbox(source: str, limit: int = 5, query: str | None = None) -> tuple[int | None, list[Message]]:
+    """(unread count if known, newest unread messages), or the messages matching `query` (Gmail
+    search words, e.g. "from:priya invoice")."""
     if source == "apple_mail":
         return await _apple_inbox(limit)
-    data = await CLIENT.run(TOOLS[source][0], query="is:unread in:inbox" if source == "gmail" else None,
-                            unread=True if source == "outlook" else None, count=limit)
+    if source == "gmail":
+        data = await CLIENT.run(TOOLS[source][0], query=query or "is:unread in:inbox", count=limit)
+    else:
+        data = await CLIENT.run(TOOLS[source][0], query=query, unread=None if query else True, count=limit)
     return None, messages_in(data, limit)
 
 
+# MARK: changing
+
+async def _apple_unread(action: str) -> int:
+    """Mark read (`action` "read") or archive ("archive") every unread message in Apple Mail's inbox."""
+    change = "set read status of m to true" if action == "read" else \
+        "move m to mailbox \"Archive\" of account of mailbox of m"
+    raw = await osa.run(f'''tell application "Mail"
+    set msgs to (messages of inbox whose read status is false)
+    repeat with m in msgs
+        {change}
+    end repeat
+    return (count of msgs) as text
+end tell''', timeout=60)
+    return int(raw) if raw.strip().isdigit() else 0
+
+
+async def mark_read(source: str, msgs: list[Message]) -> int:
+    if source == "apple_mail":
+        return await _apple_unread("read")
+    if source != "gmail":
+        raise ComposioError("Marking as read works with Gmail and Apple Mail for now")
+    ids = [m.id for m in msgs if m.id]
+    await CLIENT.run("GMAIL_BATCH_MODIFY_MESSAGES", messageIds=ids, removeLabelIds=["UNREAD"])
+    return len(ids)
+
+
+async def archive(source: str, msgs: list[Message]) -> int:
+    if source == "apple_mail":
+        return await _apple_unread("archive")
+    if source != "gmail":
+        raise ComposioError("Archiving works with Gmail and Apple Mail for now")
+    ids = [m.id for m in msgs if m.id]
+    await CLIENT.run("GMAIL_BATCH_MODIFY_MESSAGES", messageIds=ids, removeLabelIds=["INBOX"])
+    return len(ids)
+
+
+async def reply(source: str, msg: Message, body: str) -> None:
+    if source == "gmail" and msg.thread:
+        await CLIENT.run("GMAIL_REPLY_TO_THREAD", thread_id=msg.thread, to=msg.address or None, body=body)
+        return
+    if not msg.address:
+        raise ComposioError(f"I don't have an address to reply to {msg.sender}")
+    subject = msg.subject if msg.subject.lower().startswith("re:") else f"Re: {msg.subject}"
+    await send(source, msg.address, subject, body)
+
+
 # MARK: sending
+
+_NUMBERS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
+            "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "fourteen": "14",
+            "fifteen": "15", "sixteen": "16", "seventeen": "17", "eighteen": "18", "nineteen": "19", "twenty": "20",
+            "thirty": "30", "twenty five": "25"}
+
+
+def spoken_address(said: str) -> str:
+    """"dev at the rate subham dot me" / "gdg kolkata twenty five at gmail dot com" -> an address, when
+    it was spelled out; anything else comes back as said (a name to look up)."""
+    s = " " + said.lower().strip() + " "
+    if not re.search(r" (?:at the rate|at the red|at rate|at) .+ dot ", s) and "@" not in s:
+        return said
+    s = re.sub(r" (?:at the rate(?: of)?|at the red|at rate|at) ", "@", s, count=1)
+    s = re.sub(r" dot ", ".", s)
+    s = re.sub(r" (?:underscore) ", "_", s)
+    s = re.sub(r" (?:dash|hyphen) ", "-", s)
+    for w, d in sorted(_NUMBERS.items(), key=lambda kv: -len(kv[0])):
+        s = re.sub(rf"\b{w}\b", d, s)
+    s = re.sub(r"\s+", "", s)
+    return s if EMAIL.match(s) else said
 
 async def address_of(name: str) -> str | None:
     """An email address for a name, from Contacts on this Mac."""
@@ -149,4 +234,5 @@ end tell''', timeout=30)
     await CLIENT.run(TOOLS[source][1], to=to, subject=subject, body=body)
 
 
-__all__ = ["Message", "sources", "which", "inbox", "send", "address_of", "messages_in", "NAMES", "ComposioError"]
+__all__ = ["Message", "sources", "which", "inbox", "send", "reply", "mark_read", "archive", "address_of",
+           "messages_in", "NAMES", "ComposioError"]

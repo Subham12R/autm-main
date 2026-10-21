@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections import deque
 from dataclasses import dataclass
 
 FOLLOW_UP_S = 180.0
@@ -40,6 +41,18 @@ class Conversation:
     def __init__(self, clock=time.monotonic):
         self.last: Last | None = None
         self._clock = clock
+        self._turns: deque[tuple[str, str, bool, float]] = deque(maxlen=6)   # (you said, what happened, ok, when)
+
+    def note(self, said: str, result: str, ok: bool) -> None:
+        """Every request and how it went, so the next one can lean on it ("just ask them about the MOU")."""
+        self._turns.append((said, result, ok, self._clock()))
+
+    def history(self, within: float = 600.0) -> list[tuple[str, str, bool]]:
+        now = self._clock()
+        return [(s, r, ok) for s, r, ok, at in self._turns if now - at <= within]
+
+    def recently_active(self, within: float = FOLLOW_UP_S) -> bool:
+        return bool(self._turns) and self._clock() - self._turns[-1][3] <= within
 
     def record(self, text: str, skill: str, adapter: str | None, intent: str | None, ok: bool) -> None:
         self.last = Last(text, skill, adapter, intent, ok, self._clock())

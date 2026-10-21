@@ -32,9 +32,9 @@ class Toolkit:
 
 
 TOOLKITS: dict[str, Toolkit] = {t.slug: t for t in [
-    Toolkit("gmail", "Gmail", "Read your inbox, send email after you OK it"),
-    Toolkit("outlook", "Outlook", "Read your inbox, send email after you OK it"),
-    Toolkit("slack", "Slack", "Read channels, send messages after you OK them"),
+    Toolkit("gmail", "Gmail", "Read, answer, sort and send email"),
+    Toolkit("outlook", "Outlook", "Read and send email"),
+    Toolkit("slack", "Slack", "Read channels and send messages"),
 ]}
 
 # our plain field -> what tools tend to call it, best first

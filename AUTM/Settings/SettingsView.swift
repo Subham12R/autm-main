@@ -711,7 +711,7 @@ private struct ModelsPage: View {
             }
         }
         // earlier versions also downloaded Recall and Mind to this Mac; nothing loads them now
-        let old = (model.info?.models ?? []).filter { $0.name != "Clef" }
+        let old = (model.info?.models ?? []).filter { $0.name != "Clef" && $0.sizeBytes > 0 }
         if !old.isEmpty {
             GlassSection(title: "Old downloads", footer: "Nothing loads these any more. Removing them frees the space.") {
                 ForEach(Array(old.enumerated()), id: \.element.repo) { i, m in

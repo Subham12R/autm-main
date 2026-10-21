@@ -29,7 +29,7 @@ from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
-from . import autopilot, browser_pilot, bulk, mcp_client, planner
+from . import assistant, autopilot, browser_pilot, bulk, mcp_client, planner
 from .. import browser as browser_tool
 from .conversation import Conversation
 from . import answer as answers
@@ -43,6 +43,7 @@ from ..tools import registry as tool_registry
 from ..tools import select as tool_select
 from ..tools.spec import ArgError, Tool
 from ..tools.domains import browser as browser_tools
+from ..tools.domains import connect as connectors
 from ..tools.domains import page as page_tools
 from ..tools.domains import web as web_tools
 from .policy import Verdict
@@ -128,6 +129,7 @@ _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i wan
 # domains). App actions get their own app-aware choice (_adapter_for); the agent's skills (apps,
 # clicking, typing, the terminal, answers) keep their own rungs of the ladder.
 # Browser keys (back, close tab...) only make sense with a browser in front: _in_browser picks them.
+WRITES = {"gmail.draft", "mail.reply", "slack.send"}     # connector tools whose who/what the assistant fills in
 DECIDER_TOOLS = [t for t in tool_registry.TOOLS
                  if t.app is None and t.domain not in ("app", "screen", "text", "terminal", "answer", "browser")]
 
@@ -223,7 +225,7 @@ class AgentLoop:
         prefetch = asyncio.create_task(self._tree("frontmost"))       # observe while we route
         ok, summary = False, "Something went wrong"
         try:
-            if source == "voice" and not await self._sounds_like_a_request():
+            if source == "voice" and not self.conversation.recently_active() and not await self._sounds_like_a_request():
                 raise AgentFailure("That sounded like conversation, so I left it")
             with self.t.stage("route"):
                 skill, args = await self._route(prefetch)
@@ -265,6 +267,7 @@ class AgentLoop:
             skill, adapter, intent = self.routed
             if skill:
                 self.conversation.record(self.task, skill, adapter, intent, ok)
+            self.conversation.note(text, summary, ok)
             if self.notch_ref:
                 self.decisions.outcome(self.notch_ref, "ok" if ok else "denied" if self.denied else "failed")
             log.info("task done ok=%s %r gemma_calls=%d | %s", ok, summary, self.text.calls, self.t.summary())
@@ -284,6 +287,10 @@ class AgentLoop:
             return "teach", {"hint": hint}
         if (r := teach.routine(self.task)) is not None:    # "when I say start dev, open Cursor and …"
             return "routine", {"trigger": r[0], "steps": r[1]}
+        if pick := await self._connector():                 # Gmail/Outlook/Slack connected: they answer mail and Slack
+            if pick.match is None and pick.tool.name in WRITES and self._has_writer():
+                return "assistant", {"prefer": [pick.tool]}   # who and what come from the request, chat and screen
+            return "tool", self._tool_args(pick)
         if found := self.skills.match(self.task):           # a taught skill's trigger phrase
             return "workflow", {"workflow": found[0], "params": found[1]}
         if pick := self._shortcut():                        # worked the same way several times before
@@ -324,6 +331,12 @@ class AgentLoop:
             return "workflow", {"workflow": wf, "params": {}}
         if self._question() and not answers.personal(self.task):   # general knowledge never falls into the terminal;
             return "answer", {}                                     # "how big is my downloads folder" still can
+        if self._has_writer():                                # the general assistant: request + chat + screen -> one move
+            return "assistant", {}
+        return await self._fallback_route()
+
+    async def _fallback_route(self) -> tuple[str, dict]:
+        """Without a writing model: keyword hints, then Clef's yes/no per skill."""
         if h := rules.hint(self.task):                        # strong keywords
             return h, {}
         if not self.decider.ready.is_set():                 # no API model: only the rules above understand
@@ -361,6 +374,17 @@ class AgentLoop:
             self.trace.setdefault("avoided", []).append(pick.tool.name)
             return None
         return pick
+
+    async def _connector(self) -> tool_select.Pick | None:
+        """A connected account's tool before a taught skill, the browser or the terminal: "check my
+        emails and tell me …" reads Gmail instead of clicking through it, "mark them as read" marks
+        them there, and "write a reply to him" (just after) replies to that email."""
+        if not (name := await connectors.claims(self.task, after_mail=connectors.recently_read())):
+            return None
+        t = tool_registry.BY_NAME[name]
+        m = t.trigger(self.task)
+        log.info("connector %r -> %s", self.task, name)
+        return tool_select.Pick(t, m, "rule", 1.0, args={k: v for k, v in (m.groupdict() if m else {}).items() if v})
 
     def _shortcut(self) -> tool_select.Pick | None:
         sc = self.advice.shortcut
@@ -873,6 +897,62 @@ class AgentLoop:
             return False
         return bool(answers.QUESTION.match(self.task)) or self.answerer.follows_on(self.task)
 
+    def _has_writer(self) -> bool:
+        return self.gemma is not None and hasattr(self.gemma, "tool_calls") and type(self.gemma).__name__ != "NoWriter"
+
+    async def _do_assistant(self, args: dict, prefetch) -> str:
+        """The general assistant (agent/assistant.py): the writer picks one move with the request, the
+        recent conversation and the screen in view; tools run as usual (confirm cards and all)."""
+        from ..models.writer import NoModel
+        from ..tools.calls import checked_call
+
+        tree = await self._settle(prefetch)
+        app = self._app_name(tree.app) if tree and tree.app else None
+        history = self.conversation.history()
+        ctx = assistant.context(history, app, assistant.screen_text(tree))
+        prefer: list[Tool] = list(args.get("prefer") or [])
+        names = {t.name for t in prefer} | set(self.advice.avoid_tools)
+        pool = list({t.name: t for t in DECIDER_TOOLS + list(connectors.TOOLS) if t.name not in names}.values())
+        tools = prefer + await assistant.toolset(self.decider, self.task, pool)
+        await self._progress("Thinking it through")
+        try:
+            with self.t.stage("assistant"):
+                got = await checked_call(self.gemma, self.task, tools, ctx)
+        except NoModel:
+            skill, sub = await self._fallback_route()
+            self._note_route(skill, sub)
+            return await getattr(self, f"_do_{skill}")(sub, prefetch)
+        log.info("assistant %r -> %s %s", self.task, got.tool.name if got.tool else None,
+                 {k: (v[:60] if isinstance(v, str) else v) for k, v in got.args.items()})
+        if hasattr(self, "trace"):
+            self.trace["assistant"] = {"tool": got.tool.name if got.tool else None, "error": got.error}
+        t = got.tool
+        if t is None:
+            raise AgentFailure("I'm not sure what to do with that. Can you say it another way?")
+        if got.error:                               # still invalid after the retry: the tool asks for what it needs
+            got.args = {}
+        if t is assistant.SAY:
+            self.spoken = True
+            return str(got.args.get("text") or "Okay")
+        if t is assistant.ON_SCREEN:
+            if not self._autopilot_on():
+                raise AgentFailure("That needs Autopilot. Turn it on in Settings › Skills")
+            return await self._autopilot(str(got.args.get("goal") or self.task))
+        if t is assistant.OPEN:
+            name = str(got.args.get("name") or "")
+            if m := rules.match(f"open {name}", self.apps):
+                self._note_route(m.skill, m.args)
+                return await getattr(self, f"_do_{m.skill}")(m.args, prefetch)
+            raise AgentFailure(f"I couldn't find {name or 'that'} on this Mac")
+        # policy for the quiet widgets (a question never changes them); anything that sends asks on a card anyway,
+        # and "just ask them about the MOU" rightly needn't say "email" when the chat already did
+        if t.domain in tool_select.QUIET_DOMAINS and (why := tool_select.allowed(t, self.task)):
+            log.info("assistant pick %s refused by policy: %s", t.name, why)
+            raise AgentFailure("I'm not sure what to do with that. Can you say it another way?")
+        pick = tool_select.Pick(t, None, "assistant", 1.0, args=got.args)
+        self._note_route("tool", {"pick": pick})
+        return await self._do_tool(self._tool_args(pick), prefetch)
+
     async def _do_answer(self, _args: dict, _prefetch) -> str:
         """A question: looked up online when it's about right now (and Settings allow), else Gemma on this Mac."""
         from ..settings import load_prefs
@@ -1108,7 +1188,8 @@ class AgentLoop:
 
     def _autopilot_on(self) -> bool:
         from ..settings import load_prefs
-        return bool(load_prefs().get("autopilot", True)) and self.eyes is not None
+        # the screenshot model helps, but Clef (and the writer, reading the list of boxes) can drive without it
+        return bool(load_prefs().get("autopilot", True)) and (self.eyes is not None or self.decider.ready.is_set())
 
     def _can_autopilot(self, e: Exception) -> bool:
         """Hand a failure to Autopilot only when nothing was refused and it wasn't a permission problem."""

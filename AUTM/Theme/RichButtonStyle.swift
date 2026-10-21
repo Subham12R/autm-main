@@ -62,6 +62,8 @@ struct RichButtonStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
             configuration.label
+                .lineLimit(1)
+                .fixedSize()                                    // a tight row never squeezes the label away
                 .font(size.font)
                 .tracking(-0.2)
                 .foregroundStyle(tint.text)
