@@ -116,6 +116,12 @@ class Teacher:
         log.info("teach: %d recorded events", len(reply.steps))
         raw = keep_recording(reply, library.folder)     # on disk before anything can fail
         log.info("teach: recording kept at %s", raw.name)
+        from . import vision_eval
+        if vision_eval.enabled():                       # dev: labeled frames for learn/vision_eval
+            try:
+                log.info("teach: kept %d frames for the vision eval", vision_eval.keep_frames(reply))
+            except Exception:
+                log.exception("teach: keeping frames failed")
 
         await progress("Writing it down")
         if not gemma.loaded:

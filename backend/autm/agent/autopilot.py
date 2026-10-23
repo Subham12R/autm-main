@@ -156,6 +156,40 @@ class View:
         return best.label if best else ""
 
 
+def fit_image(im: Any, scale: float) -> tuple[Any, float]:
+    """Shrink a screenshot to IMAGE_EDGE on its long side; `scale` (pixels per point) follows."""
+    from PIL import Image
+
+    if max(im.size) > IMAGE_EDGE:
+        r = IMAGE_EDGE / max(im.size)
+        im = im.resize((round(im.width * r), round(im.height * r)), Image.LANCZOS)
+        scale *= r
+    return im, scale
+
+
+def draw_marks(im: Any, marks: list[Mark], scale: float, origin: tuple[float, float]) -> None:
+    """A numbered box on each mark, in place (set-of-marks). Also used by learn/vision_eval."""
+    from PIL import ImageDraw, ImageFont
+
+    draw = ImageDraw.Draw(im)
+    try:
+        font = ImageFont.load_default(size=13)
+    except TypeError:                                    # Pillow < 10.1
+        font = ImageFont.load_default()
+    colors = [(255, 59, 48), (0, 122, 255), (52, 199, 89), (255, 149, 0), (175, 82, 222), (255, 45, 85)]
+    for m in marks:
+        c = colors[m.n % len(colors)]
+        x, y, w, h = m.frame
+        x0, y0 = (x - origin[0]) * scale, (y - origin[1]) * scale
+        x1, y1 = x0 + w * scale, y0 + h * scale
+        draw.rectangle([x0, y0, x1, y1], outline=c, width=2 if m.node_id else 1)
+        tag = str(m.n)
+        tw = draw.textlength(tag, font=font)
+        ty = y0 - 15 if y0 >= 15 else y0
+        draw.rectangle([x0, ty, x0 + tw + 5, ty + 15], fill=c)
+        draw.text((x0 + 2.5, ty + 0.5), tag, fill=(255, 255, 255), font=font)
+
+
 class Finished(Exception):
     def __init__(self, ok: bool, summary: str):
         super().__init__(summary)
@@ -370,32 +404,12 @@ class Autopilot:
 
     def _annotate(self, path: str, view: View) -> tuple[str, float, bytes]:
         """Numbered boxes on the screenshot (set-of-marks); returns the JPEG, pixels per point, fingerprint."""
-        from PIL import Image, ImageDraw, ImageFont
+        from PIL import Image
 
         im = Image.open(path).convert("RGB")
-        scale = im.width / view.size[0]
-        if max(im.size) > IMAGE_EDGE:
-            r = IMAGE_EDGE / max(im.size)
-            im = im.resize((round(im.width * r), round(im.height * r)), Image.LANCZOS)
-            scale *= r
+        im, scale = fit_image(im, im.width / view.size[0])
         fingerprint = im.convert("L").resize((64, 40)).tobytes()
-        draw = ImageDraw.Draw(im)
-        try:
-            font = ImageFont.load_default(size=13)
-        except TypeError:                                    # Pillow < 10.1
-            font = ImageFont.load_default()
-        colors = [(255, 59, 48), (0, 122, 255), (52, 199, 89), (255, 149, 0), (175, 82, 222), (255, 45, 85)]
-        for m in view.marks:
-            c = colors[m.n % len(colors)]
-            x, y, w, h = m.frame
-            x0, y0 = (x - view.origin[0]) * scale, (y - view.origin[1]) * scale
-            x1, y1 = x0 + w * scale, y0 + h * scale
-            draw.rectangle([x0, y0, x1, y1], outline=c, width=2 if m.node_id else 1)
-            tag = str(m.n)
-            tw = draw.textlength(tag, font=font)
-            ty = y0 - 15 if y0 >= 15 else y0
-            draw.rectangle([x0, ty, x0 + tw + 5, ty + 15], fill=c)
-            draw.text((x0 + 2.5, ty + 0.5), tag, fill=(255, 255, 255), font=font)
+        draw_marks(im, view.marks, scale, view.origin)
         guard.private_dir(self._folder)
         out = self._folder / f"turn-{time.time_ns()}.jpg"
         im.save(out, "JPEG", quality=80)
