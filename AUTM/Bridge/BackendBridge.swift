@@ -248,7 +248,7 @@ final class BackendBridge {
             FileLog.write("bridge", "backend error \(e.code.rawValue): \(e.message)")
 
         case .hello, .providerConfig, .testProvider, .transcribe, .synthesize, .polish, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
-             .confirmResult, .cancelTask, .askResult, .recording, .settingsAction, .widgetResult, .chat, .screenText, .unknown:
+             .confirmResult, .cancelTask, .askResult, .settingsAction, .widgetResult, .chat, .screenText, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }
     }
