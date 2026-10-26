@@ -1,6 +1,6 @@
-"""Bring-your-own models and voices: provider clients, honest failures (no local model), keys never logged."""
+"""The models on this Mac and the voices you bring: the local writer, Qwen's tool calls, honest failures,
+keys never logged."""
 
-import json
 import os
 import tempfile
 from types import SimpleNamespace as NS
@@ -8,79 +8,75 @@ from types import SimpleNamespace as NS
 import pytest
 
 from autm import guard
-from autm.models.providers import Provider, RemoteWriter, _Client
+from autm.models.local import LocalWriter, parse_tool_calls
+from autm.models.providers import Provider
 from autm.voice import stt, tts
 
 
-def openai_reply(text=None, calls=()):
-    tool_calls = [NS(function=NS(name=n, arguments=json.dumps(a))) for n, a in calls]
-    return NS(choices=[NS(message=NS(content=text, tool_calls=tool_calls or None))])
+class FakeQwen:
+    """QwenModel's surface: `chat` returns a canned reply and records what it was asked."""
+    repo = "mlx-community/Qwen3.5-4B-MLX-4bit"
+    loaded = True
 
-
-class FakeOpenAI:
-    def __init__(self, reply=None, fail=False):
+    def __init__(self, reply="", fail=False):
         self.reply, self.fail, self.sent = reply, fail, []
-        self.chat = NS(completions=NS(create=self._create))
 
-    async def _create(self, **kw):
-        self.sent.append(kw)
+    async def chat(self, system, user, images=None, max_tokens=200, tools=None):
+        self.sent.append({"system": system, "user": user, "images": images, "tools": tools})
         if self.fail:
-            raise ConnectionError("connection refused")
+            raise RuntimeError("out of memory")
         return self.reply
 
+    def prewarm(self):
+        pass
 
-def writer(client_openai) -> RemoteWriter:
-    w = RemoteWriter(Provider(kind="openai", base_url="http://localhost:11434/v1", model="llama3.2"), terms=["Autm", "Clef"])
-    w.client.openai = client_openai
-    return w
+    async def ensure_loaded(self):
+        pass
 
 
-async def test_openai_compatible_writes_with_gemmas_system_prompt():
-    fake = FakeOpenAI(openai_reply("Sure, on my way!"))
-    w = writer(fake)
+async def test_the_writer_writes_with_its_skill_prompt_and_your_dictionary():
+    q = FakeQwen("Sure, on my way!")
+    w = LocalWriter(q, terms=["Autm", "Kev"])
     g = await w.generate("compose", "reply that I'm on my way")
     assert g.text == "Sure, on my way!"
-    sent = fake.sent[0]
-    assert sent["model"] == "llama3.2" and sent["messages"][0]["role"] == "system"
-    assert "Spell these as written: Autm, Clef" in sent["messages"][0]["content"]
+    assert "Spell these as written: Autm, Kev" in q.sent[0]["system"] and q.sent[0]["user"] == "reply that I'm on my way"
 
 
-async def test_openai_tool_calls_parse():
-    fake = FakeOpenAI(openai_reply(calls=[("notes_find", {"query": "router password"})]))
-    w = writer(fake)
-    calls = await w.tool_calls("where's the router password", [{"type": "function", "function": {
-        "name": "notes_find", "description": "Find notes.", "parameters": {"type": "object", "properties": {}}}}])
+async def test_tool_declarations_go_to_qwens_template_and_the_call_comes_back():
+    q = FakeQwen("<tool_call>\n<function=notes_find>\n<parameter=query>\nrouter password\n</parameter>\n</function>\n</tool_call>")
+    decl = [{"type": "function", "function": {"name": "notes_find", "description": "Find notes.",
+                                              "parameters": {"type": "object", "properties": {}}}}]
+    calls = await LocalWriter(q).tool_calls("where's the router password", decl)
     assert calls == [("notes_find", {"query": "router password"})]
-    assert fake.sent[0]["tools"][0]["function"]["name"] == "notes_find"
+    assert q.sent[0]["tools"] == decl
 
 
-async def test_provider_down_raises_instead_of_running_a_local_model():
-    w = writer(FakeOpenAI(fail=True))
-    with pytest.raises(ConnectionError):
+@pytest.mark.parametrize("reply,want", [
+    ('<tool_call>\n<function=timer_start>\n<parameter=seconds>\n300\n</parameter>\n<parameter=label>\npasta\n'
+     '</parameter>\n</function>\n</tool_call>', [("timer_start", {"seconds": 300, "label": "pasta"})]),
+    ('<tool_call>{"name": "timer_start", "arguments": {"seconds": 300}}</tool_call>', [("timer_start", {"seconds": 300})]),
+    ('<think>a timer</think>{"name": "timer_start", "arguments": "{\\"seconds\\": 60}"}', [("timer_start", {"seconds": 60})]),
+    ('<tool_call>{"name": "a", "arguments": {"text": "x } y"}}</tool_call><tool_call>{"name": "b", "arguments": {}}</tool_call>',
+     [("a", {"text": "x } y"}), ("b", {})]),
+    ("I can't do that.", []),
+])
+def test_qwen_calls_read_in_every_shape(reply, want):
+    assert parse_tool_calls(reply) == want
+
+
+async def test_a_writer_that_fails_raises_instead_of_guessing():
+    w = LocalWriter(FakeQwen(fail=True))
+    with pytest.raises(RuntimeError):
         await w.generate("chat", "hi")
-    with pytest.raises(ConnectionError):
+    with pytest.raises(RuntimeError):
         await w.tool_calls("x", [])
     assert w.failures == 2
 
 
-async def test_no_writer_says_to_pick_a_model():
+async def test_no_writer_says_the_model_isnt_ready():
     from autm.models.writer import NoModel, NoWriter
-    with pytest.raises(NoModel, match="Pick a model"):
+    with pytest.raises(NoModel, match="isn't ready"):
         await NoWriter().generate("chat", "hi")
-
-
-async def test_anthropic_tool_use_blocks():
-    c = _Client.__new__(_Client)
-    c.p = Provider(kind="anthropic", model="claude-opus-5-5")
-
-    async def create(**kw):
-        c.sent = kw
-        return NS(content=[NS(type="text", text="ok"), NS(type="tool_use", name="timer_start", input={"seconds": 300})])
-    c.anthropic = NS(messages=NS(create=create))
-    decl = [{"type": "function", "function": {"name": "timer_start", "description": "Start a timer.",
-                                              "parameters": {"type": "object", "properties": {"seconds": {"type": "integer"}}}}}]
-    assert await c.tools("system", "five minute timer", decl, 256) == [("timer_start", {"seconds": 300})]
-    assert c.sent["tools"][0]["input_schema"]["properties"]["seconds"]["type"] == "integer"
 
 
 def test_keys_never_reach_logs():
@@ -90,17 +86,13 @@ def test_keys_never_reach_logs():
     assert "[redacted]" in guard.redact("key gsk_abcdefghijklmnopqrstuvwxyz0123")
 
 
-def test_server_switches_models_on_config():
+def test_everything_that_thinks_is_on_this_mac():
+    from autm.models.kev import KevDecider
     from autm.server import Backend
     b = Backend(token="t", load_models=False)
-    cfg = NS(writer=NS(kind=NS(value="openai"), base_url="http://localhost:1234/v1", api_key=None, model="qwen", voice=None),
-             eyes=NS(kind=NS(value="local"), base_url=None, api_key=None, model=None, voice=None), terms=["Autm"])
-    b._configure(cfg)
-    assert isinstance(b.writer, RemoteWriter) and b.seer is None and b.decider.ready.is_set()
-    cfg.writer = NS(kind=NS(value="local"), base_url=None, api_key=None, model=None, voice=None)
-    b._configure(cfg)
-    from autm.models.writer import NoWriter
-    assert isinstance(b.writer, NoWriter) and not b.decider.ready.is_set()
+    assert isinstance(b.decider, KevDecider) and isinstance(b.writer, LocalWriter) and b.seer.qwen is b.writer.qwen
+    b._configure(NS(terms=["Autm"], composio_key=None))
+    assert b.writer.terms == ["Autm"]
 
 
 async def test_transcribe_deletes_the_recording_and_rejects_unknown_engines():

@@ -57,15 +57,8 @@ class ActionKind(StrEnum):
     LAUNCH_APP = "launch_app"
     MENU = "menu"
     AX_ACTION = "ax_action"
-
-
-class RecordedKind(StrEnum):
-    CLICK = "click"
-    TYPE = "type"
-    KEY = "key"
-    MENU = "menu"
-    FOCUS = "focus"
-    WINDOW = "window"
+    DRAG = "drag"
+    HOVER = "hover"
 
 
 class ConfirmRisk(StrEnum):
@@ -126,21 +119,13 @@ class ErrorCode(StrEnum):
 
 class SettingsActionKind(StrEnum):
     REFRESH = "refresh"
-    DELETE_SKILL = "delete_skill"
-    FORGET_LEARNING = "forget_learning"
     CLEAR_DECISIONS = "clear_decisions"
-    REMOVE_GEMMA = "remove_gemma"
+    REMOVE_OLD_MODELS = "remove_old_models"
     SET_DECISION_LOG = "set_decision_log"
-    SET_AUTOPILOT = "set_autopilot"
-    SET_AUTOPILOT_DRIVER = "set_autopilot_driver"
-    INSTALL_SKILL = "install_skill"
-    SET_BROWSER_TOOL = "set_browser_tool"
-    SET_BROWSER_CDP = "set_browser_cdp"
     WIPE_MEMORY = "wipe_memory"
     FORGET_MEMORY = "forget_memory"
     SET_MEMORY = "set_memory"
     SET_LIVE_ANSWERS = "set_live_answers"
-    SET_CLEF = "set_clef"
     CONNECT_APP = "connect_app"
     DISCONNECT_APP = "disconnect_app"
 
@@ -148,7 +133,6 @@ class SettingsActionKind(StrEnum):
 class ProviderKind(StrEnum):
     LOCAL = "local"
     OPENAI = "openai"
-    ANTHROPIC = "anthropic"
     GROQ = "groq"
     ELEVENLABS = "elevenlabs"
     GEMINI = "gemini"
@@ -161,9 +145,6 @@ class ProviderKind(StrEnum):
     WHISTLE = "whistle"
     KOKORO = "kokoro"
     PIPER = "piper"
-    CLAUDE_CLI = "claude_cli"
-    CODEX_CLI = "codex_cli"
-    GEMINI_CLI = "gemini_cli"
 
 
 class TaskStepState(StrEnum):
@@ -325,31 +306,6 @@ class AskResult(Model):
     source: TaskSource
 
 
-class RecordStart(Model):
-    """Start watching the user demonstrate a flow ("learn this"). Reply: act_result."""
-    screenshots: bool | None = None  # Also capture a screenshot per step (needs Screen Recording)
-
-
-class RecordStop(Model):
-    """Stop recording. Reply: recording."""
-    discard: bool | None = None  # Throw the recording away (cancelled)
-
-
-class RecordedStep(Model):
-    kind: RecordedKind
-    app: str  # Bundle id
-    ts: float
-    element: AXNode | None = None  # The exact element used (no children)
-    value: str | None = None  # Typed text / key combo / menu path; never from secure fields
-    before: list[AXNode] | None = None  # Flat snapshot before the step
-    after: list[AXNode] | None = None  # Flat snapshot after the step
-    screenshot: str | None = None  # Temp PNG, deleted once learning finishes
-
-
-class Recording(Model):
-    steps: list[RecordedStep]
-
-
 class ChatTurn(Model):
     role: str
     text: str
@@ -401,18 +357,12 @@ class TaskQueued(Model):
 class SettingsAction(Model):
     """From the Settings window. The backend answers with settings_info (also for refresh)."""
     action: SettingsActionKind
-    name: str | None = None  # delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp; connect_app / disconnect_app: the app (gmail, outlook, slack)
+    name: str | None = None  # connect_app / disconnect_app: the app (gmail, outlook, slack); forget_memory: the entry's id
     value: bool | None = None  # set_decision_log: on/off
 
 
-class SkillInfo(Model):
-    name: str
-    description: str
-    triggers: list[str]
-
-
 class ModelInfo(Model):
-    name: str  # Clef / Encoder / Gemma
+    name: str  # Kev / Qwen / an old download
     repo: str  # Hugging Face repo id
     size_bytes: int  # On disk; 0 = not downloaded
     loaded: bool
@@ -420,22 +370,14 @@ class ModelInfo(Model):
 
 class SettingsInfo(Model):
     """What the backend knows and stores, for the Settings window."""
-    skills: list[SkillInfo]
-    models: list[ModelInfo]
+    models: list[ModelInfo]  # The models on this Mac (Kev, Qwen, Whisper...), with their size on disk
     decision_log: bool
     decision_count: int | None = None
     data_dir: str
     message: str | None = None  # Result of the last action, shown once
-    store: list[StoreItem] | None = None
-    autopilot: bool | None = None  # Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
-    autopilot_driver: str | None = None  # autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)
-    autopilot_mcp: str | None = None  # computer-use-mcp status: ready, or what's missing
-    browser_tool: bool | None = None  # web goals go through Playwright (text snapshot, act by ref)
-    browser_cdp: bool | None = None  # attach to your running Chrome over CDP (off by default)
     memory: list[MemoryItem] | None = None
     memory_on: bool | None = None
     live_answers: bool | None = None  # spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
-    clef_on: bool | None = None  # Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides
     connectors: list[ConnectorInfo] | None = None  # Apps Autm can reach for you, and whether each is connected
 
 
@@ -445,7 +387,7 @@ class ErrorPayload(Model):
 
 
 class Provider(Model):
-    """One model choice. The key is held in memory by the backend, never logged or saved."""
+    """One voice engine choice. The key is held in memory by the backend, never logged or saved."""
     kind: ProviderKind
     base_url: str | None = None  # OpenAI-compatible servers: https://api.openai.com/v1, http://localhost:11434/v1 (Ollama)...
     api_key: str | None = None
@@ -454,15 +396,13 @@ class Provider(Model):
 
 
 class ProviderConfig(Model):
-    """Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Clef always runs on this Mac."""
-    writer: Provider
-    eyes: Provider
+    """Your dictionary and connector key. Every model that thinks runs on this Mac (Kev decides, Qwen writes and sees); only voices can be a cloud service, set per request."""
     terms: list[str] | None = None  # Dictionary terms, so writing spells them right
     composio_key: str | None = None  # Composio API key (Settings › Connectors): Gmail, Outlook and Slack. Held in memory, never logged or saved
 
 
 class TestProvider(Model):
-    """Settings › Test: reach the provider, list its models."""
+    """Settings › Voice › Test: reach the voice provider, list its models."""
     provider: Provider
     area: str
 
@@ -528,20 +468,6 @@ class TaskSteps(Model):
     goal: str | None = None  # What it's working toward, short
 
 
-class StoreItem(Model):
-    """A ready-made workflow in the Skill Store."""
-    id: str
-    name: str
-    description: str
-    category: str
-    kind: str  # routine (spoken steps, run in order) | goal (Autopilot works toward it on screen)
-    triggers: list[str]
-    apps: list[str] | None = None  # Apps or sites it uses
-    symbol: str | None = None  # SF Symbol
-    author: str | None = None
-    installed: bool
-
-
 class MemoryItem(Model):
     """One remembered episode (Settings › Privacy › Memory)."""
     id: str
@@ -588,8 +514,6 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "task_queued": TaskQueued,
     "widget": Widget,
     "chat_reply": ChatReply,
-    "record_start": RecordStart,
-    "record_stop": RecordStop,
     "settings_info": SettingsInfo,
     "hello": Hello,
     "user_task": UserTask,
@@ -602,7 +526,6 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "confirm_result": ConfirmResult,
     "cancel_task": CancelTask,
     "ask_result": AskResult,
-    "recording": Recording,
     "settings_action": SettingsAction,
     "widget_result": WidgetResult,
     "chat": Chat,
@@ -618,8 +541,8 @@ TYPE_TO_MODEL: dict[str, type[Model]] = {
     "polished": Transcript,
 }
 
-FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'task_steps', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'record_start', 'record_stop', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error', 'polished'})
-FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'recording', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error', 'polish'})
+FROM_PYTHON = frozenset({'hello_ack', 'ui_state', 'task_started', 'task_progress', 'task_finished', 'task_steps', 'get_tree', 'get_screen_text', 'get_screenshot', 'act', 'speak', 'confirm', 'ask', 'task_queued', 'widget', 'chat_reply', 'settings_info', 'provider_result', 'transcript', 'audio_clip', 'error', 'polished'})
+FROM_SWIFT = frozenset({'hello', 'user_task', 'voice_state', 'tree', 'screen_text', 'screenshot', 'act_result', 'permission_status', 'confirm_result', 'cancel_task', 'ask_result', 'settings_action', 'widget_result', 'chat', 'provider_config', 'test_provider', 'transcribe', 'synthesize', 'error', 'polish'})
 
 
 def parse(raw: str | bytes) -> tuple[Envelope, Model | None]:

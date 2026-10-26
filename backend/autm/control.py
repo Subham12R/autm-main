@@ -82,6 +82,19 @@ class Control:
         args = {"dx": dx, "dy": dy} | ({"node_id": node_id} if node_id else {"x": x, "y": y} if x is not None else {})
         await self.act(ActionKind.SCROLL, **args)
 
+    async def drag(self, node_id: str | None = None, *, x: float | None = None, y: float | None = None,
+                   to_node_id: str | None = None, to_x: float | None = None, to_y: float | None = None,
+                   confirm: bool = False) -> None:
+        """Press on `node_id` (or x, y), move, release on `to_node_id` (or to_x, to_y): a file onto a folder,
+        a slider's thumb, a window's edge. Dropping onto something risky (the Trash) asks first in Swift."""
+        start = {"node_id": node_id} if node_id else {"x": x, "y": y}
+        end = {"to_node_id": to_node_id} if to_node_id else {"to_x": to_x, "to_y": to_y}
+        await self.act(ActionKind.DRAG, confirm, **start, **end)
+
+    async def hover(self, node_id: str | None = None, *, x: float | None = None, y: float | None = None) -> None:
+        """Move the pointer over `node_id` (or x, y) and leave it there: a hover menu, a tooltip."""
+        await self.act(ActionKind.HOVER, **({"node_id": node_id} if node_id else {"x": x, "y": y}))
+
     async def menu(self, path: str | list[str], bundle_id: str | None = None, confirm: bool = False) -> None:
         await self.act(ActionKind.MENU, confirm, path=path, bundle_id=bundle_id)
 

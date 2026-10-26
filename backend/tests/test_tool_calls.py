@@ -1,16 +1,9 @@
-"""Item 5 regressions, one per failure in the logs: invalid tool arguments dropped in silence, a cart
-request filed as a to-do, an Autopilot reply cut off by the token limit."""
+"""Item 5 regressions, one per failure in the logs: invalid tool arguments dropped in silence; and the
+grounding that keeps a model's arguments to what was said."""
 
-import json
-
-import pytest
-
-from autm.agent import autopilot
 from autm.tools import registry
 from autm.tools.calls import check, checked_call
 from autm.tools.select import by_gemma
-from tests.test_autopilot import FakeControl, hooks
-from tests.test_autopilot import fast  # noqa: F401 (fixture)
 
 
 class Model:
@@ -56,30 +49,8 @@ async def test_the_selector_keeps_the_tool_but_not_bad_arguments():
     assert pick.tool is DARK and pick.args == {}             # the tool asks for what it needs
 
 
-def test_a_cart_request_is_autopilots_not_a_todo():
-    # log 16:13:12: "add a one piece manga in my cart amazon" became a to-do with the whole sentence
-    assert autopilot.wants("add a one piece manga in my cart amazon")
-    assert autopilot.wants("can you add a item in my card in Amazon")    # "card": what speech heard
-
-
-class RawSeer:
-    loaded = True
-
-    def __init__(self, *raw):
-        self.raw = list(raw)
-
-    async def see(self, image, system, prompt, max_tokens=300):
-        return self.raw.pop(0) if self.raw else json.dumps({"action": "done", "summary": "ok"})
-
-
-async def test_a_reply_cut_off_by_the_token_limit_still_acts():
-    # log 05:42:19 and 16:14:26: valid JSON until the "thought" ran out of tokens -> "wasn't JSON", twice, stop
-    cut = '```json\n{"step": "Add to cart", "action": "click", "mark": 2, "thought": "The goal is to add the hub to the cart and the button'
-    ctl = FakeControl()
-    h, _ = hooks()
-    assert await autopilot.Autopilot(ctl, RawSeer(cut), None, h).run("add the usb hub to my cart") == "ok"
-    assert any(c[0] == "click" for c in ctl.calls)
-
-
-def test_a_cut_off_reply_without_an_action_is_not_invented():
-    assert autopilot.salvage('{"thought": "The user wants to add an item to their cart. I need') == {}
+async def test_a_still_invalid_call_keeps_its_valid_grounded_part():
+    m = Model([("notch_start_timer", {"seconds": "soon", "label": "pasta"})],
+              [("notch_start_timer", {"seconds": "soon", "label": "pasta"})])
+    pick = await by_gemma(m, "start the pasta timer", [TIMER], [TIMER.description], {TIMER.name: 0.4})
+    assert pick.args == {"label": "pasta"}                   # never run on nothing, never on a made-up length

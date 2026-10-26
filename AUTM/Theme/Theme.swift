@@ -2,7 +2,7 @@ import SwiftUI
 
 enum Theme {
     static let expandedSize = CGSize(width: 420, height: 120)   // notch clearance + one icon row
-    static let stepsWidth: CGFloat = 470                        // the agent row with Autopilot's checklist
+    static let stepsWidth: CGFloat = 470                        // the agent row with a multi-step task's checklist
     static let stepRow: CGFloat = 21
     static let maxStepRows = 5
     static let confirmSize  = CGSize(width: 440, height: 160)   // prompt + detail + Approve / Deny

@@ -1,8 +1,8 @@
 """What every writer shares: the reply types, JSON and reply cleanup, and the skills built on
 `generate` (compose, command, answer, fill, rerank).
 
-Writing runs on the model you picked in Settings › Models (models/providers.py). Nothing loads on
-this Mac: until a model is picked, `NoWriter` says so instead of guessing.
+Writing runs on Qwen3.5-4B on this Mac (models/local.py). If it can't load (no download yet, too
+little memory), `NoWriter` says so instead of guessing.
 """
 
 from __future__ import annotations
@@ -16,11 +16,11 @@ from .. import prompts
 
 log = logging.getLogger("autm.writer")
 
-PICK_A_MODEL = "Pick a model in Settings › Models first"
+NO_WRITER = "The writing model isn't ready yet. Check Settings › Privacy › Models"
 
 
 class NoModel(RuntimeError):
-    """No cloud model picked yet (or it's unreachable)."""
+    """The writing model isn't loaded (still downloading, or it couldn't load)."""
 
 
 @dataclass
@@ -126,11 +126,11 @@ def strip_wrappers(text: str) -> str:
 
 
 class NoWriter(Writer):
-    """Before a model is picked: every request fails with a line the notch can show."""
+    """While the writing model can't run: every request fails with a line the notch can show."""
 
     async def generate(self, skill: str, user: str, max_tokens: int = 160) -> Generation:
-        raise NoModel(PICK_A_MODEL)
+        raise NoModel(NO_WRITER)
 
     async def tool_calls(self, request: str, declarations: list[dict], context: str = "",
                          max_tokens: int = 220) -> list[tuple[str, dict]]:
-        raise NoModel(PICK_A_MODEL)
+        raise NoModel(NO_WRITER)

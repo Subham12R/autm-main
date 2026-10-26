@@ -3,9 +3,9 @@
 Measures the code paths the app runs, on this Mac:
 
   rules      exact tool phrases: hit rate on the tools' own phrasings, false hits on near misses
-  decider    the real selector (encoder shortlist + one Clef choice + policy) on held-out phrasings:
+  decider    the real selector (one Kev choice over every tool + policy) on held-out phrasings:
              right tool, wrong tool (the costly case), or no pick (falls through, safe)
-  gemma      native tool calls: arguments checked field by field against what was said
+  gemma      the writer's tool calls: arguments checked field by field against what was said
   e2e        mixed requests through the whole agent loop (actions stubbed): did the right tool or
              skill run, and how long routing took
   session    your own requests from test sessions (labels/*.jsonl), against what they should have done
@@ -68,7 +68,7 @@ E2E = [  # (request, expected: tool name, a skill name, or "chain")
     ("play my liked songs on spotify", "spotify.liked"), ("next song on spotify", "spotify.next"),
     ("set a 25 minute timer and play my liked songs on spotify", "chain"),
     ("open textedit", "open_app"), ("how big is my downloads folder", "terminal"),
-    # said differently: Clef's job
+    # said differently: Kev's job
     ("is my keyboard running low", "notch.show_batteries"), ("hold the countdown for a sec", "timer.pause"),
     ("time my focus in sprints with breaks", "timer.pomodoro"), ("what was the last thing I copied", "clipboard.get"),
     ("I need something to read on camera about our new feature", "prompter.write"),
@@ -164,7 +164,7 @@ async def bench_decider(decider, rng: random.Random, gemma=None) -> dict:
 
 async def bench_session(decider, gemma) -> dict:
     """Your own sentences from test sessions (labels with source "session"):
-    exact phrase, else Clef (+ Gemma when unsure), against what they should have done."""
+    exact phrase, else Kev (+ Gemma when unsure), against what they should have done."""
     import json as _json
 
     from ..actor.log import data_dir
@@ -285,9 +285,9 @@ async def bench_e2e(decider, gemma) -> dict:
 
 
 async def run(skip_gemma: bool, seed: int) -> dict:
-    from ..models.cloud import from_env
+    from ..models.local import load_local
 
-    decider, writer = from_env()
+    decider, writer = await load_local(writer=not skip_gemma)
     MODEL_ID = decider.label
     gemma = None if skip_gemma else writer
     from ..tools import registry
@@ -306,11 +306,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--out", type=Path)
     ap.add_argument("--skip-gemma", action="store_true")
     ap.add_argument("--seed", type=int, default=11)
-    ap.add_argument("--shortlist", type=int, default=None, help="tools Clef chooses between per request (0 = all)")
     args = ap.parse_args(argv)
-    if args.shortlist is not None:
-        from ..tools import select
-        select.SHORTLIST = args.shortlist
     result = asyncio.run(run(args.skip_gemma, args.seed))
     text = json.dumps(result, indent=1, default=str)
     if args.out:

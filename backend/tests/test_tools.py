@@ -135,7 +135,7 @@ class PickDecider(FakeDecider):
         self.description, self.route = description, None
 
     async def choose(self, state, instructions, options):
-        from autm.models.cloud import Decision
+        from autm.models.decider import Decision
         hit = next((o for o in options if o.endswith(self.description)), "something else")
         return Decision(hit, 0.9)
 
@@ -187,7 +187,7 @@ class ChoosingDecider:
         return {"answers": {qid: {"choice": top, "confidence": p[top], "answer_confidence": p[top], "probabilities": p}}}
 
 
-async def test_tool_pick_is_one_choice_over_the_shortlist_plus_none():
+async def test_tool_pick_is_one_kev_choice_over_every_tool_plus_none():
     from autm import prompts
     from autm.agent.loop import DECIDER_TOOLS
     d = ChoosingDecider({"timer.pause": 0.8})
@@ -195,8 +195,8 @@ async def test_tool_pick_is_one_choice_over_the_shortlist_plus_none():
     assert pick and pick.tool.name == "timer.pause" and pick.how == "decider" and pick.confidence == 0.8
     (q,) = d.questions[0].values()
     assert q["type"] == "choice" and q["instructions"] == prompts.DECIDER_WHICH_TOOL
-    assert len(q["criteria"]) == select.SHORTLIST + 1 and q["criteria"][select.NONE] == prompts.DECIDER_NO_TOOL
-    assert "timer.pause" in q["criteria"] and len(pick.options) == select.SHORTLIST
+    assert len(q["criteria"]) == len(DECIDER_TOOLS) + 1 and q["criteria"][select.NONE] == prompts.DECIDER_NO_TOOL
+    assert "timer.pause" in q["criteria"] and pick.options[0] == registry.BY_NAME["timer.pause"].description
 
 
 @pytest.mark.parametrize("probs", [
@@ -232,21 +232,6 @@ def test_dictated_todos(said, item):
 
 def test_have_to_do_is_not_a_todo():
     assert rules.clean("I have to do laundry") == "I have to do laundry"
-
-
-@pytest.mark.parametrize("said, name", [
-    ("enable teach mode", ""), ("teach mode", ""), ("Hey Autm, start teach mode.", ""), ("I want to teach you something", ""),
-    ("learn a new skill", ""), ("teach you how to send an invoice", "send an invoice"), ("learn how to export a pdf", "export a pdf"),
-])
-def test_teach_phrases(said, name):
-    from autm.learn import teach
-    assert teach.is_teach(rules.clean(said) or said) == name
-
-
-@pytest.mark.parametrize("said", ["teach me spanish", "what is teach mode", "the teacher mode setting"])
-def test_not_teach(said):
-    from autm.learn import teach
-    assert teach.is_teach(rules.clean(said) or said) is None
 
 
 @pytest.mark.parametrize("said", ["remove the event from my calendar today", "delete the exam event",
@@ -287,12 +272,6 @@ def test_volume_to_full_is_max():
     assert parse_volume("can you increase my mac volume to a full").level == 100
 
 
-@pytest.mark.parametrize("said", ["it's done", "Done", "okay done", "that's all", "finish recording"])
-def test_done_phrases(said):
-    from autm.learn import teach
-    assert teach.is_done(said)
-
-
 def test_decider_pick_needs_its_words():
     t = registry.BY_NAME["mac.mute"]
     assert select.allowed(t, "minimise all the apps that I have open") is not None
@@ -300,10 +279,10 @@ def test_decider_pick_needs_its_words():
     assert select.allowed(registry.BY_NAME["files.find"], "how it's going") is not None
 
 
-def test_gemma_cant_invent_numbers():
-    import re as _re
-    assert not select._NUMBERISH.search("can you decrease the brightness")
-    assert select._NUMBERISH.search("set the brightness to 40") and select._NUMBERISH.search("give me half an hour")
+def test_a_model_cant_invent_numbers():
+    from autm.tools.grounding import NUMBER
+    assert not NUMBER.search("can you decrease the brightness")
+    assert NUMBER.search("set the brightness to 40") and NUMBER.search("give me half an hour")
 
 
 def test_default_browser_aliases():

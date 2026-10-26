@@ -1,9 +1,9 @@
-"""Deciding notch-widget requests: rule, then Clef, then policy.
+"""Deciding notch-widget requests: rule, then Kev, then policy.
 
 1. Rule     anchored phrases in apps/notch.py ("set a timer for 5 minutes"). Certain; ~0 ms.
-2. Gate     only requests with widget words ever reach Clef (timer, weather, calendar, battery...),
+2. Gate     only requests with widget words ever reach Kev (timer, weather, calendar, battery...),
             so ordinary app work never pays for this step.
-3. Clef     one batched call: "is this about the notch?" plus one yes/no per intent ("This request
+3. Kev     one batched call: "is this about the notch?" plus one yes/no per intent ("This request
             asks to add an event to my calendar."); the best must clear its floor and beat the
             runner-up. One yes/no per option measured better than a single many-way choice for
             routing, and held up the same way here.
@@ -41,7 +41,7 @@ SHOW_ONLY = re.compile(r"\b(?:add|put|schedule|book|create|set|start|stop|cancel
 
 YES_FLOOR = 0.5            # the best intent must be more likely yes than no
 MARGIN = 0.15              # and clearly ahead of the runner-up
-GATE_FLOOR = 0.5           # and Clef must agree the request is about the notch at all
+GATE_FLOOR = 0.5           # and Kev must agree the request is about the notch at all
 
 
 @dataclass
@@ -50,11 +50,11 @@ class Pick:
     match: re.Match | None
     how: str                # "rule" | "decider"
     confidence: float
-    options: list[str]      # what Clef chose between (for the decision log)
+    options: list[str]      # what Kev chose between (for the decision log)
 
 
 def options() -> tuple[list[str], dict[str, Intent]]:
-    """Clef's choices: every notch intent's description (the refusal included, so asking to
+    """Kev's choices: every notch intent's description (the refusal included, so asking to
     delete lands there instead of on "add"), plus "something else"."""
     by_label = {i.description: i for i in notch.NOTCH.intents}
     return list(by_label) + [prompts.NOTCH_NONE], by_label
@@ -68,7 +68,7 @@ def by_rule(task: str) -> Pick | None:
 
 
 def allowed(intent: Intent, task: str) -> str | None:
-    """Why a Clef pick can't be acted on, or None if policy allows it."""
+    """Why a Kev pick can't be acted on, or None if policy allows it."""
     policy = notch.POLICY[intent.key]
     if policy.risk == "never":
         return None                                     # the refusal intent explains itself

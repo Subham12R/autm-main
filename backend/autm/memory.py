@@ -7,14 +7,13 @@ re-embedded on first use. Kinds:
   outcome     a task, how it was routed, which tool ran with what, ok or not and the summary
   reflection  after a failure: the cause, what to do instead ("avoid notch.add_todo for this"),
               written by the agent loop. The next similar request reads it before routing
-  shortcut    after the same task succeeded the same way PROMOTE times: run that route directly
 
-Before routing, `advice(task)` recalls the closest episodes (cosine distance <= NEAR): tools to avoid,
-a shortcut to take, notes for the planner. After the task, `remember(...)` writes the outcome (deduped:
-the same task, route and result just counts up), a reflection on failure, a shortcut on repeat success.
+Before routing, `advice(task)` recalls the closest episodes (cosine distance <= NEAR): tools to avoid
+and notes for the planner. After the task, `remember(...)` writes the outcome (deduped: the same task,
+route and result just counts up) and a reflection on failure. Nothing replays on its own: every request
+is routed afresh (shortcuts, older versions' replays, are no longer read and fade out).
 
-Growth is capped: duplicates merge, every row's weight decays (half-life 30 days; reflections and
-shortcuts 90), rows that decay below FLOOR are dropped, and past MAX_ROWS the oldest failures of a task
+Growth is capped: duplicates merge, every row's weight decays (half-life 30 days; reflections 90), rows that decay below FLOOR are dropped, and past MAX_ROWS the oldest failures of a task
 fold into one summary row. Settings › Memory lists it and wipes it (one row or everything).
 """
 
@@ -37,7 +36,6 @@ log = logging.getLogger("autm.memory")
 
 NEAR = 0.12                 # cosine distance for "the same kind of request"; set for the old 1024-d encoder,
                             # strict for MiniLM (a close paraphrase ~0.05-0.1): re-measure on real sessions
-PROMOTE = 3                 # successes the same way before it becomes a shortcut
 HALF_LIFE_DAYS = {"outcome": 30.0, "reflection": 90.0, "shortcut": 90.0, "summary": 60.0}
 FLOOR = 0.05
 MAX_ROWS = 2000
@@ -72,7 +70,6 @@ class Episode:
 class Advice:
     avoid_tools: set[str] = field(default_factory=set)
     avoid_routes: set[str] = field(default_factory=set)
-    shortcut: Episode | None = None
     notes: list[str] = field(default_factory=list)
     recalled: list[Episode] = field(default_factory=list)
 
@@ -190,19 +187,14 @@ class Memory:
                 if e.route and not e.tool:
                     a.avoid_routes.add(e.route)
                 a.notes.append(f"Last time: {e.cause}" + (f". Instead: {e.fix}" if e.fix else ""))
-            elif e.kind == "shortcut" and a.shortcut is None and norm(e.task) == norm(task):
-                # only the same request: "start my focus timer" shouldn't replay for "a 5 minute timer"
-                a.shortcut = e
-        if a.shortcut and a.shortcut.tool in a.avoid_tools:
-            a.shortcut = None
         return a
 
     # MARK: write
 
     async def remember(self, task: str, ok: bool, route: str = "", tool: str = "", args: dict | None = None,
                        summary: str = "", denied: bool = False) -> None:
-        """One finished task: its outcome; a reflection when it failed on its own; a shortcut after
-        PROMOTE identical successes. A step you said no to isn't the agent's failure: no reflection."""
+        """One finished task: its outcome, and a reflection when it failed on its own. A step you said
+        no to isn't the agent's failure: no reflection."""
         if not task.strip():
             return
         async with self._lock:
@@ -214,19 +206,12 @@ class Memory:
             if same:
                 self.db.execute("update episodes set count=count+1, used=?, summary=? where id=?",
                                 (time.time(), guard.redact(summary)[:300], same[0]))
-                count = same[1] + 1
             else:
                 self._add("outcome", task, vec, route=route, tool=tool, args=args, ok=ok, summary=summary)
-                count = 1
             if ok:
                 # it worked: earlier reflections about this exact tool for this task no longer apply
                 self.db.execute("delete from episodes where kind='reflection' and norm=? and tool=? and tool!=''",
                                 (n, tool))
-                if count >= PROMOTE and route and not self.db.execute(
-                        "select 1 from episodes where kind='shortcut' and norm=?", (n,)).fetchone():
-                    self._add("shortcut", task, vec, route=route, tool=tool, args=args, ok=True,
-                              summary=f"worked {count} times via {tool or route}")
-                    log.info("memory: %r is now a shortcut to %s", task, tool or route)
             elif not denied:
                 fix = f"don't use {tool}; try another way" if tool else f"don't route it to {route}; try another way"
                 self._add("reflection", task, vec, route=route, tool=tool, ok=False, cause=summary or "it failed",

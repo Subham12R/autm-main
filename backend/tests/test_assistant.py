@@ -23,9 +23,9 @@ class Writer(FakeGemma):
         return [self.script.pop(0)] if self.script else []
 
 
-def agent(writer, session=None, decider=None):
+def agent(writer, session=None, decider=None, screen=("Inbox", "Reply")):
     return AgentLoop(session or FakeSession(), decider or FakeDecider(route="ui_action", conf=0.2), writer, APPS,
-                     control=FakeControl([tree("Inbox", "Reply")]), decisions=NullLog())
+                     control=FakeControl([tree(*screen)]), decisions=NullLog())
 
 
 async def test_talk_gets_an_answer_not_a_guessed_click():
@@ -34,11 +34,11 @@ async def test_talk_gets_an_answer_not_a_guessed_click():
     await agent(w, s).run("ok I am going to take a little break now")
     assert s.finished().ok and s.finished().summary == "Sounds good, enjoy the break."
     request, tools, context = w.seen[0]
-    assert "assistant_say" in tools and "assistant_on_screen" in tools
+    assert "assistant_say" in tools and "assistant_on_screen" not in tools     # no Autopilot any more
     assert "On screen" in context and "Inbox" in context
 
 
-async def test_a_follow_up_uses_what_was_just_said(monkeypatch):
+def gmail(monkeypatch):
     sent = []
 
     async def connected(slug):
@@ -50,16 +50,32 @@ async def test_a_follow_up_uses_what_was_just_said(monkeypatch):
     monkeypatch.setattr(CLIENT, "api_key", "k")
     monkeypatch.setattr(CLIENT, "connected", connected)
     monkeypatch.setattr(CLIENT, "run", run)
-    w = Writer(("assistant_say", {"text": "Who should I send it to?"}),
-               ("gmail_draft", {"to": "gdgkolkata25@gmail.com", "subject": "Following up on the MOU",
-                                "body": "Hi, you asked us to ping on Friday. Any update on the MOU?"}))
-    a = agent(w)
+    return sent
+
+
+DRAFT = ("gmail_draft", {"to": "gdgkolkata25@gmail.com", "subject": "Following up on the MOU",
+                         "body": "Hi, you asked us to ping on Friday. Any update on the MOU?"})
+
+
+async def test_a_follow_up_uses_what_was_just_said_and_the_address_on_screen(monkeypatch):
+    sent = gmail(monkeypatch)
+    w = Writer(("assistant_say", {"text": "Who should I send it to?"}), DRAFT)
+    a = agent(w, screen=("Inbox", "GDG Kolkata <gdgkolkata25@gmail.com>", "Reply"))
     await a.run("hmm the GDG Kolkata thing from friday")
     await a.run("just ask them about the MOU", source="voice")
     _, tools, context = w.seen[1]
     assert "the GDG Kolkata thing from friday" in context        # the chat so far went with it
     assert ("GMAIL_SEND_EMAIL", {"to": "gdgkolkata25@gmail.com", "subject": "Following up on the MOU",
                                  "body": "Hi, you asked us to ping on Friday. Any update on the MOU?"}) in sent
+
+
+async def test_an_address_nobody_said_or_showed_is_asked_for_not_used(monkeypatch):
+    sent = gmail(monkeypatch)
+    s = FakeSession(answer="")                                      # you don't give one: nothing is sent
+    a = agent(Writer(("assistant_say", {"text": "Who should I send it to?"}), DRAFT), session=s)
+    await a.run("hmm the GDG Kolkata thing from friday")
+    await a.run("just ask them about the MOU", source="voice")
+    assert sent == [] and not s.finished().ok and "Who's it for" in s.finished().summary
 
 
 async def test_an_email_without_a_clear_who_goes_through_the_assistant(monkeypatch):

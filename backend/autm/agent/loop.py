@@ -1,8 +1,9 @@
 """The agent loop (spec 8): route, then observe -> decide -> act -> verify.
 
-Rules first (~0 ms), Clef for every decision (~0.5 s), Gemma only to write words. The click and
-form paths run through the Clef-first actor (autm.actor); its only path to Gemma is TextNeed.
-Every task narrates itself in the notch and logs per-stage timings.
+Rules first (~0 ms), Kev for every decision (one prefill, ~0.2-0.7 s), Qwen only to write words. The
+click and form paths run through the Kev-first actor (autm.actor); its only path to the writer is
+TextNeed. Every model-filled tool argument is grounded (tools/grounding.py). Every task narrates itself
+in the notch and logs per-stage timings.
 """
 
 from __future__ import annotations
@@ -21,16 +22,12 @@ from ..actor.actor import Actor, ActorFailure
 from ..actor.log import DecisionLog
 from ..actor.text_need import TextNeed
 from ..control import Control, ControlError
-from ..learn import teach
-from ..learn import workflow as workflows
-from ..learn.workflow import Library
 from ..models.base import Timings
 from ..perception.tree_prune import Item, prune
 from ..protocol import (AppRef, Ask, AskResult, ChatReply, Confirm, ConfirmResult, ConfirmRisk, Speak, TaskFinished, TaskProgress,
                         TaskStarted, Tree)
 from . import osa, policy, rules, terminal
-from . import assistant, autopilot, browser_pilot, bulk, mcp_client, planner
-from .. import browser as browser_tool
+from . import assistant, bulk, planner
 from .conversation import Conversation
 from . import answer as answers
 from .answer import Answerer
@@ -41,7 +38,8 @@ from .screen import screen_question
 from .apps import notch
 from ..tools import registry as tool_registry
 from ..tools import select as tool_select
-from ..tools.spec import ArgError, Tool
+from ..tools import grounding
+from ..tools.spec import Tool
 from ..tools.domains import browser as browser_tools
 from ..tools.domains import connect as connectors
 from ..tools.domains import page as page_tools
@@ -50,12 +48,12 @@ from .policy import Verdict
 
 log = logging.getLogger("autm.agent")
 
-GEMMA_SKILLS = {"compose_text", "terminal", "teach", "bulk", "answer"}
+GEMMA_SKILLS = {"compose_text", "terminal", "bulk", "answer"}
 TERMINAL_APPS = {"com.mitchellh.ghostty": "Ghostty", "com.googlecode.iterm2": "iTerm", "dev.warp.Warp-Stable": "Warp",
                  "com.apple.Terminal": "Terminal"}     # preference order when you just say "the terminal"
 NEVER_QUIT = {"com.autm.app", "com.apple.loginwindow", "com.apple.dock", "com.apple.systemuiserver"}
 
-# verbs that change *which kind* of thing happens: if the request says one and Clef's pick among an
+# verbs that change *which kind* of thing happens: if the request says one and Kev's pick among an
 # app's actions doesn't, the pick is wrong ("close Spotify" once became "pause the music")
 _CONTROL_VERBS = {"close", "quit", "exit", "kill", "hide", "minimize", "minimise", "uninstall", "delete",
                   "remove", "open", "launch", "send", "message", "text", "call", "share", "download", "install"}
@@ -93,14 +91,13 @@ def _verb_conflict(task: str, action: Tool | Intent) -> str | None:
     key = action.name.split(".", 1)[-1] if isinstance(action, Tool) else action.key
     offered = set(re.findall(r"[a-z]+", f"{key} {action.description}".lower()))
     missing = said - offered
-    return min(missing) if said and missing == said else None   # form_fill, ui_action and workflows make no Gemma calls
+    return min(missing) if said and missing == said else None
 # a handler's summary that admits nothing was done (they used to be reported as done)
 _SAYS_FAILED = re.compile(r"^\s*(?:I couldn't|I could not|I can't|I cannot|I don't see|I didn't find|I wasn't able|"
                           r"Couldn't|Can't|Nothing to|No\s+(?:\S+\s+)?(?:tab|window|chat|song|result)s? (?:is|are|was|were) )", re.I)
 # an answer to a question that means "stop", not a value
 _CANCEL_ANSWER = re.compile(r"^(?:no|nope|nah|cancel|stop|never ?mind|forget it|leave it|don't)"
                             r"(?:[\s,.!]+(?:no|cancel|stop|it|that|thanks|this|please))*[\s.!]*$", re.I)
-SKILL_P = 0.70          # Clef yes/no needed to run a taught skill whose trigger wasn't said verbatim
 _QUOTED = re.compile(r"[\"“‘'](.+?)[\"”’']")
 
 FRIENDLY = {
@@ -125,7 +122,7 @@ _ADDRESSED = re.compile(r"\b(?:can you|could you|would you|will you|please|i wan
                         r"show|find|start|stop|move|make|create|search|send|message|close|put|take)\b", re.I)
 
 
-# Tools Clef may pick for a request no exact phrase covered: global ones (widgets, the Mac, the new
+# Tools Kev may pick for a request no exact phrase covered: global ones (widgets, the Mac, the new
 # domains). App actions get their own app-aware choice (_adapter_for); the agent's skills (apps,
 # clicking, typing, the terminal, answers) keep their own rungs of the ladder.
 # Browser keys (back, close tab...) only make sense with a browser in front: _in_browser picks them.
@@ -165,19 +162,9 @@ async def _pid_of(bundle_id: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def _shares_a_word(task: str, wf: workflows.Workflow) -> bool:
-    """A taught skill is only considered when the request names something from it (its app, a noun in
-    its name, description or triggers); "mail" matches "email", "orders" matches "order"."""
-    said = _words(task)
-    own = _words(" ".join([wf.name, wf.description or "", *wf.triggers, (wf.app or "").rsplit(".", 1)[-1]]))
-    return any(a == b or (len(a) >= 4 and (a in b or b in a)) or a[:5] == b[:5] and len(a) >= 5 and len(b) >= 5
-               for a in said for b in own)
-
-
 class AgentLoop:
     def __init__(self, session: Any, decider: Any, gemma: Any, apps: rules.AppIndex, control: Control | None = None,
-                 decisions: DecisionLog | None = None, teacher: teach.Teacher | None = None,
-                 skills: Library | None = None, conversation: Conversation | None = None,
+                 decisions: DecisionLog | None = None, conversation: Conversation | None = None,
                  eyes: Any = None, memory: Any = None, answerer: Answerer | None = None):
         self.s = session
         self.memory = memory                      # autm.memory.Memory: what worked and failed before
@@ -188,19 +175,18 @@ class AgentLoop:
         self.apps = apps
         self.control = control or Control(session)
         self.decisions = decisions or DecisionLog()
-        self.teacher = teacher or teach.Teacher()
-        self.skills = skills or Library()
         self.task = ""
         self.t = Timings()
         self.conversation = conversation or Conversation()
-        self.answerer = answerer or Answerer()   # spoken questions: screen, live lookup or Gemma
-        self.eyes = eyes                          # models.providers.RemoteEyes (None until picked): questions about the screen
+        self.answerer = answerer or Answerer()   # spoken questions: screen, live lookup or the writer
+        self.eyes = eyes                          # models.local.LocalEyes: questions about the screen
         self.context_app: str | None = None      # set by "open X and …": the rest is about X
         self.routed: tuple[str, str | None, str | None] = ("", None, None)
         self.spoken = False                       # the summary is an answer to read aloud
         self.notch_ref: str | None = None         # decision-log id of this task's notch pick
         self.denied = False                       # you said no to an approval in this task
-        self._budget: Any = None                  # the task's time limit (Autopilot extends it)
+        self._budget: Any = None                  # the task's time limit (a bulk job extends it)
+        self._ranked: dict[str, float] = {}       # Kev's probability per tool for this request (the assistant starts there)
 
     def actor(self) -> Actor:
         return Actor(self.control, self.decider, self.text, decisions=self.decisions, ask=self._ask,
@@ -236,16 +222,13 @@ class AgentLoop:
                     await self._progress("Getting my words ready…")
                 self.gemma.prewarm()                                # load in parallel with the rest
             handler = getattr(self, f"_do_{skill}")
-            if skill == "teach":
-                summary = await handler(args, prefetch)
-            else:
-                try:
-                    async with asyncio.timeout(policy.TASK_TIMEOUT) as self._budget:
-                        summary = await handler(args, prefetch)
-                except TimeoutError:
-                    raise AgentFailure("That took too long, so I stopped")
-                finally:
-                    self._budget = None
+            try:
+                async with asyncio.timeout(policy.TASK_TIMEOUT) as self._budget:
+                    summary = await handler(args, prefetch)
+            except TimeoutError:
+                raise AgentFailure("That took too long, so I stopped")
+            finally:
+                self._budget = None
             ok = not _SAYS_FAILED.match(summary or "")       # "I couldn't find K" is not a success
         except asyncio.CancelledError:
             summary = "Stopped"
@@ -283,25 +266,15 @@ class AgentLoop:
             await self.s.send("speak", Speak(text=summary))
 
     async def _route(self, prefetch: asyncio.Task) -> tuple[str, dict]:
-        if (hint := teach.is_teach(self.task)) is not None:  # "learn this" / "learn how to X"
-            return "teach", {"hint": hint}
-        if (r := teach.routine(self.task)) is not None:    # "when I say start dev, open Cursor and …"
-            return "routine", {"trigger": r[0], "steps": r[1]}
         if pick := await self._connector():                 # Gmail/Outlook/Slack connected: they answer mail and Slack
             if pick.match is None and pick.tool.name in WRITES and self._has_writer():
                 return "assistant", {"prefer": [pick.tool]}   # who and what come from the request, chat and screen
-            return "tool", self._tool_args(pick)
-        if found := self.skills.match(self.task):           # a taught skill's trigger phrase
-            return "workflow", {"workflow": found[0], "params": found[1]}
-        if pick := self._shortcut():                        # worked the same way several times before
             return "tool", self._tool_args(pick)
         if self._question():                                # before "and" splits "check my screen and tell me …"
             if self.eyes is not None and answers.about_screen(self.task):   # "what's this error", "what's this wallpaper"
                 return "look", {}
             if answers.live_need(self.task, last_fx=self.answerer.last_fx) is not None:   # "what's the dollar at in rupees", "who won the match"
                 return "answer", {}
-        if autopilot._EXPLICIT.match(self.task) and self._autopilot_on():   # "autopilot: …"
-            return "autopilot", {"goal": autopilot.wants(self.task)}
         if m := rules.quit_browser(self.task, self.apps):   # "close my browser" quits it, not one tab
             return m.skill, m.args
         if parts := self._chain_parts():                    # "play lo-fi and set a 25 minute timer"
@@ -318,17 +291,14 @@ class AgentLoop:
             return "look", {}
         if bulk.wants(self.task):                           # "rename these 200 photos": one script, not 200 clicks
             return "bulk", {}
-        if (goal := autopilot.wants(self.task)) and self._autopilot_on():   # "book an uber to …", "order … on amazon"
-            return "autopilot", {"goal": goal}
         if m := rules.match(self.task, self.apps):          # exact commands: open X, press Y, type "Z"
             return m.skill, m.args
         if pick := self._usable(await self._adapter_for(prefetch)):   # the app's own scripting beats clicking
             return "tool", self._tool_args(pick)
         tools = [t for t in DECIDER_TOOLS if t.name not in self.advice.avoid_tools]
-        if pick := self._usable(await tool_select.by_decider(self.decider, self.task, tools, gemma=self.gemma)):
+        if pick := self._usable(await tool_select.by_decider(self.decider, self.task, tools, gemma=self.gemma,
+                                                             ranked=self._ranked)):
             return "tool", self._tool_args(pick)
-        if wf := await self._taught_skill_for():             # said differently than the trigger
-            return "workflow", {"workflow": wf, "params": {}}
         if self._question() and not answers.personal(self.task):   # general knowledge never falls into the terminal;
             return "answer", {}                                     # "how big is my downloads folder" still can
         if self._has_writer():                                # the general assistant: request + chat + screen -> one move
@@ -336,10 +306,10 @@ class AgentLoop:
         return await self._fallback_route()
 
     async def _fallback_route(self) -> tuple[str, dict]:
-        """Without a writing model: keyword hints, then Clef's yes/no per skill."""
+        """Without the writer: keyword hints, then Kev's yes/no per skill."""
         if h := rules.hint(self.task):                        # strong keywords
             return h, {}
-        if not self.decider.ready.is_set():                 # no API model: only the rules above understand
+        if not self.decider.ready.is_set():                 # Kev still loading: only the rules above understand
             return "no_model", {}
         d = await self.decider.route(self.task)                  # yes/no per skill, one call
         log.info("decider route %s (%.2f) %s", d.choice, d.confidence, {k: round(v, 2) for k, v in d.probabilities.items()})
@@ -358,8 +328,7 @@ class AgentLoop:
             log.info("memory recall skipped: %s", e)
             return Advice()
         if a.recalled:
-            self.trace["memory"] = {"avoid": sorted(a.avoid_tools), "shortcut": a.shortcut.tool if a.shortcut else None,
-                                    "notes": a.notes[:3]}
+            self.trace["memory"] = {"avoid": sorted(a.avoid_tools), "notes": a.notes[:3]}
         return a
 
     def _usable(self, pick: tool_select.Pick | None) -> tool_select.Pick | None:
@@ -386,15 +355,8 @@ class AgentLoop:
         log.info("connector %r -> %s", self.task, name)
         return tool_select.Pick(t, m, "rule", 1.0, args={k: v for k, v in (m.groupdict() if m else {}).items() if v})
 
-    def _shortcut(self) -> tool_select.Pick | None:
-        sc = self.advice.shortcut
-        if sc is None or sc.route != "tool" or not (t := tool_registry.find(sc.tool)):
-            return None
-        log.info("memory: shortcut %r -> %s", self.task, t.name)
-        return tool_select.Pick(t, None, "memory", 1.0, args=dict(sc.args))
-
     async def _remember(self, skill: str | None, ok: bool, summary: str) -> None:
-        if self.memory is None or not skill or skill in ("teach", "ask_user"):
+        if self.memory is None or not skill or skill == "ask_user":
             return
         if not ok and summary == "Something went wrong":     # a crash says nothing about whether the route was right
             return
@@ -438,7 +400,7 @@ class AgentLoop:
         if not scoped or not self.decider.ready.is_set():
             return None
         options: dict[str, Tool] = {}
-        for a in scoped:                                      # Clef picks within a small, closed set:
+        for a in scoped:                                      # Kev picks within a small, closed set:
             for t in tool_registry.for_app(a):                # the app's actions and the tools for it
                 if t.named_only and a not in named:
                     continue
@@ -559,25 +521,19 @@ class AgentLoop:
                 try:
                     done.append(await getattr(self, f"_do_{skill}")(sub, prefetch))
                 except (AgentFailure, ActorFailure) as e:
-                    if self._can_autopilot(e):              # a step didn't work: Autopilot picks it up from here
-                        log.info("chain step %r failed (%s); Autopilot takes over", self.task, e)
-                        self.task = whole
-                        return await self._autopilot(whole, done=[d for d in done if d])
                     raise AgentFailure(". ".join([*done, f"Then: {e}"])[:240] if done else str(e))
         finally:
             self.task = whole
         return ". ".join(s.rstrip(".") for s in done if s)[:240]
 
     async def _do_tool(self, args: dict, prefetch) -> str:
-        """Run a tool: typed arguments from the phrase, else Gemma's tool call, else ask; policy
-        confirms what needs confirming; the tool's own code does the work."""
+        """Run a tool: typed arguments from the phrase, else the writer's checked call; every argument a
+        model filled is grounded (tools/grounding.py) and anything still missing is asked for, never
+        guessed; a confirm card when policy says so; the tool's own code does the work."""
         pick: tool_select.Pick = args["pick"]
         t = pick.tool
         bundle = t.app.bundle_ids[0] if t.app and t.app.bundle_ids else None
         await self._progress(t.description[:1].upper() + t.description[1:40], bundle)
-        if t.confirm == "always" and not await self._confirm(f"{t.description[:1].upper()}{t.description[1:]}?", None,
-                                                             ConfirmRisk.WRITE):
-            raise AgentFailure("Okay, I left it")
 
         async def confirm(prompt: str, detail: str | None) -> bool:
             ok = await self._confirm(prompt, detail, ConfirmRisk.WRITE)
@@ -585,36 +541,45 @@ class AgentLoop:
             return ok
 
         async def fill() -> dict:
-            """Gemma 4's native tool call for this tool's arguments (validated, unknown keys dropped)."""
-            if self.gemma is None or not hasattr(self.gemma, "tool_calls"):
+            """The writer's tool call for this tool's arguments: validated, retried once, then only the
+            valid and grounded part kept."""
+            if not self._has_writer():
                 return {}
             await self._progress("Reading your request", bundle)
             from ..tools.calls import checked_call
             with self.t.stage("tool_args"):
                 got = await checked_call(self.gemma, self.task, [t])
-            if got.error:                         # still wrong after one retry: say so, and ask for what's missing
-                log.info("tool args %s rejected after a retry: %s", t.name, got.error)
-                if hasattr(self, "trace"):
-                    self.trace.setdefault("tool_errors", []).append(f"{t.name}: {got.error}"[:160])
+            if got.tool is None:
                 return {}
-            return got.args
+            kept, _missing, dropped = grounding.settle(t, got.raw or got.args, self.task, self._history_text(),
+                                                       await self._screen_text(prefetch))
+            if got.error or dropped:
+                log.info("tool args %s: kept %s, dropped %s (%s)", t.name, sorted(kept), dropped, got.error)
+                if hasattr(self, "trace"):
+                    self.trace.setdefault("tool_errors", []).append(f"{t.name}: {got.error or dropped}"[:160])
+            return kept
 
         ctx = Ctx(task=self.task, match=pick.match, gemma=self.gemma, ask=self._ask, confirm=confirm,
                   progress=lambda activity: self._progress(activity, bundle), control=self.control,
                   how=pick.how, args=dict(pick.args), fill=fill if t.params else None,
                   skill=lambda name, a: self._skill(name, a, prefetch))
         required = [p for p in t.params if p.required]
-        # most tools parse the request themselves and ask Gemma (ctx.param -> fill) only when they must;
-        # the ones that can't get their arguments filled here, and asked for when still missing
-        if t.prefill and required and any(not ctx.args.get(p.name) for p in required):
-            ctx.args.update({k: v for k, v in (await fill()).items() if v not in (None, "")})
-            ctx.fill = None
+        # most tools parse the request themselves and ask the writer (ctx.param -> fill) only when they must;
+        # the ones that can't, and every pick a model made, get their arguments here, and asked for when missing
+        if (t.prefill or pick.how in ("gemma", "assistant")) and required and any(not ctx.args.get(p.name) for p in required):
+            if t.prefill:
+                ctx.args.update({k: v for k, v in (await fill()).items() if v not in (None, "")})
+                ctx.fill = None
             for p in required:                          # still missing: ask rather than guess
                 if not ctx.args.get(p.name):
                     answer = await self._ask(f"{p.description[:1].upper()}{p.description[1:]}?", p.enum)
                     if not answer:
                         raise AgentFailure("Okay, never mind")
                     ctx.args[p.name] = answer
+        if grounding.needs_card(t, pick.how):
+            detail = "\n".join(f"{k}: {v}" for k, v in ctx.args.items() if v not in (None, ""))[:400] or None
+            if not await confirm(f"{t.description[:1].upper()}{t.description[1:]}?"[:80], detail):
+                raise AgentFailure("Okay, I left it")
         self.spoken = t.spoken
         if hasattr(self, "trace"):
             self.trace.setdefault("ran", []).append({"tool": t.name, "args": dict(ctx.args)})
@@ -631,6 +596,16 @@ class AgentLoop:
             raise AgentFailure(f"{app} didn't do it: {str(e)[:60]}")
         self.spoken = self.spoken or ctx.speak
         return summary
+
+    def _history_text(self) -> str:
+        return "\n".join(f"{said} {reply}" for said, reply, _ok in self.conversation.history()[-4:])
+
+    async def _screen_text(self, prefetch) -> str:
+        try:
+            tree = await asyncio.wait_for(asyncio.shield(prefetch), 1.0) if prefetch is not None else None
+        except Exception:
+            tree = None
+        return assistant.screen_text(tree)
 
     async def _skill(self, name: str, a: dict, prefetch) -> str:
         """The agent's own handlers, for tools built on them."""
@@ -655,19 +630,6 @@ class AgentLoop:
         await self._progress(f"Clicking {best.label}"[:40])
         await self.control.click(x=x, y=y, confirm=rules.is_risky_label(best.label))
         return f"Clicked {best.label}"
-
-    async def _taught_skill_for(self) -> workflows.Workflow | None:
-        skills = self.skills.all()
-        if not skills or not self.decider.ready.is_set() or not hasattr(self.decider, "yes_no"):
-            return None
-        skills = [wf for wf in skills if _shares_a_word(self.task, wf)]   # Swiggy never runs on a Discord sentence
-        if not skills:
-            return None
-        probs = await self.decider.yes_no({"request": self.task}, [
-            prompts.decider_runs_skill(wf.name, wf.description) for wf in skills])
-        best = max(range(len(skills)), key=lambda i: probs[i])
-        log.info("taught skill check: %s (%.2f)", skills[best].name, probs[best])
-        return skills[best] if probs[best] >= SKILL_P else None
 
     async def _do_adapter(self, args: dict, _prefetch) -> str:
         adapter: AppAdapter = args["adapter"]
@@ -739,7 +701,7 @@ class AgentLoop:
     async def _do_compose_text(self, _args: dict, prefetch) -> str:
         steps = intents.parse(self.task).steps
         if any(st.verb != "type" for st in steps):
-            # "write a reply saying…": the actor clicks Reply, Gemma only supplies the words
+            # "write a reply saying…": the actor clicks Reply, the writer only supplies the words
             tree = await self._settle(prefetch)
             return await self.actor().run(self.task, steps, tree)
         tree = await self._settle(prefetch)
@@ -763,7 +725,7 @@ class AgentLoop:
             with self.t.stage("gemma_command"):
                 try:
                     cmd, why = await self.gemma.command(self.task)
-                except ValueError:                           # Gemma's reply wasn't JSON, twice
+                except ValueError:                           # the writer's reply wasn't JSON, twice
                     raise AgentFailure("I couldn't work out a command for that")
         if not cmd:
             raise AgentFailure(why or "That's not something I can do from the terminal")
@@ -789,7 +751,7 @@ class AgentLoop:
                 folder = m.group(1) or m.group(2)
                 raise AgentFailure(f"macOS is asking to let Autm read {folder}. Click Allow, then ask again")
             raise AgentFailure("The command took too long, so I stopped it")
-        output = guard.redact(result.output)                 # Gemma and the log never see secrets
+        output = guard.redact(result.output)                 # the writer and the log never see secrets
         log.info("command exit=%s output=%r", result.code, output[:300])
         shown = f"$ {cmd}" if len(cmd) <= 48 else f"$ {cmd[:47]}…"
         if not output.strip():
@@ -860,16 +822,8 @@ class AgentLoop:
         except bulk.BulkFailure as e:
             raise AgentFailure(str(e)[:110])
 
-    # MARK: learning
-
-    async def _do_teach(self, args: dict, _prefetch) -> str:
-        if self.teacher.recording:
-            raise AgentFailure("I'm already watching; say “done” when you're finished")
-        return await self.teacher.run(self.s, self.gemma, args.get("hint", ""), progress=self._progress,
-                                      library=self.skills, ask=lambda q: self._ask(q))
-
     async def _do_look(self, _args: dict, _prefetch) -> str:
-        """Eyes: screenshot the front window, read it (OCR), and let Gemma's vision answer."""
+        """Eyes: screenshot the front window, read it (OCR), and let the eyes answer."""
         await self._progress("Looking at your screen")
         target = "screen" if answers.WHOLE_SCREEN.search(self.task) else "window"
         with self.t.stage("look"):
@@ -902,18 +856,21 @@ class AgentLoop:
 
     async def _do_assistant(self, args: dict, prefetch) -> str:
         """The general assistant (agent/assistant.py): the writer picks one move with the request, the
-        recent conversation and the screen in view; tools run as usual (confirm cards and all)."""
+        recent conversation and the screen in view, from the tools Kev ranked closest. Its arguments are
+        grounded like any model's, policy applies to every pick, and a call that stayed invalid keeps
+        only its valid part: what's missing is asked for, it never runs on nothing."""
         from ..models.writer import NoModel
         from ..tools.calls import checked_call
 
         tree = await self._settle(prefetch)
         app = self._app_name(tree.app) if tree and tree.app else None
         history = self.conversation.history()
-        ctx = assistant.context(history, app, assistant.screen_text(tree))
+        screen = assistant.screen_text(tree)
+        ctx = assistant.context(history, app, screen)
         prefer: list[Tool] = list(args.get("prefer") or [])
         names = {t.name for t in prefer} | set(self.advice.avoid_tools)
         pool = list({t.name: t for t in DECIDER_TOOLS + list(connectors.TOOLS) if t.name not in names}.values())
-        tools = prefer + await assistant.toolset(self.decider, self.task, pool)
+        tools = prefer + await assistant.toolset(self.decider, self.task, pool, ranked=self._ranked)
         await self._progress("Thinking it through")
         try:
             with self.t.stage("assistant"):
@@ -929,32 +886,32 @@ class AgentLoop:
         t = got.tool
         if t is None:
             raise AgentFailure("I'm not sure what to do with that. Can you say it another way?")
-        if got.error:                               # still invalid after the retry: the tool asks for what it needs
-            got.args = {}
         if t is assistant.SAY:
             self.spoken = True
-            return str(got.args.get("text") or "Okay")
-        if t is assistant.ON_SCREEN:
-            if not self._autopilot_on():
-                raise AgentFailure("That needs Autopilot. Turn it on in Settings › Skills")
-            return await self._autopilot(str(got.args.get("goal") or self.task))
+            return str((got.raw or got.args).get("text") or "Okay")
+        said = self._history_text()
+        kept, _missing, dropped = grounding.settle(t, got.raw or got.args, self.task, said, screen)
+        if dropped:
+            log.info("assistant args dropped for %s: %s", t.name, dropped)
+            self.trace.setdefault("tool_errors", []).append(f"{t.name}: {dropped}"[:160])
         if t is assistant.OPEN:
-            name = str(got.args.get("name") or "")
-            if m := rules.match(f"open {name}", self.apps):
+            name = str(kept.get("name") or "")
+            if name and (m := rules.match(f"open {name}", self.apps)):
                 self._note_route(m.skill, m.args)
                 return await getattr(self, f"_do_{m.skill}")(m.args, prefetch)
             raise AgentFailure(f"I couldn't find {name or 'that'} on this Mac")
-        # policy for the quiet widgets (a question never changes them); anything that sends asks on a card anyway,
-        # and "just ask them about the MOU" rightly needn't say "email" when the chat already did
-        if t.domain in tool_select.QUIET_DOMAINS and (why := tool_select.allowed(t, self.task)):
+        # policy for every pick; the verb a tool needs may come from the chat, or from the card that shows
+        # exactly what will be sent before it is ("just ask them about the MOU")
+        carded = t.name in grounding.SELF_CONFIRMING or grounding.needs_card(t, "assistant")
+        if why := tool_select.allowed(t, self.task, said, carded=carded):
             log.info("assistant pick %s refused by policy: %s", t.name, why)
             raise AgentFailure("I'm not sure what to do with that. Can you say it another way?")
-        pick = tool_select.Pick(t, None, "assistant", 1.0, args=got.args)
+        pick = tool_select.Pick(t, None, "assistant", 1.0, args=kept)
         self._note_route("tool", {"pick": pick})
         return await self._do_tool(self._tool_args(pick), prefetch)
 
     async def _do_answer(self, _args: dict, _prefetch) -> str:
-        """A question: looked up online when it's about right now (and Settings allow), else Gemma on this Mac."""
+        """A question: looked up online when it's about right now (and Settings allow), else the writer on this Mac."""
         from ..settings import load_prefs
         live = bool(load_prefs().get("live_answers", True))
         need = answers.live_need(self.task, last_fx=self.answerer.last_fx)
@@ -967,54 +924,8 @@ class AgentLoop:
             await self.s.send("chat_reply", ChatReply(text=said, task=False))
         return said
 
-    async def _do_routine(self, args: dict, _prefetch) -> str:
-        """Save a spoken routine: its steps are requests, run in order like a chain when you say it."""
-        trigger, said = args["trigger"], args["steps"]
-        parts = [p for p in tool_select.clauses(said) if p.strip()] or \
-            [p for p in re.split(r",\s*(?:and\s+)?|\s+and then\s+|\s+then\s+", said) if p.strip()]
-        # "open Cursor, my terminal and Spotify": a list after one verb is one step per item
-        steps: list[str] = []
-        for p in parts:
-            p = re.sub(r"^(?:you\s+(?:will|should|can)\s+|and\s+|then\s+)", "", p.strip(), flags=re.I)
-            m = re.match(r"^(open|launch|start|close|quit)\s+(.+)$", p, re.I)
-            items = re.split(r",\s*|\s+and\s+", m.group(2)) if m else []
-            if m and len(items) > 1 and all(self.apps.find(i) for i in items):
-                steps += [f"{m.group(1)} {i.strip()}" for i in items]
-            elif steps and not tool_select.instruction(rules.clean(p) or p) and self.apps.find(p):
-                steps.append(f"{steps[-1].split()[0]} {p}")      # "open Cursor, my terminal": the verb carries over
-            else:
-                steps.append(p)
-        if not steps:
-            raise AgentFailure("What should happen when you say it?")
-        wf = workflows.Workflow(name=trigger, description=f"When you say “{trigger}”: {said}"[:200], triggers=[trigger],
-                                steps=[workflows.WStep(kind="request", app="", say=s) for s in steps])
-        self.skills.save(wf)
-        return f"Saved “{trigger}”: {len(steps)} step{'s' if len(steps) != 1 else ''}. Say “{trigger}” to run it"
-
-    async def _do_workflow(self, args: dict, _prefetch) -> str:
-        wf: workflows.Workflow = args["workflow"]
-        params = dict(args.get("params") or {})
-        fill = lambda text: re.sub(r"\{(\w+)\}", lambda m: params.get(m.group(1), m.group(0)), text)   # noqa: E731
-        if wf.steps and all(s.kind == "goal" for s in wf.steps):      # a Skill Store goal: Autopilot does it
-            params = {**wf.guess(self.task), **params}                 # said differently: "… to newtown"
-            for name, what in wf.params.items():
-                if not params.get(name):
-                    answer = await self._ask(f"{what[:1].upper()}{what[1:]}?"[:80])
-                    if not answer:
-                        raise AgentFailure("Okay, never mind")
-                    params[name] = answer
-            await self._progress(f"Running {wf.name}"[:40])
-            return await self._autopilot(" Then: ".join(fill(s.say) for s in wf.steps), title=wf.name)
-        if wf.steps and all(s.kind == "request" for s in wf.steps):   # a spoken routine: each step is a request
-            return await self._do_chain({"parts": [fill(s.say) for s in wf.steps]}, _prefetch)
-        await self._progress(f"Running {wf.name}"[:40], wf.app)
-        return await workflows.run(wf, dict(args.get("params") or {}), self.actor(), self.task,
-                                   control=self.control, ask=self._ask)
-
     async def _do_no_model(self, _args: dict, _prefetch) -> str:
-        if getattr(self.decider, "label", None) == "clef":
-            raise AgentFailure("Clef is still loading, so I only know exact commands. Try again in a moment")
-        raise AgentFailure("I didn't understand that. Turn Clef on, or add an API key in Settings › Models")
+        raise AgentFailure("Kev is still loading, so I only know exact commands. Try again in a moment")
 
     async def _do_ask_user(self, _args: dict, _prefetch) -> str:
         raise AgentFailure("I'm not sure what you mean. Try saying it another way")
@@ -1104,18 +1015,8 @@ class AgentLoop:
         adapter, intent = args.get("adapter"), args.get("intent")
         self.routed = (skill, getattr(adapter, "name", None), getattr(intent, "key", None))
 
-    async def _do_ui_action(self, args: dict, prefetch) -> str:
-        """Clef's clicks; a longer request they can't finish goes to Autopilot (vision + accessibility)."""
-        try:
-            return await self._ui_action(args, prefetch)
-        except (AgentFailure, ActorFailure) as e:
-            if len(self.task.split()) > 4 and self._can_autopilot(e):
-                log.info("ui_action failed (%s); Autopilot takes over", e)
-                return await self._autopilot(self.task)
-            raise
-
-    async def _ui_action(self, _args: dict, prefetch) -> str:
-        """Clef-first: rules split the request into steps; each is matched, decided and verified."""
+    async def _do_ui_action(self, _args: dict, prefetch) -> str:
+        """Kev-first: rules split the request into steps; each is matched, decided and verified."""
         tree = await self._settle(prefetch) or await self._tree("frontmost", required=True)
         steps = intents.parse(self.task).steps
         if steps and all(s.implied for s in steps):
@@ -1144,8 +1045,8 @@ class AgentLoop:
             raise AgentFailure("That took too long, so I stopped")
 
     async def _plan_and_act(self, tree: Tree) -> str:
-        """Gemma plans what's left from the live screen; Clef does each step; repeat until done
-        (Gemma returns no steps), up to 3 rounds. Return after typing a message always asks first."""
+        """The writer plans what's left from the live screen; Kev does each step; repeat until done
+        (the writer returns no steps), up to 3 rounds. Return after typing a message always asks first."""
         actor = self.actor()
         app, name = tree.app, self._app_name(tree.app).title()
         tree, els = await actor.observe(app)
@@ -1180,71 +1081,6 @@ class AgentLoop:
             raise AgentFailure(f"I couldn't work out how to do that in {name}")
         ok = [d for d in done if not d.startswith("could not")]
         return ("Done: " + "; ".join(ok))[:120] if ok else f"I couldn't do that in {name}"
-
-    # MARK: Autopilot (multi-step goals on screen: vision + accessibility)
-
-    async def _do_autopilot(self, args: dict, _prefetch) -> str:
-        return await self._autopilot(str(args.get("goal") or self.task))
-
-    def _autopilot_on(self) -> bool:
-        from ..settings import load_prefs
-        # the screenshot model helps, but Clef (and the writer, reading the list of boxes) can drive without it
-        return bool(load_prefs().get("autopilot", True)) and (self.eyes is not None or self.decider.ready.is_set())
-
-    def _can_autopilot(self, e: Exception) -> bool:
-        """Hand a failure to Autopilot only when nothing was refused and it wasn't a permission problem."""
-        text = str(e)
-        return (self._autopilot_on() and not self.denied and not text.startswith(("Okay", "Allow", "Stopped"))
-                and "never mind" not in text)
-
-    async def _autopilot(self, goal: str, done: list[str] | None = None, title: str | None = None) -> str:
-        from ..settings import load_prefs
-        prefs = load_prefs()
-        if self._budget is not None:              # more time than a normal task: it works page by page
-            self._budget.reschedule(asyncio.get_running_loop().time() + autopilot.MAX_SECONDS + 130)
-
-        async def confirm(prompt: str, detail: str | None) -> bool:
-            ok = await self._confirm(prompt, detail, ConfirmRisk.WRITE)
-            self.denied = self.denied or not ok
-            return ok
-
-        hooks = autopilot.Hooks(
-            progress=lambda activity: self._progress(activity[:40]),
-            confirm=confirm,
-            ask=lambda q: self._ask(q),
-            steps=lambda steps: self.s.send("task_steps", steps),
-            find_app=self.apps.find,
-            app_name=self._app_name)
-        # a website goal: Playwright reads the page as text and acts by ref; native apps and pages the
-        # snapshot can't read (canvases) go on to the screenshot Autopilot below
-        if done is None and prefs.get("browser_tool", True) and browser_pilot.wants(goal) and browser_tool.available():
-            try:
-                session = await browser_tool.shared(confirm)
-                await self._progress(f"Browser: {(title or goal)[:30]}")
-                return await browser_pilot.BrowserPilot(session, self.gemma, self.eyes,
-                                                        progress=lambda s: self._progress(s[:40])).run(goal)
-            except autopilot.Finished as f:
-                raise AgentFailure(f.summary)
-            except browser_pilot.NotEnough as e:
-                log.info("browser pilot: %s; using the screen instead", e)
-            except Exception as e:                       # Chrome missing, Playwright broken: the screen way
-                log.warning("browser pilot unavailable (%s); using the screen instead", str(e)[:120])
-        pilot = autopilot.Autopilot(self.control, self.eyes, self.gemma, hooks,
-                                    driver=str(prefs.get("autopilot_driver", "autm")),
-                                    max_actions=int(prefs.get("autopilot_steps", autopilot.MAX_ACTIONS)),
-                                    decider=self.decider)
-        await self._progress(f"Autopilot: {(title or goal)[:28]}")
-        try:
-            summary = await pilot.run(goal, done)
-        except autopilot.Finished as f:
-            raise AgentFailure(f.summary)
-        except mcp_client.McpError as e:
-            raise AgentFailure(str(e)[:120])
-        finally:
-            if hasattr(self, "trace"):
-                self.trace["autopilot"] = {"goal": goal[:120], "driver": pilot.driver,
-                                           "turns": [t.did[:100] for t in pilot.turns]}
-        return summary
 
     # MARK: helpers
 

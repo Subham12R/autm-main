@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 /// Menu-bar item (spec M8): what Autm is doing, stop, pause listening, settings, quit.
-/// The icon is the orb: plain while idle, tinted while working or learning, faded when paused.
+/// The icon is the mascot: plain while idle, tinted while working, faded when paused.
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let state: NotchState
     private let voice: VoiceSettings
@@ -25,11 +25,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     // MARK: icon
 
-    private enum Look { case idle, working, learning, paused }
+    private enum Look { case idle, working, paused }
 
     private var look: Look {
         if !state.backendConnected || voice.paused { return .paused }
-        if state.learning { return .learning }
         return state.isWorking ? .working : .idle
     }
 
@@ -48,14 +47,12 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         let tint: NSColor? = switch look {
             case .idle, .paused: nil
             case .working: .systemGreen
-            case .learning: .systemRed
         }
         item.button?.image = Self.mascot(tint: tint, sleepy: look == .paused)
         item.button?.alphaValue = look == .paused ? 0.45 : 1
         item.button?.toolTip = switch look {
             case .idle: "Autm"
             case .working: "Autm is working"
-            case .learning: "Autm is learning"
             case .paused: state.backendConnected ? "Autm: listening paused" : "Autm is starting…"
         }
     }
@@ -115,7 +112,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private var statusLine: String {
         if !state.backendConnected { return "Starting…" }
-        if state.learning { return "Learning: show me, then say “done”" }
         if let task = state.task, state.isWorking { return "Working: \(task.label)" }
         if voice.paused { return "Listening paused" }
         return state.wakeArmed ? "Ready. Say “Hey Autm” or hold ⌥Space" : "Ready. Hold ⌥Space to talk"

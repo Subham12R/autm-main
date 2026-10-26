@@ -1,7 +1,7 @@
 """Adapter building blocks.
 
 An `Intent` is one thing an app can do directly (play liked songs, open a URL...). It has a
-plain-English description Clef chooses between, optional regex triggers that skip Clef
+plain-English description Kev chooses between, optional regex triggers that skip Kev
 entirely, and a `run(ctx)` that returns a one-line summary for the notch.
 """
 
@@ -37,8 +37,9 @@ class Ctx:
         return None
 
     async def param(self, name: str, describe: str) -> str | None:
-        """A parameter from the trigger or the tool call, else Gemma fills the tool's arguments
-        (one structured call for all of them), else the older free-form fill."""
+        """A parameter from the trigger or the tool call, else the writer fills the tool's arguments
+        (one checked, grounded call for all of them), else a free-form fill that is kept only when the
+        request says it (tools/grounding.py): never a value nobody said."""
         if value := self.group(name):
             return value
         if self.fill is not None:
@@ -47,10 +48,11 @@ class Ctx:
             if value := self.group(name):
                 return value
             return None
+        from ...tools.grounding import said_in
         d = await self.gemma.generate_json(
             "fill", f"Request: {self.task}\n\nFields:\n{name}: {describe}", max_tokens=60)
         value = str(d.get(name) or "").strip()
-        return value or None
+        return value if value and said_in(value, self.task) else None
 
 
 # MARK: volume wording, shared by the Mac and Spotify adapters

@@ -9,7 +9,7 @@ requests that fell through to the generic routes.
 
 `--labels` writes `<data>/testing/to-label.jsonl`: one line per flagged request with an empty
 `expect` field, for labeling (a tool name, a skill name, or "none"). Labeled lines (`<data>/labels/*.jsonl`)
-are what learn/benchmark.py's "session" score checks Clef's picks against.
+are what learn/benchmark.py's "session" score checks Kev's picks against.
 """
 
 from __future__ import annotations

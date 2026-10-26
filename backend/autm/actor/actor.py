@@ -1,6 +1,6 @@
-"""The Clef-first actor: observe -> match -> decide -> act -> verify, one step at a time.
+"""The Kev-first actor: observe -> match -> decide -> act -> verify, one step at a time.
 
-The matcher (with the sentence encoder's similarity) and Clef (the near-tie yes/no) decide every
+The matcher (with the sentence encoder's similarity) and Kev (the near-tie yes/no) decide every
 mouse and keyboard action; Gemma is reachable only through `TextNeed`, for words that don't exist
 yet. Every decision goes to the decision log, and its outcome follows.
 """

@@ -27,15 +27,8 @@ nonisolated enum ActionKind: String, Codable, Sendable, CaseIterable {
     case launchApp = "launch_app"
     case menu
     case axAction = "ax_action"
-}
-
-nonisolated enum RecordedKind: String, Codable, Sendable, CaseIterable {
-    case click
-    case type
-    case key
-    case menu
-    case focus
-    case window
+    case drag
+    case hover
 }
 
 nonisolated enum ConfirmRisk: String, Codable, Sendable, CaseIterable {
@@ -96,21 +89,13 @@ nonisolated enum ErrorCode: String, Codable, Sendable, CaseIterable {
 
 nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
     case refresh
-    case deleteSkill = "delete_skill"
-    case forgetLearning = "forget_learning"
     case clearDecisions = "clear_decisions"
-    case removeGemma = "remove_gemma"
+    case removeOldModels = "remove_old_models"
     case setDecisionLog = "set_decision_log"
-    case setAutopilot = "set_autopilot"
-    case setAutopilotDriver = "set_autopilot_driver"
-    case installSkill = "install_skill"
-    case setBrowserTool = "set_browser_tool"
-    case setBrowserCdp = "set_browser_cdp"
     case wipeMemory = "wipe_memory"
     case forgetMemory = "forget_memory"
     case setMemory = "set_memory"
     case setLiveAnswers = "set_live_answers"
-    case setClef = "set_clef"
     case connectApp = "connect_app"
     case disconnectApp = "disconnect_app"
 }
@@ -118,7 +103,6 @@ nonisolated enum SettingsActionKind: String, Codable, Sendable, CaseIterable {
 nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case local
     case openai
-    case anthropic
     case groq
     case elevenlabs
     case gemini
@@ -131,9 +115,6 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case whistle
     case kokoro
     case piper
-    case claudeCli = "claude_cli"
-    case codexCli = "codex_cli"
-    case geminiCli = "gemini_cli"
 }
 
 nonisolated enum TaskStepState: String, Codable, Sendable, CaseIterable {
@@ -370,39 +351,6 @@ nonisolated struct AskResult: Codable, Sendable, Equatable {
     var source: TaskSource
 }
 
-/// Start watching the user demonstrate a flow ("learn this"). Reply: act_result.
-nonisolated struct RecordStart: Codable, Sendable, Equatable {
-    /// Also capture a screenshot per step (needs Screen Recording)
-    var screenshots: Bool?
-}
-
-/// Stop recording. Reply: recording.
-nonisolated struct RecordStop: Codable, Sendable, Equatable {
-    /// Throw the recording away (cancelled)
-    var discard: Bool?
-}
-
-nonisolated struct RecordedStep: Codable, Sendable, Equatable {
-    var kind: RecordedKind
-    /// Bundle id
-    var app: String
-    var ts: Double
-    /// The exact element used (no children)
-    var element: AXNode?
-    /// Typed text / key combo / menu path; never from secure fields
-    var value: String?
-    /// Flat snapshot before the step
-    var before: [AXNode]?
-    /// Flat snapshot after the step
-    var after: [AXNode]?
-    /// Temp PNG, deleted once learning finishes
-    var screenshot: String?
-}
-
-nonisolated struct Recording: Codable, Sendable, Equatable {
-    var steps: [RecordedStep]
-}
-
 nonisolated struct ChatTurn: Codable, Sendable, Equatable {
     var role: String
     var text: String
@@ -466,20 +414,14 @@ nonisolated struct TaskQueued: Codable, Sendable, Equatable {
 /// From the Settings window. The backend answers with settings_info (also for refresh).
 nonisolated struct SettingsAction: Codable, Sendable, Equatable {
     var action: SettingsActionKind
-    /// delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp; connect_app / disconnect_app: the app (gmail, outlook, slack)
+    /// connect_app / disconnect_app: the app (gmail, outlook, slack); forget_memory: the entry's id
     var name: String?
     /// set_decision_log: on/off
     var value: Bool?
 }
 
-nonisolated struct SkillInfo: Codable, Sendable, Equatable {
-    var name: String
-    var description: String
-    var triggers: [String]
-}
-
 nonisolated struct ModelInfo: Codable, Sendable, Equatable {
-    /// Clef / Encoder / Gemma
+    /// Kev / Qwen / an old download
     var name: String
     /// Hugging Face repo id
     var repo: String
@@ -497,50 +439,29 @@ nonisolated struct ModelInfo: Codable, Sendable, Equatable {
 
 /// What the backend knows and stores, for the Settings window.
 nonisolated struct SettingsInfo: Codable, Sendable, Equatable {
-    var skills: [SkillInfo]
+    /// The models on this Mac (Kev, Qwen, Whisper...), with their size on disk
     var models: [ModelInfo]
     var decisionLog: Bool
     var decisionCount: Int?
     var dataDir: String
     /// Result of the last action, shown once
     var message: String?
-    var store: [StoreItem]?
-    /// Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility
-    var autopilot: Bool?
-    /// autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)
-    var autopilotDriver: String?
-    /// computer-use-mcp status: ready, or what's missing
-    var autopilotMcp: String?
-    /// web goals go through Playwright (text snapshot, act by ref)
-    var browserTool: Bool?
-    /// attach to your running Chrome over CDP (off by default)
-    var browserCdp: Bool?
     var memory: [MemoryItem]?
     var memoryOn: Bool?
     /// spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only
     var liveAnswers: Bool?
-    /// Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides
-    var clefOn: Bool?
     /// Apps Autm can reach for you, and whether each is connected
     var connectors: [ConnectorInfo]?
 
     enum CodingKeys: String, CodingKey {
-        case skills
         case models
         case decisionLog = "decision_log"
         case decisionCount = "decision_count"
         case dataDir = "data_dir"
         case message
-        case store
-        case autopilot
-        case autopilotDriver = "autopilot_driver"
-        case autopilotMcp = "autopilot_mcp"
-        case browserTool = "browser_tool"
-        case browserCdp = "browser_cdp"
         case memory
         case memoryOn = "memory_on"
         case liveAnswers = "live_answers"
-        case clefOn = "clef_on"
         case connectors
     }
 }
@@ -550,7 +471,7 @@ nonisolated struct ErrorPayload: Codable, Sendable, Equatable {
     var message: String
 }
 
-/// One model choice. The key is held in memory by the backend, never logged or saved.
+/// One voice engine choice. The key is held in memory by the backend, never logged or saved.
 nonisolated struct Provider: Codable, Sendable, Equatable {
     var kind: ProviderKind
     /// OpenAI-compatible servers: https://api.openai.com/v1, http://localhost:11434/v1 (Ollama)...
@@ -569,24 +490,20 @@ nonisolated struct Provider: Codable, Sendable, Equatable {
     }
 }
 
-/// Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Clef always runs on this Mac.
+/// Your dictionary and connector key. Every model that thinks runs on this Mac (Kev decides, Qwen writes and sees); only voices can be a cloud service, set per request.
 nonisolated struct ProviderConfig: Codable, Sendable, Equatable {
-    var writer: Provider
-    var eyes: Provider
     /// Dictionary terms, so writing spells them right
     var terms: [String]?
     /// Composio API key (Settings › Connectors): Gmail, Outlook and Slack. Held in memory, never logged or saved
     var composioKey: String?
 
     enum CodingKeys: String, CodingKey {
-        case writer
-        case eyes
         case terms
         case composioKey = "composio_key"
     }
 }
 
-/// Settings › Test: reach the provider, list its models.
+/// Settings › Voice › Test: reach the voice provider, list its models.
 nonisolated struct TestProvider: Codable, Sendable, Equatable {
     var provider: Provider
     var area: String
@@ -679,23 +596,6 @@ nonisolated struct TaskSteps: Codable, Sendable, Equatable {
     var goal: String?
 }
 
-/// A ready-made workflow in the Skill Store.
-nonisolated struct StoreItem: Codable, Sendable, Equatable {
-    var id: String
-    var name: String
-    var description: String
-    var category: String
-    /// routine (spoken steps, run in order) | goal (Autopilot works toward it on screen)
-    var kind: String
-    var triggers: [String]
-    /// Apps or sites it uses
-    var apps: [String]?
-    /// SF Symbol
-    var symbol: String?
-    var author: String?
-    var installed: Bool
-}
-
 /// One remembered episode (Settings › Privacy › Memory).
 nonisolated struct MemoryItem: Codable, Sendable, Equatable {
     var id: String
@@ -737,8 +637,6 @@ nonisolated enum Message: Sendable, Equatable {
     case taskQueued(TaskQueued)
     case widget(Widget)
     case chatReply(ChatReply)
-    case recordStart(RecordStart)
-    case recordStop(RecordStop)
     case settingsInfo(SettingsInfo)
     case hello(Hello)
     case userTask(UserTask)
@@ -751,7 +649,6 @@ nonisolated enum Message: Sendable, Equatable {
     case confirmResult(ConfirmResult)
     case cancelTask(CancelTask)
     case askResult(AskResult)
-    case recording(Recording)
     case settingsAction(SettingsAction)
     case widgetResult(WidgetResult)
     case chat(Chat)
@@ -785,8 +682,6 @@ nonisolated enum Message: Sendable, Equatable {
         case .taskQueued: "task_queued"
         case .widget: "widget"
         case .chatReply: "chat_reply"
-        case .recordStart: "record_start"
-        case .recordStop: "record_stop"
         case .settingsInfo: "settings_info"
         case .hello: "hello"
         case .userTask: "user_task"
@@ -799,7 +694,6 @@ nonisolated enum Message: Sendable, Equatable {
         case .confirmResult: "confirm_result"
         case .cancelTask: "cancel_task"
         case .askResult: "ask_result"
-        case .recording: "recording"
         case .settingsAction: "settings_action"
         case .widgetResult: "widget_result"
         case .chat: "chat"
@@ -866,8 +760,6 @@ nonisolated struct Envelope: Codable, Sendable {
         case "task_queued": message = .taskQueued(try c.decode(TaskQueued.self, forKey: .payload))
         case "widget": message = .widget(try c.decode(Widget.self, forKey: .payload))
         case "chat_reply": message = .chatReply(try c.decode(ChatReply.self, forKey: .payload))
-        case "record_start": message = .recordStart(try c.decode(RecordStart.self, forKey: .payload))
-        case "record_stop": message = .recordStop(try c.decode(RecordStop.self, forKey: .payload))
         case "settings_info": message = .settingsInfo(try c.decode(SettingsInfo.self, forKey: .payload))
         case "hello": message = .hello(try c.decode(Hello.self, forKey: .payload))
         case "user_task": message = .userTask(try c.decode(UserTask.self, forKey: .payload))
@@ -880,7 +772,6 @@ nonisolated struct Envelope: Codable, Sendable {
         case "confirm_result": message = .confirmResult(try c.decode(ConfirmResult.self, forKey: .payload))
         case "cancel_task": message = .cancelTask(try c.decode(CancelTask.self, forKey: .payload))
         case "ask_result": message = .askResult(try c.decode(AskResult.self, forKey: .payload))
-        case "recording": message = .recording(try c.decode(Recording.self, forKey: .payload))
         case "settings_action": message = .settingsAction(try c.decode(SettingsAction.self, forKey: .payload))
         case "widget_result": message = .widgetResult(try c.decode(WidgetResult.self, forKey: .payload))
         case "chat": message = .chat(try c.decode(Chat.self, forKey: .payload))
@@ -922,8 +813,6 @@ nonisolated struct Envelope: Codable, Sendable {
         case .taskQueued(let payload): try c.encode(payload, forKey: .payload)
         case .widget(let payload): try c.encode(payload, forKey: .payload)
         case .chatReply(let payload): try c.encode(payload, forKey: .payload)
-        case .recordStart(let payload): try c.encode(payload, forKey: .payload)
-        case .recordStop(let payload): try c.encode(payload, forKey: .payload)
         case .settingsInfo(let payload): try c.encode(payload, forKey: .payload)
         case .hello(let payload): try c.encode(payload, forKey: .payload)
         case .userTask(let payload): try c.encode(payload, forKey: .payload)
@@ -936,7 +825,6 @@ nonisolated struct Envelope: Codable, Sendable {
         case .confirmResult(let payload): try c.encode(payload, forKey: .payload)
         case .cancelTask(let payload): try c.encode(payload, forKey: .payload)
         case .askResult(let payload): try c.encode(payload, forKey: .payload)
-        case .recording(let payload): try c.encode(payload, forKey: .payload)
         case .settingsAction(let payload): try c.encode(payload, forKey: .payload)
         case .widgetResult(let payload): try c.encode(payload, forKey: .payload)
         case .chat(let payload): try c.encode(payload, forKey: .payload)

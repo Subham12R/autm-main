@@ -1,7 +1,7 @@
 import AppKit
 import ApplicationServices
 
-/// Executes `act` requests (spec 9): click, type, key, scroll, launch_app, menu, ax_action.
+/// Executes `act` requests (spec 9): click, type, key, scroll, launch_app, menu, ax_action, drag, hover.
 /// Input goes through CGEvent / AX from the signed app, which holds the Accessibility grant.
 nonisolated enum Actions {
     struct Failure: Error {
@@ -41,6 +41,12 @@ nonisolated enum Actions {
         case .axAction:
             try requireTrust()
             try axAction(args)
+        case .drag:
+            try requireTrust()
+            try drag(args)
+        case .hover:
+            try requireTrust()
+            try hover(args)
         }
     }
 
@@ -48,7 +54,7 @@ nonisolated enum Actions {
     private static func cursorTarget(_ act: Act) -> (CGPoint, AgentCursor.Kind)? {
         let args = act.args
         switch act.action {
-        case .click, .scroll, .axAction:
+        case .click, .scroll, .axAction, .drag, .hover:
             let kind: AgentCursor.Kind = act.action == .scroll ? .scroll : .click
             if let id = args["node_id"]?.text, let el = NodeRegistry.shared.element(id), let c = AXTree.center(of: el) {
                 return (c, kind)
@@ -142,17 +148,23 @@ nonisolated enum Actions {
         return list.contains(action)
     }
 
+    /// Where your pointer is now (global, top-left origin), to put it back after a posted click or drag.
+    private static func pointerNow() -> CGPoint {
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return CGEvent(source: nil)?.location ?? CGPoint(x: NSEvent.mouseLocation.x, y: height - NSEvent.mouseLocation.y)
+    }
+
+    private static func restorePointer(_ point: CGPoint) {
+        guard AgentCursor.enabled else { return }       // Autm shows its own cursor; yours goes back
+        usleep(30_000)
+        CGWarpMouseCursorPosition(point)
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
     private static func postClick(at point: CGPoint, right: Bool, count: Int) {
         // a posted click needs the pointer there; put yours back where it was right after (Autm has its own)
-        let height = NSScreen.screens.first?.frame.height ?? 0
-        let yours = CGEvent(source: nil)?.location ?? CGPoint(x: NSEvent.mouseLocation.x, y: height - NSEvent.mouseLocation.y)
-        defer {
-            if AgentCursor.enabled {
-                usleep(30_000)
-                CGWarpMouseCursorPosition(yours)
-                CGAssociateMouseAndMouseCursorPosition(1)
-            }
-        }
+        let yours = pointerNow()
+        defer { restorePointer(yours) }
         let source = CGEventSource(stateID: .hidSystemState)
         let (downType, upType, button): (CGEventType, CGEventType, CGMouseButton) =
             right ? (.rightMouseDown, .rightMouseUp, .right) : (.leftMouseDown, .leftMouseUp, .left)
@@ -165,6 +177,56 @@ nonisolated enum Actions {
                 event?.post(tap: .cghidEventTap)
             }
         }
+    }
+
+    // MARK: drag / hover
+
+    /// A point from `{<id>}` (an element in the latest tree) or `{<x>, <y>}` (global screen points); nil if neither.
+    private static func point(_ args: [String: JSONValue], id: String, x: String, y: String) throws -> CGPoint? {
+        if let nodeID = args[id]?.text {
+            guard let element = NodeRegistry.shared.element(nodeID), let center = AXTree.center(of: element) else {
+                throw Failure(code: .nodeNotFound, message: "\(nodeID) isn't in the latest tree")
+            }
+            return center
+        }
+        if let px = args[x]?.number, let py = args[y]?.number { return CGPoint(x: px, y: py) }
+        return nil
+    }
+
+    private static func postMouse(_ source: CGEventSource?, _ type: CGEventType, _ at: CGPoint) {
+        CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)?
+            .post(tap: .cghidEventTap)
+    }
+
+    /// `{node_id | x,y}` to `{to_node_id | to_x,to_y}`: press, move there in small steps, release. What the
+    /// computer-use plugin used to do for Autopilot, now Autm's own and through SafetyGate.
+    private static func drag(_ args: [String: JSONValue]) throws {
+        guard let from = try point(args, id: "node_id", x: "x", y: "y"),
+              let to = try point(args, id: "to_node_id", x: "to_x", y: "to_y") else {
+            throw Failure(code: .invalidArgs, message: "drag needs node_id or x,y and to_node_id or to_x,to_y")
+        }
+        let yours = pointerNow()
+        defer { restorePointer(yours) }
+        let source = CGEventSource(stateID: .hidSystemState)
+        postMouse(source, .mouseMoved, from)
+        postMouse(source, .leftMouseDown, from)
+        usleep(80_000)                                   // a press long enough to pick the thing up
+        let steps = 14
+        for i in 1...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            postMouse(source, .leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+            usleep(12_000)
+        }
+        usleep(60_000)
+        postMouse(source, .leftMouseUp, to)
+    }
+
+    /// `{node_id | x,y}`: the pointer moves there and stays (a hover menu, a tooltip).
+    private static func hover(_ args: [String: JSONValue]) throws {
+        guard let at = try point(args, id: "node_id", x: "x", y: "y") else {
+            throw Failure(code: .invalidArgs, message: "hover needs node_id or x,y")
+        }
+        postMouse(CGEventSource(stateID: .hidSystemState), .mouseMoved, at)
     }
 
     // MARK: type / key
@@ -272,7 +334,7 @@ nonisolated enum Actions {
             }
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
                 .post(tap: .cghidEventTap)
-        } else if let x = args["x"]?.number, let y = args["y"]?.number {      // Autopilot: scroll that part of the screen
+        } else if let x = args["x"]?.number, let y = args["y"]?.number {      // scroll that part of the screen
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: .left)?
                 .post(tap: .cghidEventTap)
         }

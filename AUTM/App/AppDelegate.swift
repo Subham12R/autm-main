@@ -15,7 +15,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var settingsWindow = SettingsWindow(model: settingsModel, voice: voiceSettings, hub: notch.hubSettings)
     private var statusMenu: StatusMenu?
     private lazy var speaker = Speaker(settings: voiceSettings)
-    private var watchingGlow: WatchingGlow?
     private let dictationIndicator = DictationIndicator()
     private var mediaKeys: MediaKeys?
     private var shortcuts: ShortcutCenter?
@@ -102,9 +101,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.hub.openSettings = { [settingsWindow] in settingsWindow.show() }
         bridge.onWidget = { [hub = notch.hub] in await hub.handle($0) }
         notch.hub.onPrompterMic = { [weak self] held in self?.voice.holdMic(held) }
-        notch.hub.skills = { [settingsModel] in settingsModel.info?.skills ?? [] }
-        notch.hub.refreshSkills = { [settingsModel] in settingsModel.perform(.refresh) }
-        watchingGlow = WatchingGlow(state: notch.state)
         if live { dictationIndicator.start() }
         let keys = MediaKeys(state: notch.state)                    // volume / brightness in the notch
         mediaKeys = keys

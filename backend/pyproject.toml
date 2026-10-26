@@ -4,15 +4,14 @@ version = "0.1.0"
 description = "AUTM backend: agent loop and models behind the notch app"
 requires-python = ">=3.12"
 dependencies = [
-    "anthropic>=1.11.0",
     "mlx-audio>=0.5.7",
+    "mlx-lm>=0.31.3,<0.32",
     "mlx-vlm>=0.7.4,<0.8",
     "numpy>=2",
     "openai>=3.24.0",
     "parakeet-mlx>=0.5.3",
     "pillow>=11",
     "piper-tts>=1.8.0",
-    "playwright>=1.63.0",
     "pydantic>=2.8",
     "pyyaml>=6",
     "sqlite-vec>=0.1.9",

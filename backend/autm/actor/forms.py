@@ -1,7 +1,7 @@
 """Fill forms from the request itself: field type from its label and kind, typed values from the words.
 
 No generation: if a value isn't in the request, it stays empty (the caller can ask the user,
-or use text_need for genuinely new text such as a message box). Clef only double-checks
+or use text_need for genuinely new text such as a message box). Kev only double-checks
 field/value pairings that are ambiguous (two fields of the same type, or a vague label).
 """
 
@@ -124,7 +124,7 @@ def plan(request: str, fields: dict[str, str], kinds: dict[str, str] | None = No
 
 def ambiguous(request: str, fields: dict[str, str], filled: dict[str, str],
               kinds: dict[str, str] | None = None) -> list[tuple[str, str, str]]:
-    """(field_id, value_type, value) pairs worth a Clef yes/no: unfilled, non-secret, non-writing
+    """(field_id, value_type, value) pairs worth a Kev yes/no: unfilled, non-secret, non-writing
     fields against values nothing has used yet."""
     values = extract(request)
     used = {v for v in filled.values()}
@@ -144,7 +144,7 @@ def ambiguous(request: str, fields: dict[str, str], filled: dict[str, str],
 async def fill(request: str, fields: dict[str, str], kinds: dict[str, str] | None = None,
                yes_no: Callable[[dict, list[str]], Awaitable[list[float]]] | None = None,
                threshold: float = 0.6) -> dict[str, str]:
-    """`plan`, then let Clef settle the ambiguous pairings (one batched call)."""
+    """`plan`, then let Kev settle the ambiguous pairings (one batched call)."""
     out = plan(request, fields, kinds)
     if yes_no is None:
         return out

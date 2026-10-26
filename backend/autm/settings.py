@@ -1,8 +1,8 @@
 """Backend side of the Settings window: what Autm stores, and what you can do about it.
 
-Swift sends `settings_action` (refresh, delete a skill, forget every taught skill, clear the
-decision log, delete the old on-device model downloads, turn the decision log on/off) and gets
-back a `settings_info` snapshot. Preferences live in `<data>/settings.json`.
+Swift sends `settings_action` (refresh, clear the decision log, delete old model downloads, memory,
+connectors, toggles) and gets back a `settings_info` snapshot. Preferences live in
+`<data>/settings.json`.
 """
 
 from __future__ import annotations
@@ -15,20 +15,17 @@ from typing import TYPE_CHECKING
 
 from . import guard
 from .actor.log import data_dir
-from .agent import mcp_client
-from .learn import store
-from .learn.workflow import slug
-from .protocol import ConnectorInfo, MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo, SkillInfo
+from .protocol import ConnectorInfo, MemoryItem, ModelInfo, SettingsAction, SettingsActionKind, SettingsInfo
 
 if TYPE_CHECKING:
     from .server import Backend
 
 log = logging.getLogger("autm.settings")
 
-# Clef is the one model on this Mac (it decides). Earlier versions also downloaded these two;
-# nothing loads them any more, so Settings lists any still on disk and "Remove" frees the space.
-CLEF = ("Clef", "mlx-community/clef-flash-4bit")
-OLD_MODELS = {"Encoder": "mlx-community/all-MiniLM-L6-v2-4bit", "Gemma": "mlx-community/gemma-4-e2b-it-4bit"}
+# Earlier versions downloaded these; nothing loads them any more, so Settings lists any still on disk
+# and "Remove" frees the space.
+OLD_MODELS = {"Clef": "mlx-community/clef-flash-4bit", "Encoder": "mlx-community/all-MiniLM-L6-v2-4bit",
+              "Gemma": "mlx-community/gemma-4-e2b-it-4bit"}
 
 
 # MARK: preferences
@@ -82,29 +79,33 @@ def _decision_count(path: Path) -> int:
         return 0
 
 
+def current_models(backend: Backend) -> list[tuple[str, str, bool]]:
+    """(name, repo, loaded) for every model this Mac runs now."""
+    from .models import kev
+    out = []
+    k = getattr(backend, "kev", None)
+    if k is not None:
+        name = k.model_name
+        out.append((name.replace("kev-", "Kev ").replace("b", "B"), kev.MODELS.get(name, name), k.ready.is_set()))
+    q = getattr(backend, "qwen", None)
+    if q is not None:
+        out.append(("Qwen3.5-4B", q.repo, q.loaded))
+    return out
+
+
 async def info(backend: Backend, message: str | None = None) -> SettingsInfo:
-    sizes = await asyncio.to_thread(_model_sizes, [CLEF[1], *OLD_MODELS.values()])
-    clef = getattr(backend, "clef", None)
+    now = current_models(backend)
+    sizes = await asyncio.to_thread(_model_sizes, [repo for _, repo, _ in now] + list(OLD_MODELS.values()))
     return SettingsInfo(
-        skills=[SkillInfo(name=wf.name, description=wf.description, triggers=list(wf.triggers))
-                for wf in backend.skills.all()],
-        models=[ModelInfo(name=CLEF[0], repo=CLEF[1], size_bytes=sizes.get(CLEF[1], 0),
-                          loaded=bool(clef is not None and clef.ready.is_set()))]
-               + [ModelInfo(name=name, repo=repo, size_bytes=sizes[repo], loaded=False)
+        models=[ModelInfo(name=name, repo=repo, size_bytes=sizes.get(repo, 0), loaded=loaded) for name, repo, loaded in now]
+               + [ModelInfo(name=f"{name} (old)", repo=repo, size_bytes=sizes[repo], loaded=False)
                   for name, repo in OLD_MODELS.items() if sizes.get(repo)],
         decision_log=backend.decisions.enabled,
-        store=store.items(backend.skills),
-        autopilot=bool(load_prefs().get("autopilot", True)),
-        autopilot_driver=str(load_prefs().get("autopilot_driver", "autm")),
-        browser_tool=bool(load_prefs().get("browser_tool", True)),
         memory_on=bool(load_prefs().get("memory", True)),
         live_answers=bool(load_prefs().get("live_answers", True)),
-        clef_on=bool(load_prefs().get("clef", True)),
         memory=[MemoryItem(id=str(e.id), kind=e.kind, task=e.task, summary=(e.fix if e.kind == "reflection" else e.summary)
                            or None, ok=e.ok, count=e.count, tool=e.tool or None)
                 for e in (backend.memory.items(60) if getattr(backend, "memory", None) is not None else [])],
-        browser_cdp=bool(load_prefs().get("browser_cdp", False)),
-        autopilot_mcp=await asyncio.to_thread(mcp_client.status),
         decision_count=await asyncio.to_thread(_decision_count, backend.decisions.path),
         data_dir=str(data_dir()),
         connectors=await connectors(),
@@ -142,40 +143,17 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
         case SettingsActionKind.REFRESH:
             return None
 
-        case SettingsActionKind.DELETE_SKILL:
-            if not action.name:
-                return "Which skill?"
-            return "Deleted “%s”" % action.name if delete_skill(backend, action.name) else "That skill is already gone"
-
-        case SettingsActionKind.FORGET_LEARNING:
-            for wf in list(backend.skills.all()):
-                delete_skill(backend, wf.name)
-            return "Forgot every taught skill"
-
         case SettingsActionKind.CLEAR_DECISIONS:
             for p in (backend.decisions.path, backend.decisions.path.with_suffix(".jsonl.1")):
                 p.unlink(missing_ok=True)
             return "Cleared the decision log"
 
-        case SettingsActionKind.REMOVE_GEMMA:              # "Remove" on the old downloads (Clef stays)
+        case SettingsActionKind.REMOVE_OLD_MODELS:         # "Remove" on the old downloads (Kev and Qwen stay)
             freed = 0
             for repo in OLD_MODELS.values():
                 freed += await asyncio.to_thread(_delete_download, repo)
             return f"Removed the old models ({freed / 1e9:.1f} GB freed)" if freed else \
                 "No old models are downloaded"
-
-        case SettingsActionKind.INSTALL_SKILL:
-            if not action.name:
-                return "Which one?"
-            return store.install(backend.skills, action.name)
-
-        case SettingsActionKind.SET_CLEF:
-            on = bool(action.value)
-            save_prefs(load_prefs() | {"clef": on})
-            if on and getattr(backend, "clef", None) is not None:
-                asyncio.create_task(backend.clef.load())
-            return ("Clef decides on this Mac" if on else
-                    "Clef off after a restart: decisions use your cloud model (an API key in Models)")
 
         case SettingsActionKind.CONNECT_APP:
             from .agent import osa
@@ -192,36 +170,11 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             n = await CLIENT.disconnect(action.name)
             return f"Disconnected {TOOLKITS[action.name].name}" if n else f"{TOOLKITS[action.name].name} wasn't connected"
 
-        case SettingsActionKind.SET_AUTOPILOT:
-            on = bool(action.value)
-            save_prefs(load_prefs() | {"autopilot": on})
-            return "Autopilot takes multi-step tasks" if on else "Autopilot off: multi-step tasks use Autm's own plans only"
-
-        case SettingsActionKind.SET_AUTOPILOT_DRIVER:
-            driver = "mcp" if action.name == "mcp" else "autm"
-            save_prefs(load_prefs() | {"autopilot_driver": driver})
-            if driver == "autm":
-                await mcp_client.shutdown()
-                return "Autopilot clicks through Autm (every action passes Autm's safety gate)"
-            return "Autopilot drives through computer-use-mcp" + ("" if mcp_client.find_npx() else ". It needs Node.js first")
-
-        case SettingsActionKind.SET_BROWSER_TOOL:
-            on = bool(action.value)
-            save_prefs(load_prefs() | {"browser_tool": on})
-            return ("Web tasks run in Autm's own browser window" if on
-                    else "Web tasks use Autopilot on the screen")
-
         case SettingsActionKind.SET_LIVE_ANSWERS:
             on = bool(action.value)
             save_prefs(load_prefs() | {"live_answers": on})
             return ("Questions about right now (rates, prices, news) are looked up online" if on
                     else "Questions are answered on this Mac only; nothing is looked up online")
-
-        case SettingsActionKind.SET_BROWSER_CDP:
-            on = bool(action.value)
-            save_prefs(load_prefs() | {"browser_cdp": on})
-            return ("Autm will use your Chrome (start it with --remote-debugging-port=9222)" if on
-                    else "Autm uses its own browser profile, separate from yours")
 
         case SettingsActionKind.WIPE_MEMORY:
             if getattr(backend, "memory", None) is not None:
@@ -250,17 +203,6 @@ async def apply(backend: Backend, action: SettingsAction) -> str | None:
             return "Decision log on" if on else "Decision log off (nothing new is recorded)"
 
     return None
-
-
-def delete_skill(backend: Backend, name: str) -> bool:
-    folder = backend.skills.folder
-    gone = False
-    for p in (folder / f"{slug(name)}.yaml", folder / f"{slug(name)}.examples.jsonl"):   # .examples: older versions
-        if p.exists():
-            p.unlink()
-            gone = True
-    backend.skills.invalidate()
-    return gone
 
 
 def _delete_download(repo: str) -> int:

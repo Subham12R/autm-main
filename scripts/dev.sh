@@ -6,7 +6,7 @@
 #                            -AUTMBackendPort 8765 -AUTMBackendToken dev   (add AUTM_DEMO=1 for the demo)
 #   scripts/dev.sh logs      stream the app's bridge/backend logs
 #   scripts/dev.sh bench     actor benchmark over snapshot fixtures (add --decider on the Mac for the real double-check)
-#   scripts/dev.sh benchmark tool picking: rules, Clef, Gemma and the whole loop, on phrasings and your labels
+#   scripts/dev.sh benchmark tool picking: rules, Kev, the writer and the whole loop, on phrasings and your labels
 #   scripts/dev.sh package   release build with embedded Python, signed -> dist/ (what CI publishes)
 set -euo pipefail
 cd "$(dirname "$0")/.."

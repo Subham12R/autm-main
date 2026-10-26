@@ -39,11 +39,8 @@ if [ -d "$RES/python" ]; then
   count=0
   while IFS= read -r -d '' f; do
     if file -b "$f" | grep -q "Mach-O"; then
-      ENT=()
-      # Playwright's Node needs JIT; signed without it, every browser step failed on the installed app
-      case "$f" in */playwright/driver/node) ENT=(--entitlements config/node.entitlements) ;; esac
-      sign --options runtime ${ENT[@]+"${ENT[@]}"} "$f" >/dev/null 2>&1 \
-        || { echo "failed: $f" >&2; sign --options runtime ${ENT[@]+"${ENT[@]}"} "$f"; }
+      sign --options runtime "$f" >/dev/null 2>&1 \
+        || { echo "failed: $f" >&2; sign --options runtime "$f"; }
       count=$((count + 1))
     fi
   done < <(find "$RES/python" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \) -print0)

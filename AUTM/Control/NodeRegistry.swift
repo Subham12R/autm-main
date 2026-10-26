@@ -14,7 +14,7 @@ nonisolated final class NodeRegistry: @unchecked Sendable {
     }
 
     /// Swap in one snapshot's elements whose ids all start with `prefix`, keeping everyone else's.
-    /// The Dock is read next to the frontmost app every Autopilot turn; replacing the whole registry
+    /// The Dock is read next to the frontmost app on every step; replacing the whole registry
     /// made the app's elements unclickable by id right after.
     func replace(prefix: String, with elements: [String: AXUIElement]) {
         lock.withLock {

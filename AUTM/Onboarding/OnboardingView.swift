@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// First run, one step at a time (like VoiceOS): what Autm is, the permissions it needs, how it hears
-/// you, what writes for it, which apps it can reach, and what to say first. Every step after the
+/// you, the models it downloads, which apps it can reach, and what to say first. Every step after the
 /// permissions can be skipped and changed later in Settings.
 struct OnboardingView: View {
     let center: PermissionCenter
@@ -10,7 +10,7 @@ struct OnboardingView: View {
     let onDone: () -> Void
     let onRelaunch: () -> Void
 
-    enum Step: Int, CaseIterable { case welcome, permissions, hearing, writing, apps, ready }
+    enum Step: Int, CaseIterable { case welcome, permissions, hearing, models, apps, ready }
     @State private var step: Step = .welcome
 
     var body: some View {
@@ -21,7 +21,7 @@ struct OnboardingView: View {
                 case .welcome: WelcomeStep()
                 case .permissions: PermissionsStep(center: center, voice: voice, onRelaunch: onRelaunch)
                 case .hearing: HearingStep(voice: voice)
-                case .writing: WritingStep()
+                case .models: ModelsStep(settings: settings)
                 case .apps: ScrollView { AppsStep(settings: settings) }.scrollIndicators(.never)   // five apps never push the buttons off
                 case .ready: ReadyStep()
                 }
@@ -153,7 +153,7 @@ private struct WelcomeStep: View {
             Spacer(minLength: 20)
             BlobView(size: 84, state: .happy)
             StepHeader(title: "Your Mac, on autopilot.",
-                       detail: "Hold ⌥Space and say it. Autm opens apps, clicks and types for you, answers out loud, and writes where your cursor is. Decisions and dictation stay on this Mac.")
+                       detail: "Hold ⌥Space and say it. Autm opens apps, clicks and types for you, answers out loud, and writes where your cursor is. Everything that thinks runs on this Mac.")
             VStack(alignment: .leading, spacing: 10) {
                 Label("\u{201C}Play Arijit Singh on Spotify\u{201D}", systemImage: "music.note")
                 Label("\u{201C}Email Priya that the report is ready\u{201D}", systemImage: "envelope")
@@ -233,47 +233,29 @@ private struct HearingStep: View {
     }
 }
 
-private struct WritingStep: View {
-    @Bindable private var models = ModelSettings.shared
-
-    private struct Option: Identifiable {
-        let preset: TextPreset, symbol: String, command: String, detail: String
-        var id: String { preset.rawValue }
-    }
-
-    private let options = [
-        Option(preset: .claudeCLI, symbol: "sparkle", command: "claude", detail: "Uses the Claude Code you're signed in to, on your plan"),
-        Option(preset: .codexCLI, symbol: "bubble.left.and.text.bubble.right", command: "codex", detail: "Uses the Codex you're signed in to, on your ChatGPT plan"),
-        Option(preset: .geminiCLI, symbol: "g.circle", command: "gemini", detail: "Uses the Gemini CLI you're signed in to"),
-    ]
+private struct ModelsStep: View {
+    let settings: SettingsModel
 
     var body: some View {
         VStack(spacing: 10) {
-            StepHeader(title: "What writes for you?",
-                       detail: "Replies, emails and answers come from a model you already pay for. Only the text of your request goes to it, never a screenshot. Clef still decides on this Mac.")
-            ForEach(options) { o in
-                let found = Self.installed(o.command)
-                Button { models.writer = ModelSettings.Choice(preset: o.preset) } label: {
-                    OnboardingCard(symbol: o.symbol, title: o.preset.title,
-                                   detail: found ? o.detail : "Not installed on this Mac yet", selected: models.writer.preset == o.preset) {
-                        Check(on: models.writer.preset == o.preset)
-                    }
+            StepHeader(title: "Thinking stays on this Mac.",
+                       detail: "Kev decides what you meant and Qwen writes and reads the screen, both here. Nothing you say or see goes to a cloud model. The first start downloads them once.")
+            ForEach(settings.info?.models.filter { !$0.name.hasSuffix("(old)") } ?? [], id: \.repo) { m in
+                OnboardingCard(symbol: m.name.hasPrefix("Kev") ? "checkmark.seal" : "text.bubble", title: m.name,
+                               detail: m.loaded ? "Ready" : m.sizeBytes > 0 ? "Loading…" : "Downloading…") {
+                    if m.loaded { Check(on: true) } else { ProgressView().controlSize(.small) }
                 }
-                .buttonStyle(.plain)
-                .disabled(!found)
-                .opacity(found ? 1 : 0.55)
             }
-            OnboardingCard(symbol: "key", title: "An API key", detail: "Claude, OpenAI, Gemini or Groq: add it in Settings › Models. Fastest, and it can also see the screen.") {
-                EmptyView()
+            Text("You can keep going while they download.")
+                .font(.system(.callout)).foregroundStyle(Theme.textMuted)
+        }
+        .task {
+            while !Task.isCancelled {                        // until both are loaded
+                settings.refresh()
+                if let models = settings.info?.models, !models.isEmpty, models.filter({ !$0.name.hasSuffix("(old)") }).allSatisfy(\.loaded) { break }
+                try? await Task.sleep(for: .seconds(3))
             }
         }
-    }
-
-    /// The command line is on this Mac (Homebrew, npm or the installer's usual places).
-    static func installed(_ command: String) -> Bool {
-        let home = NSHomeDirectory()
-        return ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin", "\(home)/.npm-global/bin", "\(home)/.claude/local"]
-            .contains { FileManager.default.isExecutableFile(atPath: "\($0)/\(command)") }
     }
 }
 

@@ -22,12 +22,9 @@ from .agent.answer import Answerer
 from .agent.loop import AgentLoop
 from .agent.queue import TaskQueue
 from .agent.rules import AppIndex
-from .learn import teach
-from .learn.workflow import Library
 from .models.base import ModelWorker
-from .models.clef import ClefDecider
-from .models.cloud import CloudDecider
-from .models.writer import NoWriter, Writer
+from .models.kev import KevDecider
+from .models.local import LocalEyes, LocalWriter, QwenModel
 from .memory import Memory
 from .protocol import (
     Envelope,
@@ -79,17 +76,16 @@ class Backend:
         self.token = token
         self.demo = demo
         self.load_models = load_models
-        self.worker = ModelWorker()                        # Clef and the on-device speech engines
-        # Clef decides on this Mac; writing and seeing use the models picked in Settings › Models. While
-        # Clef loads (or if it can't), an API model there decides instead; with neither, the rules run
-        self.clef = ClefDecider(self.worker)
-        self.cloud = CloudDecider()
-        self.writer: Writer = NoWriter()
-        self.seer: Any = None
+        self.worker = ModelWorker()                        # every MLX model: Kev, Qwen, the speech engines
+        # everything thinks on this Mac: Kev decides (one prefill per decision); Qwen3.5-4B writes and
+        # reads screenshots. While Kev loads (or if it can't), only the exact rules run
+        self.kev = KevDecider(self.worker)
+        self.qwen = QwenModel(self.worker)
+        self.writer = LocalWriter(self.qwen)
+        eyes_repo = os.environ.get("AUTM_EYES_MODEL")
+        self.seer = LocalEyes(QwenModel(self.worker, eyes_repo) if eyes_repo else self.qwen)
         self.apps: AppIndex | None = None
         self.decisions = DecisionLog(enabled=settings.load_prefs().get("decision_log", True))
-        self.teacher = teach.Teacher()
-        self.skills = Library()
         self.conversation = Conversation()          # follow-ups ("bit more", "play it") across tasks
         self.answerer = Answerer()                  # spoken questions and their follow-ups ("and in euros?")
         self.memory = Memory() if settings.load_prefs().get("memory", True) else None
@@ -100,19 +96,20 @@ class Backend:
 
     @property
     def decider(self):
-        return self.clef if self.clef.ready.is_set() or not self.cloud.ready.is_set() else self.cloud
+        return self.kev
 
     async def start_models(self) -> None:
-        """Index the installed apps, then load Clef (it stays in memory: every step asks it)."""
+        """Index the installed apps, load Kev (it stays in memory: every decision asks it), then the writer."""
         self.apps = await asyncio.to_thread(AppIndex)
         log.info("indexed %d apps", len(self.apps.apps))
-        if not settings.load_prefs().get("clef", True):
-            log.info("clef off in Settings: decisions use the cloud model")
-            return
         try:
-            await self.clef.load()
+            await self.kev.load()
         except Exception:
-            log.exception("clef failed to load; decisions use the cloud model when one is picked")
+            log.exception("kev failed to load; only the exact rules run")
+        try:
+            await self.writer.ensure_loaded()
+        except Exception:
+            log.exception("the writer failed to load; it's tried again on the first request that needs it")
 
     def process_request(self, connection: ServerConnection, request: Any) -> Any:
         """Only `/ws?token=<token>` may upgrade; everything else gets 403."""
@@ -157,15 +154,9 @@ class Backend:
                     else:
                         script = dev.run_control if self.demo == "control" else dev.run
                         asyncio.create_task(script(session))
-            case "user_task" if self.teacher.recording and teach.is_done(payload.text):
-                log.info("learning: done")
-                self.teacher.finish()                      # "done" ends the demonstration, it isn't a task
             case "user_task":
                 outcome = self.tasks.submit(payload.text, payload.source.value)
                 log.info("user_task (%s, %s): %r", payload.source.value, outcome, payload.text)
-            case "cancel_task" if self.teacher.recording:
-                log.info("learning: ended with ⌥Esc")
-                self.teacher.finish()
             case "cancel_task":
                 log.info("cancel requested (all=%s)", bool(payload.all))
                 self.tasks.cancel(all=bool(payload.all))
@@ -176,7 +167,7 @@ class Backend:
                     log.exception("settings action %s failed", payload.action)
                     message = f"That didn't work: {e}"[:120]
                 info = await settings.info(self, message)
-                log.info("settings %s: %s (%d skills, models %s)", payload.action.value, message or "ok", len(info.skills),
+                log.info("settings %s: %s (models %s)", payload.action.value, message or "ok",
                          {m.name: m.size_bytes for m in info.models})
                 await session.send("settings_info", info, reply_to=env.id)
             case "chat":
@@ -213,7 +204,6 @@ class Backend:
         if self.session is None:
             return
         await AgentLoop(self.session, self.decider, self.writer, self.apps or AppIndex(), decisions=self.decisions,
-                        teacher=self.teacher, skills=self.skills,
                         conversation=self.conversation, eyes=self.seer, memory=self.memory,
                         answerer=self.answerer).run(text, source=source)
 
@@ -229,34 +219,26 @@ class Backend:
             r = ChatReply(text="Something went wrong answering that", task=False)
         await session.send("chat_reply", r, reply_to=reply_to)
 
-    # MARK: bring-your-own models and voices
+    # MARK: your dictionary, connectors and voices
 
     def _configure(self, payload) -> None:
-        from .models.providers import Provider, RemoteEyes, RemoteWriter
-        w, e = Provider.of(payload.writer), Provider.of(payload.eyes)
-        terms = list(payload.terms or [])
-        self.writer = RemoteWriter(w, terms) if w.remote else NoWriter()
-        self.seer = RemoteEyes(e) if e.api else None        # screenshots never go through a command line
-        self.cloud.configure(w if w.api else e if e.api else None)
+        self.writer.terms = list(payload.terms or [])
         from .connectors.composio import CLIENT
         key = getattr(payload, "composio_key", None)
         CLIENT.configure(key)
         guard.register_secret(key)
-        log.info("models: writing %s, seeing %s, deciding %s", w.label() if w.remote else "none",
-                 e.label() if e.api else "none", "clef" if self.clef.ready.is_set() else self.decider.label)
+        log.info("configured: %d dictionary terms, connectors %s", len(self.writer.terms), "on" if key else "off")
 
     async def _test_provider(self, session: Session, reply_to: str, payload) -> None:
-        from .models.providers import Provider, test
+        from .models.providers import Provider
         from .protocol import ProviderResult
         from .voice import stt, tts
         p = Provider.of(payload.provider)
         try:
-            if payload.area == "hearing":
-                ok, msg, models, ms = await stt.test(p)
-            elif payload.area == "voice":
+            if payload.area == "voice":
                 ok, msg, models, ms = await tts.test(p)
             else:
-                ok, msg, models, ms = await test(p)
+                ok, msg, models, ms = await stt.test(p)
         except Exception as e:
             ok, msg, models, ms = False, f"That didn't work: {type(e).__name__}", [], 0.0
         await session.send("provider_result", ProviderResult(ok=ok, message=msg, models=models[:200], ms=round(ms)),
@@ -321,8 +303,6 @@ class Backend:
         if not st.path:
             return ""
         seen = eyes.as_text(st)
-        if self.seer is None:
-            return seen
         described = await self.seer.look(st.path, "Quote the visible message or email thread: who wrote what, in order.", seen)
         return described or seen
 
@@ -346,8 +326,6 @@ class Backend:
         st = await Control(session).screen_text("window", keep_image=True)
         if not st.path:
             return "I couldn't see the screen. Allow Screen Recording for Autm in Privacy & Security"
-        if self.seer is None:
-            return "Pick a vision model in Settings › Models so I can look at the screen"
         return await self.seer.look(st.path, question, eyes.as_text(st)) or "I looked, but couldn't make sense of it"
 
     async def _notify_queued(self, label: str, position: int) -> None:
@@ -355,21 +333,17 @@ class Backend:
             await self.session.send("task_queued", TaskQueued(label=label, position=position))
 
     async def run(self, port: int, parent_pid: int | None = None) -> None:
-        # a recording carries a before / after snapshot per step: far over the 1 MB default
+        # a screen's tree can be large: well over the 1 MB default
         async with serve(self.handler, "127.0.0.1", port, process_request=self.process_request,
                          max_size=64 * 1024 * 1024) as server:
             log.info("listening on 127.0.0.1:%d", port)
             if self.load_models:
                 asyncio.create_task(self.start_models())
-            try:
-                if parent_pid:
-                    await watch_parent(parent_pid)   # exit when the app goes away
-                    server.close()
-                else:
-                    await server.serve_forever()
-            finally:
-                from .agent import mcp_client
-                await mcp_client.shutdown()          # computer-use-mcp, if Autopilot started it
+            if parent_pid:
+                await watch_parent(parent_pid)   # exit when the app goes away
+                server.close()
+            else:
+                await server.serve_forever()
 
 
 async def watch_parent(pid: int, interval: float = 1.0) -> None:

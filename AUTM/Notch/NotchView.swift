@@ -108,10 +108,7 @@ struct NotchView: View {
                 .frame(width: Theme.wing)
             Spacer().frame(width: notchWidth)
             ZStack {
-                if state.learning {
-                    LearningDot(size: 8)
-                        .transition(.opacity)
-                } else if state.isVoiceActive {
+                if state.isVoiceActive {
                     LevelMeter(level: state.micLevel, height: 12, barWidth: 2)
                         .transition(.opacity)
                 } else if let task = state.task {
@@ -147,7 +144,6 @@ struct NotchView: View {
             .frame(width: Theme.wing)
             .animation(Theme.textSwap, value: state.task?.app?.bundleID)
             .animation(Theme.textSwap, value: state.isVoiceActive)
-            .animation(Theme.textSwap, value: state.learning)
             .animation(Theme.textSwap, value: hub.music.playing)
         }
         .frame(width: state.collapsedSize.width, height: state.collapsedSize.height)
@@ -155,7 +151,7 @@ struct NotchView: View {
 
     /// The left wing: what's happening, when it has a face (a call, the song's art), else the orb.
     @ViewBuilder private var leadingWing: some View {
-        let live = hub.settings.liveActivities && !state.learning && !state.isVoiceActive && state.task == nil
+        let live = hub.settings.liveActivities && !state.isVoiceActive && state.task == nil
         ZStack {
             if let job = hub.shelfActions.job {
                 Image(systemName: job.title == "AirDrop" ? "dot.radiowaves.left.and.right"
@@ -247,9 +243,6 @@ struct NotchView: View {
                     LevelMeter(level: state.micLevel, height: 22, barWidth: 3.5)
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            } else if state.learning {
-                GlassTile(size: Theme.iconTile) { LearningDot(size: 14) }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
             } else if let app = state.task?.app {
                 GlassIconTile(icon: app.icon, size: Theme.iconTile)
                     .id(app.bundleID)
@@ -288,14 +281,7 @@ struct NotchView: View {
                 .animation(Theme.textSwap, value: state.subtitle)
             }
             Spacer(minLength: 8)
-            if state.learning {
-                Button("Done") { hub.finishLearning() }
-                    .buttonStyle(.rich(.emerald, size: .small))
-                    .help("Stop recording and learn it (or say “done”)")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            } else {
-                BlobView(size: 44, state: state.blob, paused: !state.expanded, level: state.micLevel)
-            }
+            BlobView(size: 44, state: state.blob, paused: !state.expanded, level: state.micLevel)
         }
         .animation(Theme.textSwap, value: state.task?.app?.bundleID)
         .animation(Theme.textSwap, value: state.isVoiceActive)
@@ -307,7 +293,7 @@ struct NotchView: View {
     }
 }
 
-/// Autopilot's checklist, Droppy-style: done steps with a check, the one in hand with a moving arrow,
+/// A multi-step task's checklist, Droppy-style: done steps with a check, the one in hand with a moving arrow,
 /// a failed one with a cross. Newest at the bottom.
 struct StepList: View {
     let steps: [TaskStep]
@@ -359,21 +345,6 @@ struct StepList: View {
     return NotchView(state: s, hub: HubModel(state: s, settings: HubSettings()))
         .frame(width: Theme.panelSize.width, height: Theme.panelSize.height)
         .background(.gray)
-}
-
-/// Pulsing red dot while Autm is watching you demonstrate a flow ("learn this").
-struct LearningDot: View {
-    let size: CGFloat
-    @State private var on = false
-
-    var body: some View {
-        Circle()
-            .fill(Color.red)
-            .frame(width: size, height: size)
-            .opacity(on ? 1 : 0.45)
-            .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: on)
-            .onAppear { on = true }
-    }
 }
 
 /// The closed notch while Autm works: what kind of work, with an arc running around it; a check

@@ -104,11 +104,10 @@ final class BackendBridge {
         FileLog.write("bridge", "stop requested (all: \(all))")
         state.pendingConfirm?.resolve(false)
         state.pendingAsk?.resolve("", .text)
-        if !state.learning { stopped = true }
+        stopped = true
         if all { state.queued.removeAll() }
         client.send(.cancelTask(CancelTask(all: all ? true : nil)))
-        // while learning, ⌥Esc means "done": Python finishes the recording and reports
-        if state.isWorking && !state.learning { feed.finished(ok: false, summary: all ? "Stopped everything" : "Stopped") }
+        if state.isWorking { feed.finished(ok: false, summary: all ? "Stopped everything" : "Stopped") }
     }
 
     /// Show Approve / Deny in the notch; `completion` runs exactly once.
@@ -226,13 +225,6 @@ final class BackendBridge {
             perform(.act(Act(action: act.action, args: args)), replyTo: env.id)
 
         case .getTree, .getScreenshot, .getScreenText:
-            perform(env.message, replyTo: env.id)
-
-        case .recordStart:
-            state.learning = true
-            perform(env.message, replyTo: env.id)
-        case .recordStop:
-            state.learning = false
             perform(env.message, replyTo: env.id)
 
         case .settingsInfo(let info):

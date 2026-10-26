@@ -49,7 +49,6 @@ enum UIAudit {
             state.pinned = false
             state.hubPinned = false
             state.hubShown = false
-            state.learning = false
             state.statusLabel = nil
             ActivityCenter.shared.dismissBanner()
             ActivityCenter.shared.debugSetCall(nil)
@@ -113,17 +112,17 @@ enum UIAudit {
             await save("\(p)-working-queued")
             reset()
 
-            // Autopilot's checklist, longest it gets
-            var pilot = AgentTask(label: "order a usb c hub on amazon", activity: "Add to Cart")
-            pilot.steps = [TaskStep(text: "Opened amazon.in search for “usb c hub with ethernet and 100 W passthrough”", state: .done),
-                           TaskStep(text: "Skipped the sponsored results", state: .done),
-                           TaskStep(text: "Couldn't open the first result: it was out of stock", state: .failed),
-                           TaskStep(text: "Opened Anker 7-in-1 USB-C Hub", state: .done),
-                           TaskStep(text: "Add to Cart", state: .active),
-                           TaskStep(text: "Check out", state: .pending)]
-            state.task = pilot
+            // a multi-step task's checklist, longest it gets
+            var plan = AgentTask(label: "post the release notes in slack and start a 25 minute timer", activity: "Posting")
+            plan.steps = [TaskStep(text: "Opened Slack on #releases for “Autm 0.9: on-device Kev, grounded tools and more”", state: .done),
+                          TaskStep(text: "Typed the release notes", state: .done),
+                          TaskStep(text: "Couldn't attach the changelog: the file was gone", state: .failed),
+                          TaskStep(text: "Pasted the changelog link", state: .done),
+                          TaskStep(text: "Send", state: .active),
+                          TaskStep(text: "Start a 25 minute timer", state: .pending)]
+            state.task = plan
             state.pinned = true
-            await save("\(p)-autopilot")
+            await save("\(p)-steps")
             reset()
 
             // approvals and questions
@@ -152,7 +151,7 @@ enum UIAudit {
             await save("\(p)-meeting-soon")
             reset()
 
-            // the volume / brightness HUD, a timer, the learning glow state
+            // the volume / brightness HUD, a timer
             state.level = .init(kind: .volume, value: 0.69, micMuted: false)
             await save("\(p)-volume")
             state.level = NotchState.LevelHUD(kind: .volume, value: 0, muted: true, micMuted: true)
@@ -162,10 +161,6 @@ enum UIAudit {
             reset()
             hub.timers.start(seconds: 3 * 3600 + 25 * 60, label: "Long")
             await save("\(p)-timer")
-            reset()
-            state.learning = true
-            state.statusLabel = "Watching how you do it"
-            await save("\(p)-learning")
             reset()
         }
 
@@ -240,15 +235,11 @@ enum UIAudit {
     /// Settings as the backend sends them, with long names and every list filled.
     static func sampleSettings() -> SettingsInfo? {
         let json: [String: Any] = [
-            "skills": [["name": "Send the weekly report to the whole platform team", "description": "Email the weekly report",
-                        "triggers": ["send the weekly report to {person}", "weekly report"]],
-                       ["name": "Deep focus", "description": "Do Not Disturb, close Slack, 50 minute timer", "triggers": ["deep focus"]]],
-            "models": [["name": "Clef", "repo": "mlx-community/clef-flash-4bit", "size_bytes": 5_412_000_000, "loaded": true],
-                       ["name": "Encoder", "repo": "mlx-community/all-MiniLM-L6-v2-4bit", "size_bytes": 21_300_000, "loaded": true],
-                       ["name": "Gemma", "repo": "mlx-community/gemma-4-e2b-it-4bit", "size_bytes": 0, "loaded": false]],
+            "models": [["name": "Kev 4B", "repo": "jaredpalmer/kev-4b", "size_bytes": 8_412_000_000, "loaded": true],
+                       ["name": "Qwen3.5-4B", "repo": "mlx-community/Qwen3.5-4B-MLX-4bit", "size_bytes": 2_900_000_000, "loaded": true],
+                       ["name": "Clef (old)", "repo": "mlx-community/clef-flash-4bit", "size_bytes": 5_412_000_000, "loaded": false]],
             "decision_log": true, "decision_count": 414, "data_dir": "~/Library/Application Support/Autm",
-            "autopilot": true, "autopilot_driver": "autm", "browser_tool": true, "browser_cdp": false,
-            "memory_on": true,
+            "memory_on": true, "live_answers": true,
             "connectors": [["slug": "gmail", "name": "Gmail", "status": "connected", "detail": "Read, answer, sort and send email"],
                            ["slug": "outlook", "name": "Outlook", "status": "off", "detail": "Read and send email"],
                            ["slug": "slack", "name": "Slack", "status": "connecting", "detail": "Read channels and send messages"],
@@ -256,7 +247,6 @@ enum UIAudit {
                            ["slug": "discord", "name": "Discord", "status": "on_screen", "detail": "Works through the Discord app on screen"]],
             "memory": [["id": "1", "kind": "reflection", "task": "add a one piece manga in my cart on amazon",
                         "summary": "don't use notch.add_todo; try another way", "tool": "notch.add_todo"],
-                       ["id": "2", "kind": "shortcut", "task": "start my focus timer", "summary": "worked 3 times via notch.start_timer"],
                        ["id": "3", "kind": "outcome", "task": "show my calendar", "ok": true, "count": 7, "tool": "notch.show_calendar"],
                        ["id": "4", "kind": "outcome", "task": "attach to the build session", "ok": false, "tool": "terminal.attach"]],
         ]

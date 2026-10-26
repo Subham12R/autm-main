@@ -7,7 +7,7 @@ import pytest
 from autm.agent.loop import AgentLoop
 from autm.agent.rules import AppIndex
 from autm.actor.log import NullLog
-from autm.models.cloud import Decision
+from autm.models.decider import Decision
 from autm.protocol import AskResult, AXNode, ConfirmResult, TaskSource, Tree
 
 APPS = AppIndex({"textedit": "com.apple.TextEdit", "mail": "com.apple.mail"})

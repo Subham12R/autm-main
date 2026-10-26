@@ -8,6 +8,7 @@ import AppKit
 ///   - clicks / AX actions on elements whose label reads as risky (Send, Delete, Buy...),
 ///   - risky key combos (⌘↩ send, ⌘⌫ delete, ⇧⌘⌫ empty trash...),
 ///   - menu items whose path reads as risky,
+///   - drags that drop onto something risky (the Trash, a Delete button),
 ///   - typing into a password field,
 /// and refuses typing or keys when the app in front isn't the one the task was working in.
 /// Word and key lists come from protocol/messages.schema.json (x-guardrails), shared with Python.
@@ -35,7 +36,11 @@ nonisolated enum SafetyGate {
             if let path = menuPath(args), isRisky(path) {
                 throw needsOK("“\(path)” needs your OK")
             }
-        case .scroll, .launchApp:
+        case .drag:
+            if let label = targetLabel(args, prefix: "to_"), isRisky(label) {
+                throw needsOK("dropping onto “\(label.prefix(40))” needs your OK")
+            }
+        case .scroll, .launchApp, .hover:
             break
         }
     }
@@ -54,7 +59,10 @@ nonisolated enum SafetyGate {
             return ("Type into this field?", focusedIsSecure() ? "a password field" : String(text.prefix(60)))
         case .menu:
             return ("Choose “\(menuPath(args) ?? "this menu item")”?", appName(args))
-        case .scroll, .launchApp:
+        case .drag:
+            let label = targetLabel(args, prefix: "to_").map { String($0.prefix(40)) }
+            return (label.map { "Drop it on “\($0)”?" } ?? "Allow this drag?", appName(args))
+        case .scroll, .launchApp, .hover:
             return ("Allow this \(act.action.rawValue.replacingOccurrences(of: "_", with: " "))?", nil)
         }
     }
@@ -104,11 +112,12 @@ nonisolated enum SafetyGate {
 
     // MARK: labels
 
-    private static func targetLabel(_ args: [String: JSONValue]) -> String? {
-        if let id = args["node_id"]?.text, let el = NodeRegistry.shared.element(id) {
+    /// The label of the element an action targets: `node_id` or `x, y` (with `prefix: "to_"`, a drag's drop target).
+    private static func targetLabel(_ args: [String: JSONValue], prefix: String = "") -> String? {
+        if let id = args[prefix + "node_id"]?.text, let el = NodeRegistry.shared.element(id) {
             return label(of: el)
         }
-        if let x = args["x"]?.number, let y = args["y"]?.number {
+        if let x = args[prefix + "x"]?.number, let y = args[prefix + "y"]?.number {
             var hit: AXUIElement?
             if AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(x), Float(y), &hit) == .success,
                let hit {

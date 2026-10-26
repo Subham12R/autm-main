@@ -181,15 +181,14 @@ enum HubSnapshot {
         await save("closed-delivery")
         state.task = AgentTask(label: "what's on my screen", activity: "Looking at your screen")
         await save("closed-working")
-        // Autopilot mid-task: the agent row with its checklist
-        var pilot = AgentTask(label: "order a usb c hub on amazon", activity: "Add to Cart")
-        pilot.steps = [TaskStep(text: "Opened amazon.in search for “usb c hub”", state: .done),
-                       TaskStep(text: "Skipped the sponsored results", state: .done),
-                       TaskStep(text: "Opened Anker 7-in-1 USB-C Hub", state: .done),
-                       TaskStep(text: "Add to Cart", state: .active)]
-        state.task = pilot
+        // a multi-step task: the agent row with its checklist
+        var plan = AgentTask(label: "post the release notes in slack", activity: "Posting")
+        plan.steps = [TaskStep(text: "Opened Slack on #releases", state: .done),
+                      TaskStep(text: "Typed the release notes", state: .done),
+                      TaskStep(text: "Send", state: .active)]
+        state.task = plan
         state.pinned = true
-        await save("agent-autopilot")
+        await save("agent-steps")
         state.pinned = false
         state.task = nil
         // the lock screen: the player card and the notch over a stand-in wallpaper
@@ -235,25 +234,11 @@ enum HubSnapshot {
         hub.prompter.preview(hub.prompter.script, position: 24, running: true)
         await save("hub-prompter-reading")
         hub.prompter.preview("", position: 0, running: false)
-        // Clef opened the weather and is answering on top of it
+        // Kev opened the weather and the answer sits on top of it
         state.task = AgentTask(label: "what's the weather", phase: .done(summary: hub.weather.summary))
         state.hubShown = true
         state.tab = .weather
-        await save("hub-clef-answer")
-        // the learning glow, over a stand-in desktop
-        let glowHost = NSHostingView(rootView: ZStack {
-            LinearGradient(colors: [Color(white: 0.86), Color(white: 0.72)], startPoint: .top, endPoint: .bottom)
-            GlowEdges(visible: true)
-        })
-        glowHost.frame = CGRect(x: 0, y: 0, width: 960, height: 600)
-        window.setContentSize(glowHost.frame.size)
-        window.contentView = glowHost
-        try? await Task.sleep(for: .seconds(1.2))
-        glowHost.layoutSubtreeIfNeeded()
-        if let rep = glowHost.bitmapImageRepForCachingDisplay(in: glowHost.bounds) {
-            glowHost.cacheDisplay(in: glowHost.bounds, to: rep)
-            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("learning-glow.png"))
-        }
+        await save("hub-answer")
         NSApp.terminate(nil)
     }
 }
