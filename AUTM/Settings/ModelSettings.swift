@@ -83,9 +83,6 @@ final class ModelSettings {
     func hearingProvider(_ e: SpeechEngine) -> Provider {
         let kind: ProviderKind = switch e {
         case .local: .local
-        case .parakeet: .parakeet
-        case .whisper: .whisper
-        case .whistle: .whistle
         case .openai: .openai
         case .groq: .groq
         case .elevenlabs: .elevenlabs

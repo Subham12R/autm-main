@@ -104,7 +104,8 @@ A request climbs a **routing ladder** (exact rules → app tools → one Kev cho
 
 | Feature | Description |
 | :--- | :--- |
-| **<img src="https://api.iconify.design/lucide/mic.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Voice first** | Push-to-talk on ⌥Space or an opt-in "Hey Autm" wake word, transcribed on device. Other audio dims while you talk. |
+| **<img src="https://api.iconify.design/lucide/mic.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Voice first** | Push-to-talk on ⌥Space or an opt-in "Hey Autm" wake word, transcribed on this Mac by Whisper small after an audio check (no speech, too quiet, clipped, noisy). Other audio dims while you talk. |
+| **<img src="https://api.iconify.design/lucide/text-cursor-input.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Dictation that cleans up** | ⌃⌥Space types what you say in any app: fillers out, your own fixes applied ("at 5, actually 6"), "comma" and "new line", spoken emails and links, lists, each app in its style. Select text and say "make this more formal" to rewrite it. Words you re-spell are suggested for your Dictionary. |
 | **<img src="https://api.iconify.design/lucide/mouse-pointer-click.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Works inside apps** | Kev picks through any app's Accessibility tree and checks that each step worked; click, type, keys, menus, scroll, drag and hover all pass Autm's own safety gate. Spotify, Music, Safari, Notes and WhatsApp also have their own scripted adapters. |
 | **<img src="https://api.iconify.design/lucide/badge-check.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Grounded** | A name, address, number or time a model filled in must have been said or shown; otherwise Autm asks. Anything a model picked that sends or deletes shows you the exact message first. |
 | **<img src="https://api.iconify.design/lucide/plug.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Your apps, connected** | Gmail, Outlook and Slack through your own Composio key (Autm is open source), plus Apple Mail. |
@@ -180,7 +181,7 @@ The app embeds its own Python, so you don't need `uv` or this repo to run it. Th
 - An Apple silicon Mac running **macOS 14.6 or later**. The best speech path (`SpeechAnalyzer`) needs macOS 26 or later; older versions fall back to on-device `SFSpeechRecognizer`.
 - **Xcode 26+** with the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
 - **[uv](https://docs.astral.sh/uv/)** and Python 3.12+.
-- Disk for the models, downloaded from Hugging Face on first use: Kev's adapter and its Qwen3.5 base (`jaredpalmer/kev-0.8b` with Qwen3.5-0.8B-Base, ~2 GB; or `jaredpalmer/kev-4b` with Qwen3.5-4B-Base, ~9 GB, on Macs with 24 GB or more) and `mlx-community/Qwen3.5-4B-MLX-4bit` (~3 GB). 16 GB of memory or more. Kev stays loaded; Qwen rests after 20 idle minutes.
+- Disk for the models, downloaded from Hugging Face on first use: Kev's adapter and its Qwen3.5 base (`jaredpalmer/kev-0.8b` with Qwen3.5-0.8B-Base, ~2 GB; or `jaredpalmer/kev-4b` with Qwen3.5-4B-Base, ~9 GB, on Macs with 24 GB or more) `mlx-community/Qwen3.5-4B-MLX-4bit` (~3 GB) and `mlx-community/whisper-small-asr-fp16` (~0.5 GB), plus Silero VAD (~2 MB). 16 GB of memory or more. Kev stays loaded; Qwen rests after 20 idle minutes.
 
 ### Getting started
 

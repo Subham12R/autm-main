@@ -3,10 +3,12 @@
     python -m autm.voice.eval synth   [--n 60]     speak held-out prompts with several voices and speeds,
                                                    then augment (noise, phone-quality mic, quiet/clipped)
     python -m autm.voice.eval record  [--n 15]     you read prompts aloud (ffmpeg, default mic): your held-out set
-    python -m autm.voice.eval run     [--engines apple,whistle]
+    python -m autm.voice.eval run     [--engines apple,whisper]
                                                    transcribe every clip, score WER, send each transcript to
                                                    Autm's tool selector; the typed prompt is the
-                                                   baseline. Writes <data>/voice-eval/report.json + .md
+                                                   baseline. WER is scored on what the engine wrote and
+                                                   again after the dictation cleanup (voice/pipeline.py).
+                                                   Writes <data>/voice-eval/report.json + .md
 
 Prompts are the held-out phrasings (learn/flows.py and each tool's held-out examples),
 and the tool-call check is Autm's own tool selector (exact phrases, then Kev) on what each engine heard:
@@ -22,7 +24,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import random
 import re
 import subprocess
@@ -32,8 +33,6 @@ from pathlib import Path
 
 import numpy as np
 
-os.environ.setdefault("NEEDLE_TELEMETRY", "0")
-os.environ.setdefault("DO_NOT_TRACK", "1")
 
 RATE = 16000
 # natural-sounding voices only (Albert, Fred, Ralph are novelty voices nobody speaks like)
@@ -205,15 +204,17 @@ def apple(paths: list[str]) -> dict[str, dict]:
             for d in map(json.loads, out.splitlines())}
 
 
-def whistle(paths: list[str], terms: list[str]) -> dict[str, dict]:
+def whisper(paths: list[str], terms: list[str]) -> dict[str, dict]:
+    """Whisper small as the app runs it: the audio check, the context prompt, then the model."""
     import time
 
-    from .stt import _whistle_sync
+    from .stt import _local_sync
     out = {}
     for p in paths:
         t = time.perf_counter()
-        h = _whistle_sync(p, terms, "en", None)
-        out[p] = {"text": h.text, "confidence": h.confidence, "ms": round((time.perf_counter() - t) * 1000)}
+        h = _local_sync(p, None, terms, "en", None)
+        out[p] = {"text": h.text, "confidence": h.confidence, "quality": h.quality,
+                  "ms": round((time.perf_counter() - t) * 1000)}
     return out
 
 
@@ -230,13 +231,14 @@ async def tool_calls(items: list[dict], texts: dict[str, str], decider) -> dict[
 
 
 async def run(engines: list[str], terms: list[str]) -> dict:
+    from . import pipeline
     decider = await _decider()
     folder = data()
     items = [json.loads(x) for x in (folder / "synth" / "manifest.jsonl").read_text().splitlines() if x] + real()
     paths = [it["wav"] for it in items]
     heard: dict[str, dict[str, dict]] = {}
     for e in engines:
-        res = apple(paths) if e == "apple" else whistle(paths, terms) if e == "whistle" else {}
+        res = apple(paths) if e == "apple" else whisper(paths, terms) if e == "whisper" else {}
         heard[e] = {it["id"]: res.get(it["wav"], {"text": ""}) for it in items}
     typed = await tool_calls(items, {it["id"]: it["text"] for it in items}, decider)
     report: dict = {"clips": len(items), "real_clips": sum(it["kind"] == "real" for it in items),
@@ -245,13 +247,16 @@ async def run(engines: list[str], terms: list[str]) -> dict:
         voice = await tool_calls(items, {k: v.get("text", "") for k, v in heard[e].items()}, decider)
         per_aug: dict[str, list[int]] = defaultdict(lambda: [0, 0])
         per_voice: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-        edits = refs = 0
+        edits = refs = cleaned = 0
         conf_ok, conf_bad = [], []
+        rejected = 0
         for it in items:
             h = heard[e][it["id"]]
             ed, n = wer(it["text"], h.get("text", ""))
+            rejected += h.get("quality") == "no_speech"
             if it["kind"] != "real":
                 edits, refs = edits + ed, refs + n
+                cleaned += wer(it["text"], pipeline.tidy(h.get("text", "")))[0]
             per_aug[it["augment"]][0] += ed
             per_aug[it["augment"]][1] += n
             per_voice[it.get("voice", "?")][0] += ed
@@ -261,6 +266,8 @@ async def run(engines: list[str], terms: list[str]) -> dict:
         ms = [h.get("ms") or 0 for h in heard[e].values()]
         report["engines"][e] = {
             "wer_synth": round(edits / max(refs, 1), 4),
+            "wer_synth_after_cleanup": round(cleaned / max(refs, 1), 4),
+            "no_speech_rejected": rejected,
             "wer_by_condition": {k: round(v[0] / max(v[1], 1), 4) for k, v in sorted(per_aug.items())},
             "wer_by_voice": {k: round(v[0] / max(v[1], 1), 4) for k, v in sorted(per_voice.items())},
             "voice_tool_call_accuracy": _pct(voice.values()),
@@ -291,11 +298,12 @@ def markdown(r: dict) -> str:
         return "n/a" if v is None else f"{v:.0%}"
     conds = sorted({c for e in r["engines"].values() for c in e["wer_by_condition"]})
     lines = [f"Voice eval: {r['clips']} clips ({r['real_clips']} of your own); tool calls by Autm's selector", "",
-             "| Engine | WER (synth) | " + " | ".join(f"WER {c}" for c in conds)
+             "| Engine | WER (synth) | WER after cleanup | " + " | ".join(f"WER {c}" for c in conds)
              + " | Tool calls, voice | Tool calls, typed | Median ms |",
-             "|---|---|" + "---|" * len(conds) + "---|---|---|"]
+             "|---|---|---|" + "---|" * len(conds) + "---|---|---|"]
     for name, e in r["engines"].items():
-        lines.append(f"| {name} | {p(e['wer_synth'])} | " + " | ".join(p(e["wer_by_condition"].get(c)) for c in conds)
+        lines.append(f"| {name} | {p(e['wer_synth'])} | {p(e.get('wer_synth_after_cleanup'))} | "
+                     + " | ".join(p(e["wer_by_condition"].get(c)) for c in conds)
                      + f" | {p(e['voice_tool_call_accuracy'])} | {p(e['typed_tool_call_accuracy'])} | {e['median_ms']:.0f} |")
     return "\n".join(lines) + "\n"
 
@@ -304,7 +312,7 @@ def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("cmd", choices=["synth", "record", "run"])
     ap.add_argument("--n", type=int, default=60)
-    ap.add_argument("--engines", default="apple,whistle")
+    ap.add_argument("--engines", default="apple,whisper")
     a = ap.parse_args(argv)
     if a.cmd == "synth":
         items = synth(a.n)

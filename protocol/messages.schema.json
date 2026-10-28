@@ -1177,13 +1177,10 @@
         "cartesia",
         "xai",
         "apple",
-        "parakeet",
-        "whisper",
-        "whistle",
         "kokoro",
         "piper"
       ],
-      "description": "Who runs a voice: local (on this Mac: Whisper, Parakeet, Kokoro, Piper), apple (in the app), or a cloud API with your key"
+      "description": "Who runs a voice: local (on this Mac: Whisper small to hear, Kokoro or Piper to talk), apple (in the app), or a cloud API with your key"
     },
     "Provider": {
       "type": "object",
@@ -1317,7 +1314,7 @@
         },
         "confidence": {
           "type": "number",
-          "description": "0...1 from the engine (Whistle: mean word probability); absent when the engine gives none"
+          "description": "0...1 from the engine (Whisper: log-probability, no-speech and repetition checks); absent when the engine gives none"
         },
         "engine": {
           "type": "string",
@@ -1330,6 +1327,21 @@
         "note": {
           "type": "string",
           "description": "a short thing to tell the user (e.g. the draft is on the clipboard)"
+        },
+        "quality": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "quiet",
+            "clipped",
+            "noisy",
+            "no_speech"
+          ],
+          "description": "what the audio check found before transcribing"
+        },
+        "rewrite": {
+          "type": "boolean",
+          "description": "the text replaces the selection (command mode)"
         }
       }
     },
@@ -1375,7 +1387,7 @@
       "required": [
         "text"
       ],
-      "description": "Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply",
+      "description": "Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply; with a selection, an instruction rewrites it",
       "properties": {
         "text": {
           "type": "string"
@@ -1409,6 +1421,19 @@
         "spell_only": {
           "type": "boolean",
           "description": "only fix spellings from the screen; no cleanup by the model"
+        },
+        "cleanup": {
+          "type": "string",
+          "enum": [
+            "off",
+            "plain",
+            "smart"
+          ],
+          "description": "off: as heard; plain: fillers, corrections, punctuation and formatting with no model; smart: plus Qwen's rewrite for flow"
+        },
+        "selection": {
+          "type": "string",
+          "description": "text selected in the focused field: when what was said is an instruction about it, it is rewritten (command mode)"
         }
       }
     },

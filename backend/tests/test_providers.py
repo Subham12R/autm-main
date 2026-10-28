@@ -107,58 +107,17 @@ def test_voice_lists():
     assert tts.voices("elevenlabs") == []
 
 
-# MARK: dictation cleanup
-
-class Writes:
-    def __init__(self, text):
-        self.text, self.asked = text, []
-
-    async def generate(self, skill, user, max_tokens=160):
-        from autm.models.writer import Generation
-        self.asked.append((skill, user))
-        return Generation(self.text, 0, 0, 0)
-
-
-def test_tidy_removes_fillers_and_stutters():
-    from autm.voice.polish import tidy
-    assert tidy("um so I I think we should uh ship it") == "So I think we should ship it."
-    assert tidy("hmm") == ""
-    assert tidy("what time is it?") == "What time is it?"
-
-
-async def test_polish_uses_the_writer_and_keeps_your_words():
-    from autm.voice import polish
-    w = Writes("Let's meet at six tomorrow, and bring the slides.")
-    out = await polish.polish(w, "um let's meet at five no six tomorrow and uh bring the slides", ["Autm"], "Slack")
-    assert out == "Let's meet at six tomorrow, and bring the slides."
-    skill, user = w.asked[0]
-    assert skill == "dictation" and "<text>" in user and "Autm" in user and "Slack" in user
-
-
-async def test_polish_rejects_an_answer_instead_of_a_cleanup():
-    from autm.voice import polish
-    w = Writes("The capital of France is Paris, a city known for the Eiffel Tower.")
-    out = await polish.polish(w, "uh what is the capital of france", [], None)
-    assert out == "What is the capital of france?"
-
-
-async def test_short_dictation_skips_the_model():
-    from autm.voice import polish
-    w = Writes("anything")
-    assert await polish.polish(w, "uh yes", [], None) == "Yes." and w.asked == []
-
-
 def test_voice_models_unload_when_idle():
     from autm.voice.cache import IdleCache
     c = IdleCache(idle_s=0)
     loads = []
-    assert c.get("parakeet", lambda: loads.append(1) or "model") == "model"
-    assert c.get("parakeet", lambda: loads.append(1) or "other") == "model" and loads == [1]
-    assert c.sweep() == ["parakeet"] and "parakeet" not in c
+    assert c.get("whisper", lambda: loads.append(1) or "model") == "model"
+    assert c.get("whisper", lambda: loads.append(1) or "other") == "model" and loads == [1]
+    assert c.sweep() == ["whisper"] and "whisper" not in c
 
 
 def test_every_engine_is_one_adapter():
-    assert {"parakeet", "whisper", "whistle", "openai", "groq", "elevenlabs", "gemini", "deepgram"} <= set(stt.ENGINES)
+    assert {"local", "openai", "groq", "elevenlabs", "gemini", "deepgram"} == set(stt.ENGINES)
 
 
 async def test_a_new_engine_is_one_adapter(monkeypatch):

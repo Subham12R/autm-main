@@ -23,15 +23,6 @@ struct HearingSection: View {
             GlassRow(title: voice.hearing.title, detail: voice.hearing.detail) { EmptyView() }
             RowDivider()
             LanguageRow(voice: voice)
-            RowDivider()
-            GlassRow(title: "Wake word", detail: WakeEngine.detail(voice.wakeEngine)) {
-                Picker("", selection: $voice.wakeEngine) {
-                    ForEach(WakeEngine.allCases) { e in
-                        Text(e.title).tag(e).selectionDisabled(e == .whistle && !WakeEngine.whistleReady)
-                    }
-                }
-                .labelsHidden().frame(width: 160)
-            }
             if voice.hearing.needsKey {
                 RowDivider()
                 GlassRow(title: "API key", detail: Secrets.has(account) ? "Saved in your Keychain" : "Kept in your Keychain") {
@@ -50,11 +41,11 @@ struct HearingSection: View {
             if !voice.hearing.live {
                 RowDivider()
                 GlassRow(title: "Fall back to Apple Speech",
-                         detail: voice.hearing == .whistle ? "When this engine fails or is unsure, use Apple's words"
-                                                           : "When this engine fails, use Apple's words") {
+                         detail: voice.hearing == .local ? "When Whisper fails or is unsure, use Apple's words"
+                                                         : "When this engine fails, use Apple's words") {
                     Toggle("", isOn: $voice.fallbackToApple).toggleStyle(GlassToggleStyle())
                 }
-                if voice.fallbackToApple && voice.hearing == .whistle {
+                if voice.fallbackToApple && voice.hearing == .local {
                     RowDivider()
                     GlassRow(title: "Unsure below", detail: "\(Int(voice.fallbackFloor * 100))% sure: Apple's words win") {
                         Slider(value: $voice.fallbackFloor, in: 0.3...0.9, step: 0.05).frame(width: 150)
@@ -181,10 +172,10 @@ struct LanguageRow: View {
     private var detail: String {
         switch voice.language {
         case .auto: "Detected as you speak"
-        case .enIN: "Indian accents, names and places: Whisper on this Mac"
+        case .enIN: "Indian accents, names and places"
         case .hinglish: "Hindi and English mixed, typed in Roman letters"
-        case .en: "Parakeet on this Mac: the fastest"
-        default: "Whisper on this Mac"
+        case .en: "English, any accent"
+        default: "Typed in its own script"
         }
     }
 }

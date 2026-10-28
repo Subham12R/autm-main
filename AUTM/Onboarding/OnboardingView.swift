@@ -198,7 +198,7 @@ private struct HearingStep: View {
     var body: some View {
         VStack(spacing: 10) {
             StepHeader(title: "How do you speak?",
-                       detail: "Autm listens on this Mac with Parakeet and Whisper. Pick what you speak most; it changes nothing else.")
+                       detail: "Autm listens on this Mac with Whisper small. Pick what you speak most; it changes nothing else.")
             ForEach(languages) { l in
                 Button { voice.language = l; voice.hearing = .local } label: {
                     OnboardingCard(symbol: symbol(l), title: l.title, detail: detail(l), selected: voice.language == l) {
@@ -224,11 +224,11 @@ private struct HearingStep: View {
     private func detail(_ l: SpeechLanguage) -> String {
         switch l {
         case .auto: "Detected as you speak"
-        case .en: "Parakeet: the fastest"
-        case .enIN: "Indian accents, names and places, with Whisper"
+        case .en: "English, any accent"
+        case .enIN: "Indian accents, names and places"
         case .hinglish: "Hindi and English mixed, typed in Roman letters"
         case .hi: "Typed in Devanagari"
-        default: "Whisper"
+        default: "Typed in its own script"
         }
     }
 }

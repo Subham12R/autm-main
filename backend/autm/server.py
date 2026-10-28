@@ -255,44 +255,50 @@ class Backend:
             heard = await stt.transcribe(payload.path, prov, list(payload.terms or []), payload.language,
                                          worker=self.worker)
             r = Transcript(text=heard.text, ms=round((time.perf_counter() - t) * 1000), confidence=heard.confidence,
-                           engine=prov.kind)
+                           engine=prov.kind, quality=heard.quality,
+                           note="Didn't catch that" if heard.quality == "no_speech" else None)
         except Exception as e:
             log.warning("transcribe failed: %s", e)
             r = Transcript(text="", error=str(e)[:160])
         await session.send("transcript", r, reply_to=reply_to)
 
     async def _polish(self, session: Session, reply_to: str, payload) -> None:
-        """Dictation cleanup with the writer you chose; the words stay yours (checked), or the plain cleanup.
+        """Dictation, layers 3, 4, 6 and 8 (voice/pipeline.py): the words stay yours (checked), or the plain pass.
         With the screen: a spoken reply request is drafted from the visible thread by the writer, and
-        otherwise names on screen fix the spelling."""
+        otherwise names on screen fix the spelling. With a selection: an instruction rewrites it."""
         from .protocol import Transcript
-        from .voice import polish, screen
+        from .voice import pipeline, screen
         t = time.perf_counter()
         terms = list(payload.terms or [])
+        cleanup = payload.cleanup or "smart"
+        ms = lambda: round((time.perf_counter() - t) * 1000)       # noqa: E731
         try:
             on_screen = (payload.screen or "").strip()
             gist = screen.reply_request(payload.text) if (on_screen or payload.look) else None
-            if gist is not None:
+            if pipeline.is_command(payload.text, payload.selection):
+                text = await pipeline.command(self.writer, payload.text, payload.selection or "")
+                r = Transcript(text=text, rewrite=True, ms=ms(), error=None if text else "the rewrite came back empty")
+            elif gist is not None:
                 if len(on_screen) < screen.MIN_SCREEN_CHARS and payload.look:
                     on_screen = (on_screen + "\n" + await self._read_screen(session)).strip()
                 if len(on_screen) < 20:
-                    r = Transcript(text="", error="I couldn't read anything on screen to reply to",
-                                   ms=round((time.perf_counter() - t) * 1000))
+                    r = Transcript(text="", error="I couldn't read anything on screen to reply to", ms=ms())
                 else:
                     text = await screen.draft(self.writer, payload.text, gist, on_screen, payload.field,
                                               payload.app, payload.name)
-                    r = Transcript(text=text, draft=True, ms=round((time.perf_counter() - t) * 1000),
-                                   error=None if text else "the draft came back empty")
+                    r = Transcript(text=text, draft=True, ms=ms(), error=None if text else "the draft came back empty")
             else:
                 text = payload.text
                 if on_screen:
                     text = screen.fix_spelling(text, screen.screen_terms(on_screen) + terms)
-                if not payload.spell_only:
-                    text = await polish.polish(self.writer, text, terms + screen.screen_terms(on_screen)[:30], payload.app)
-                r = Transcript(text=text, ms=round((time.perf_counter() - t) * 1000))
+                if payload.spell_only:
+                    cleanup = "plain" if cleanup == "smart" else cleanup
+                text = await pipeline.run(text, payload.app, terms + screen.screen_terms(on_screen)[:30], self.writer,
+                                          cleanup)
+                r = Transcript(text=text, ms=ms())
         except Exception as e:
             log.warning("polish failed: %s", type(e).__name__)
-            r = Transcript(text=polish.tidy(payload.text), error=str(e)[:160])
+            r = Transcript(text=pipeline.tidy(payload.text, pipeline.style_for(payload.app)), error=str(e)[:160])
         await session.send("polished", r, reply_to=reply_to)
 
     async def _read_screen(self, session: Session) -> str:

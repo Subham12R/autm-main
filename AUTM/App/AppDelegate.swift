@@ -74,17 +74,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return Heard(text: "", confidence: nil, error: "no answer from the backend")
             }
             if let e = t.error { FileLog.write("voice", "\(engine.rawValue) failed: \(e)") }
-            return Heard(text: t.text, confidence: t.confidence, error: t.error)
+            return Heard(text: t.text, confidence: t.confidence, error: t.error, quality: t.quality)
         }
-        voice.polish = { [bridge] text, app in                      // dictation: "Clean up with Mind"
-            let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: app)
+        voice.polish = { [bridge] text, app, selection in            // dictation cleanup (backend voice/pipeline.py)
+            let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: app,
+                             cleanup: DictationSettings.shared.cleanup, selection: selection)
             guard case .polished(let t)? = await bridge.request(.polish(req), timeout: 15) else { return nil }
             if let e = t.error { FileLog.write("dictation", "cleanup failed: \(e)") }
-            return t.text
+            return t
         }
-        voice.screenPolish = { [bridge] text, ctx, mind in           // dictation that knows what's on screen
+        voice.screenPolish = { [bridge] text, ctx, selection in      // dictation that knows what's on screen
             let req = Polish(text: text, terms: DictionaryStore.shared.terms, app: ctx.app, screen: ctx.text.isEmpty ? nil : ctx.text,
-                             field: ctx.field, look: ctx.isThin, name: NSFullUserName(), spellOnly: !mind)
+                             field: ctx.field, look: ctx.isThin, name: NSFullUserName(),
+                             cleanup: DictationSettings.shared.cleanup, selection: selection)
             guard case .polished(let t)? = await bridge.request(.polish(req), timeout: 60) else { return nil }
             if let e = t.error { FileLog.write("dictation", "screen cleanup: \(e)") }
             return t

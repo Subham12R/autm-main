@@ -9,7 +9,7 @@ struct DictationPage: View {
     private let history = DictationHistory.shared
 
     var body: some View {
-        GlassSection(title: "Dictation", footer: "Separate from talking to Autm: what you say is typed where your cursor is, in any app, and never runs as a request. It uses your Hearing engine (Parakeet + Whisper on this Mac by default), Dictionary and Snippets.") {
+        GlassSection(title: "Dictation", footer: "Separate from talking to Autm: what you say is typed where your cursor is, in any app, and never runs as a request. It uses your Hearing engine (Whisper small on this Mac by default), Dictionary and Snippets.") {
             GlassRow(title: "Dictation", detail: "On: the shortcut below works in every app", symbol: "mic.badge.plus") {
                 Toggle("", isOn: $s.enabled).toggleStyle(GlassToggleStyle())
             }
@@ -29,13 +29,21 @@ struct DictationPage: View {
             }
         }
 
-        GlassSection(title: "Clean up", footer: "Uses the Writing model you picked in Models: only the text goes, never the audio. If its version changes your words, what you said is kept instead.") {
-            GlassRow(title: "Remove filler words", detail: "um, uh, repeated words; adds a capital and a full stop", symbol: "scissors") {
+        GlassSection(title: "Clean up", footer: "All on this Mac. Each app gets its own style: formal in Mail, casual in chats, exactly as said in terminals and code editors. If Qwen's version changes your words, the plain cleanup is kept instead.") {
+            GlassRow(title: "Clean up", detail: "Fillers, your own fixes (“at 5, actually 6”), “comma” and “new line”, emails and links, lists", symbol: "scissors") {
                 Toggle("", isOn: $s.removeFillers).toggleStyle(GlassToggleStyle())
             }
             RowDivider()
-            GlassRow(title: "Clean up with Mind", detail: "Punctuation, false starts, self-corrections (“five, no, six”)", symbol: "sparkles") {
+            GlassRow(title: "Polish with Qwen", detail: "Smoother sentences and paragraphs, same words", symbol: "sparkles") {
                 Toggle("", isOn: $s.mindCleanup).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Edit selected text", detail: "Select text, then say “make this more formal” or “translate to Hindi”", symbol: "text.cursor") {
+                Toggle("", isOn: $s.commands).toggleStyle(GlassToggleStyle())
+            }
+            RowDivider()
+            GlassRow(title: "Learn from your edits", detail: "A word you re-spell after dictating is suggested for your Dictionary", symbol: "book.closed") {
+                Toggle("", isOn: $s.learnEdits).toggleStyle(GlassToggleStyle())
             }
         }
 

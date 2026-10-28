@@ -22,6 +22,12 @@ final class DictationSettings {
     var insert: Insert { didSet { save("insert", insert.rawValue) } }
     var removeFillers: Bool { didSet { save("removeFillers", removeFillers) } }
     var mindCleanup: Bool { didSet { save("mindCleanup", mindCleanup) } }
+    /// Text selected + an instruction ("make this more formal"): the selection is rewritten instead of typed over.
+    var commands: Bool { didSet { save("commands", commands) } }
+    /// A word you re-spell right after dictating becomes a suggested Dictionary correction.
+    var learnEdits: Bool { didSet { save("learnEdits", learnEdits) } }
+    /// The backend's cleanup level (voice/pipeline.py): off, plain (no model) or smart (with Qwen).
+    var cleanup: String { mindCleanup ? "smart" : removeFillers ? "plain" : "off" }
     /// Read the screen while you dictate: names on it fix spelling, and "reply to this" drafts a reply from it.
     var screenAware: Bool { didSet { save("screenAware", screenAware) } }
     var style: Style { didSet { save("style", style.rawValue) } }
@@ -51,6 +57,8 @@ final class DictationSettings {
         insert = pick("insert", Insert.paste)
         removeFillers = d.object(forKey: "dictation.removeFillers") as? Bool ?? true
         mindCleanup = d.bool(forKey: "dictation.mindCleanup")
+        commands = d.object(forKey: "dictation.commands") as? Bool ?? true
+        learnEdits = d.object(forKey: "dictation.learnEdits") as? Bool ?? true
         screenAware = d.object(forKey: "dictation.screenAware") as? Bool ?? true
         style = pick("style", Style.overlay)
         theme = pick("theme", Theme.classic)
@@ -149,7 +157,8 @@ final class DictationLive {
 }
 
 enum Dictation {
-    /// Plain cleanup, no model: fillers and stutters out, a capital, an end mark (mirrors backend `tidy`).
+    /// Plain cleanup when the backend doesn't answer: fillers and stutters out, a capital, an end mark (the
+    /// backend's `pipeline.tidy` does much more: corrections, spoken punctuation, addresses, lists, app style).
     static func tidy(_ text: String) -> String {
         var t = text.replacingOccurrences(of: #"(?i)(^|(?<=[\s,.;!?]))(um+|uh+|uhm+|erm*|ah+|hmm+|mhm)[,.]?(?=\s|$)"#,
                                           with: "", options: .regularExpression)
