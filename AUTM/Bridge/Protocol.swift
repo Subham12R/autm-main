@@ -110,9 +110,6 @@ nonisolated enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case cartesia
     case xai
     case apple
-    case parakeet
-    case whisper
-    case whistle
     case kokoro
     case piper
 }
@@ -530,7 +527,7 @@ nonisolated struct Transcript: Codable, Sendable, Equatable {
     var text: String
     var ms: Double?
     var error: String?
-    /// 0...1 from the engine (Whistle: mean word probability); absent when the engine gives none
+    /// 0...1 from the engine (Whisper: log-probability, no-speech and repetition checks); absent when the engine gives none
     var confidence: Double?
     /// the engine that produced the text
     var engine: String?
@@ -538,6 +535,10 @@ nonisolated struct Transcript: Codable, Sendable, Equatable {
     var draft: Bool?
     /// a short thing to tell the user (e.g. the draft is on the clipboard)
     var note: String?
+    /// what the audio check found before transcribing
+    var quality: String?
+    /// the text replaces the selection (command mode)
+    var rewrite: Bool?
 }
 
 /// Talk back with a voice that isn't Apple's.
@@ -554,7 +555,7 @@ nonisolated struct AudioClip: Codable, Sendable, Equatable {
     var error: String?
 }
 
-/// Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply
+/// Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply; with a selection, an instruction rewrites it
 nonisolated struct Polish: Codable, Sendable, Equatable {
     var text: String
     var terms: [String]?
@@ -570,6 +571,10 @@ nonisolated struct Polish: Codable, Sendable, Equatable {
     var name: String?
     /// only fix spellings from the screen; no cleanup by the model
     var spellOnly: Bool?
+    /// off: as heard; plain: fillers, corrections, punctuation and formatting with no model; smart: plus Qwen's rewrite for flow
+    var cleanup: String?
+    /// text selected in the focused field: when what was said is an instruction about it, it is rewritten (command mode)
+    var selection: String?
 
     enum CodingKeys: String, CodingKey {
         case text
@@ -580,6 +585,8 @@ nonisolated struct Polish: Codable, Sendable, Equatable {
         case look
         case name
         case spellOnly = "spell_only"
+        case cleanup
+        case selection
     }
 }
 

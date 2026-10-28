@@ -24,6 +24,7 @@ final class DictionaryStore {
         var heard: String = ""           // corrections: what the engine writes
         var matchCase = false            // terms: keep this exact capitalization
         var enabled = true
+        var suggested: Bool?             // learned from a word you fixed after dictating: off until you add it
     }
 
     private(set) var entries: [Entry] = []
@@ -38,6 +39,7 @@ final class DictionaryStore {
     }
 
     var terms: [String] { entries.filter { $0.kind == .term && $0.enabled }.map(\.text) }
+    var suggestions: [Entry] { entries.filter { $0.suggested == true } }
 
     func addTerm(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -51,6 +53,24 @@ final class DictionaryStore {
         guard !h.isEmpty, !w.isEmpty, h.lowercased() != w.lowercased(),
               !entries.contains(where: { $0.kind == .correction && $0.heard.lowercased() == h.lowercased() }) else { return }
         entries.insert(Entry(kind: .correction, text: w, heard: h), at: 0)
+        save()
+    }
+
+    /// A correction learned from your edit, waiting for you in Settings › Dictionary (at most 20 wait).
+    func suggest(heard: String, write: String) {
+        let h = heard.lowercased()
+        guard h != write.lowercased(), !entries.contains(where: { $0.kind == .correction && $0.heard.lowercased() == h }),
+              !terms.contains(where: { $0.lowercased() == h }) else { return }
+        entries.insert(Entry(kind: .correction, text: write, heard: heard, enabled: false, suggested: true), at: 0)
+        let waiting = suggestions
+        if waiting.count > 20, let oldest = waiting.last { entries.removeAll { $0.id == oldest.id } }
+        save()
+    }
+
+    func accept(_ id: UUID) {
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        entries[i].enabled = true
+        entries[i].suggested = nil
         save()
     }
 

@@ -23,17 +23,20 @@ final class VoiceController {
     /// This utterance is dictation: typed where the cursor is, never sent to Autm.
     private var dictating = false
     private var dictationApp: String?
-    /// Dictation cleanup by Mind (the writer model): text and the app it goes into -> cleaned text.
-    var polish: ((String, String?) async -> String?)?
-    /// Screen-aware dictation: the words, what's on screen, and whether Mind cleans up too -> the text to paste
-    /// (a spelling-fixed dictation, or a reply drafted from the screen when `draft` is set).
-    var screenPolish: ((String, ScreenContext, Bool) async -> Transcript?)?
+    /// Dictation cleanup in the backend: text, the app it goes into, the selected text -> the text to type
+    /// (cleaned, or the selection rewritten when `rewrite` is set). Nil when the backend didn't answer.
+    var polish: ((String, String?, String?) async -> Transcript?)?
+    /// Screen-aware dictation: the words, what's on screen, the selected text -> the text to paste
+    /// (a spelling-fixed dictation, a reply drafted from the screen when `draft` is set, or a rewrite).
+    var screenPolish: ((String, ScreenContext, String?) async -> Transcript?)?
+    /// The selected text when dictation started (command mode).
+    private var selectionRead: Task<String?, Never>?
     /// The screen as it was when dictation started (the field you're in, the thread you're looking at).
     private var screenRead: Task<ScreenContext?, Never>?
     private static let maxDictation: Double = 300
     private let capture = AudioCapture()
     private let transcriber = makeTranscriber()
-    /// Engines that transcribe the whole utterance (Parakeet, Whisper, cloud) get it recorded here.
+    /// Engines that transcribe the whole utterance (Whisper, cloud) get it recorded here.
     private var recorder: UtteranceRecorder?
     /// Send a recorded utterance to the backend's engine; nil if the backend didn't answer.
     /// (recording, engine, extra terms: the names on screen while dictating) -> what it heard.
@@ -186,7 +189,8 @@ final class VoiceController {
                 }
                 let heard = await transcribe(url, settings.hearing, onScreen)
                 let pick = Heard.choose(heard, apple: text, fallback: settings.fallbackToApple, floor: settings.fallbackFloor)
-                FileLog.write("voice", "\(settings.hearing.rawValue) -> \(pick.used) conf=\(heard?.confidence.map { String(format: "%.2f", $0) } ?? "-") (\(pick.text.count) chars)")
+                FileLog.write("voice", "\(settings.hearing.rawValue) -> \(pick.used) conf=\(heard?.confidence.map { String(format: "%.2f", $0) } ?? "-") audio=\(heard?.quality ?? "-") (\(pick.text.count) chars)")
+                if pick.used == "no speech" { showHint("Didn't catch that") }
                 text = pick.text
             }
             recorder = nil
@@ -263,6 +267,7 @@ final class VoiceController {
         screenRead = s.screenAware
             ? Task.detached(priority: .userInitiated) { ScreenContext.read() }
             : nil
+        selectionRead = s.commands ? Task.detached(priority: .userInitiated) { FocusedText.selection() } : nil
         state.dictating = true
         state.dictationInNotch = s.style == .notch
         let live = DictationLive.shared
@@ -303,32 +308,34 @@ final class VoiceController {
             return
         }
         var text = heard
-        var drafted = false
+        var drafted = false, rewrote = false
         var ctx: ScreenContext?
         if let read = screenRead { ctx = await read.value }
         screenRead = nil
-        if let ctx, let screenPolish, let r = await screenPolish(heard, ctx, s.mindCleanup) {
-            if r.draft == true {
-                guard !r.text.isEmpty else {
-                    showHint(r.error ?? "Couldn't draft a reply")
-                    FileLog.write("dictation", "reply draft failed: \(r.error ?? "empty")")
-                    return
-                }
-                text = r.text
-                drafted = true
-            } else if !r.text.isEmpty {
-                text = r.text
-                if !s.mindCleanup, s.removeFillers { text = Dictation.tidy(text) }
-            } else if s.removeFillers { text = Dictation.tidy(heard) }
-        } else if s.mindCleanup, let polish, let cleaned = await polish(heard, dictationApp), !cleaned.isEmpty {
-            text = cleaned
+        let selection = await selectionRead?.value ?? nil
+        selectionRead = nil
+        let r: Transcript?
+        if let ctx, let screenPolish { r = await screenPolish(heard, ctx, selection) }
+        else if let polish { r = await polish(heard, dictationApp, selection) }
+        else { r = nil }
+        if let r, r.rewrite == true || r.draft == true {
+            guard !r.text.isEmpty else {
+                showHint(r.error ?? (r.rewrite == true ? "Couldn't rewrite that" : "Couldn't draft a reply"))
+                FileLog.write("dictation", "\(r.rewrite == true ? "rewrite" : "reply draft") failed: \(r.error ?? "empty")")
+                return
+            }
+            text = r.text
+            rewrote = r.rewrite == true
+            drafted = !rewrote
+        } else if let r, !r.text.isEmpty {
+            text = r.text
         } else if s.removeFillers {
-            text = Dictation.tidy(heard)
+            text = Dictation.tidy(heard)                                    // the backend didn't answer
         }
-        if !drafted { text = SnippetStore.shared.expand(text) }
+        if !drafted && !rewrote { text = SnippetStore.shared.expand(text) }
         guard !text.isEmpty else { return }
         if drafted, let ctx, !(await prepareReplyField(ctx, text)) { return }
-        let insert = drafted ? DictationSettings.Insert.paste : s.insert
+        let insert = drafted || rewrote ? DictationSettings.Insert.paste : s.insert       // a paste replaces the selection
         let ok = await Task.detached(priority: .userInitiated) {
             do {
                 if insert == .paste { try await MainActor.run { try Actions.paste(text) } } else { try Actions.insert(text) }
@@ -337,7 +344,8 @@ final class VoiceController {
         }.value
         if !ok { showHint("Allow Accessibility for Autm to type what you dictate") }
         if drafted { showHint("Reply drafted. Check it, then send it yourself") }
-        FileLog.write("dictation", "\(drafted ? "reply draft, " : "")\(text.split(separator: " ").count) words in \(String(format: "%.1f", seconds))s into \(dictationApp ?? "?")")
+        if ok, !drafted, !rewrote, s.learnEdits { EditLearner.watch(text) }
+        FileLog.write("dictation", "\(drafted ? "reply draft, " : rewrote ? "rewrite, " : "")\(text.split(separator: " ").count) words in \(String(format: "%.1f", seconds))s into \(dictationApp ?? "?")")
         DictationHistory.shared.add(.init(text: text, raw: heard, app: dictationApp, date: .now, seconds: seconds))
     }
 

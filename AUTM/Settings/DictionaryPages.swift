@@ -45,6 +45,23 @@ struct DictionaryPage: View {
             }
         }
 
+        if !store.suggestions.isEmpty {
+            GlassSection(title: "Suggested from your edits", footer: "Words you re-spelled right after dictating. Add one and it's fixed every time.") {
+                ForEach(Array(store.suggestions.enumerated()), id: \.element.id) { i, e in
+                    if i > 0 { RowDivider() }
+                    HStack(spacing: 10) {
+                        Text(e.heard).foregroundStyle(Glass.muted).strikethrough(color: Glass.faint)
+                        Image(systemName: "arrow.right").font(.system(size: 10)).foregroundStyle(Glass.faint)
+                        Text(e.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Glass.text)
+                        Spacer()
+                        Button("Add") { store.accept(e.id) }.buttonStyle(.rich(.emerald, size: .small))
+                        Button("Dismiss") { store.remove(e.id) }.buttonStyle(.rich(.zinc, size: .small))
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                }
+            }
+        }
+
         GlassSection(title: shown.isEmpty ? "Nothing here yet" : "\(shown.count) \(filter == .all ? "entries" : filter.rawValue.lowercased())",
                      footer: shown.isEmpty ? "Add names, brands and jargon Autm mishears. “Train Word…” listens to you say it." : nil) {
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
@@ -56,11 +73,12 @@ struct DictionaryPage: View {
     }
 
     private var engines: [SpeechEngine] {
-        [voice.hearing] + [.appleDictation, .whisper, .parakeet, .deepgram, .groq].filter { $0 != voice.hearing }
+        [voice.hearing] + [.local, .appleDictation, .deepgram, .groq].filter { $0 != voice.hearing }
     }
 
     private var shown: [DictionaryStore.Entry] {
         store.entries.filter { e in
+            e.suggested != true &&
             (filter == .all || (filter == .terms ? e.kind == .term : e.kind == .correction)) &&
             (search.isEmpty || e.text.localizedCaseInsensitiveContains(search) || e.heard.localizedCaseInsensitiveContains(search))
         }

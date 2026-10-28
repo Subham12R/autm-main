@@ -140,9 +140,6 @@ class ProviderKind(StrEnum):
     CARTESIA = "cartesia"
     XAI = "xai"
     APPLE = "apple"
-    PARAKEET = "parakeet"
-    WHISPER = "whisper"
-    WHISTLE = "whistle"
     KOKORO = "kokoro"
     PIPER = "piper"
 
@@ -426,10 +423,12 @@ class Transcript(Model):
     text: str
     ms: float | None = None
     error: str | None = None
-    confidence: float | None = None  # 0...1 from the engine (Whistle: mean word probability); absent when the engine gives none
+    confidence: float | None = None  # 0...1 from the engine (Whisper: log-probability, no-speech and repetition checks); absent when the engine gives none
     engine: str | None = None  # the engine that produced the text
     draft: bool | None = None  # a reply written from the screen, to paste and review, never send
     note: str | None = None  # a short thing to tell the user (e.g. the draft is on the clipboard)
+    quality: str | None = None  # what the audio check found before transcribing
+    rewrite: bool | None = None  # the text replaces the selection (command mode)
 
 
 class Synthesize(Model):
@@ -446,7 +445,7 @@ class AudioClip(Model):
 
 
 class Polish(Model):
-    """Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply"""
+    """Dictation: clean up what was said without changing the words; with screen text, fix spellings from it or draft a reply; with a selection, an instruction rewrites it"""
     text: str
     terms: list[str] | None = None
     app: str | None = None  # the app it goes into, for tone
@@ -455,6 +454,8 @@ class Polish(Model):
     look: bool | None = None  # the screen text was thin: read a screenshot instead
     name: str | None = None  # the user's name, for sign-offs
     spell_only: bool | None = None  # only fix spellings from the screen; no cleanup by the model
+    cleanup: str | None = None  # off: as heard; plain: fillers, corrections, punctuation and formatting with no model; smart: plus Qwen's rewrite for flow
+    selection: str | None = None  # text selected in the focused field: when what was said is an instruction about it, it is rewritten (command mode)
 
 
 class TaskStep(Model):

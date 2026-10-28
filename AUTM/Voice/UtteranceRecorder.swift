@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// Writes what you say to a 16 kHz mono WAV while Apple's live preview runs, for engines that
-/// transcribe a whole utterance (Parakeet, Whisper, cloud). The backend deletes it after use.
+/// transcribe a whole utterance (Whisper, cloud). The backend deletes it after use.
 nonisolated final class UtteranceRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var file: AVAudioFile?
