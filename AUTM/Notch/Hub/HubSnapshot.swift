@@ -5,50 +5,33 @@ import SwiftUI
 /// an offscreen window, for design review without capturing the screen. To-dos and timers get sample
 /// data in a scratch store; everything else is live.
 enum HubSnapshot {
-    /// The orb sheet only (`-AUTMOrbSnapshot <dir>`), for tuning the shader.
-    static func renderOrbs(to dir: URL) async {
+    /// The mascot sheet (`-AUTMMascotSnapshot <dir>`): every state at hero, Home and notch sizes, on black and
+    /// on a light backdrop, for tuning the cloud. scripts/brand.py draws the same geometry for the brand art.
+    static func renderMascot(to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? await BlobView.precompile()
-        // the orb: every state, every palette, at notch and hero sizes (ImageRenderer draws Metal shaders;
-        // a window's cached display doesn't)
         let sheet = VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                ForEach(BlobState.allCases) { s in
-                    VStack(spacing: 4) {
-                        BlobView(size: 72, state: s, paused: true, level: s == .listening ? 0.7 : 0, followsPointer: false)
-                        Text(s.rawValue).font(.system(size: 10)).foregroundStyle(.white.opacity(0.6))
-                    }
-                }
-            }
-            HStack(spacing: 14) {
-                ForEach(AgentStyle.all) { st in BlobView(style: st, size: 56, paused: true, followsPointer: false) }
-                BlobView(size: 20, paused: true, followsPointer: false)
-                BlobView(size: 16, state: .thinking, paused: true, followsPointer: false)
-            }
+            row(96)
+            row(44)
+            row(20)
+            row(16)
+            HStack(spacing: 14) { ForEach(BlobState.allCases) { s in BlobView(size: 56, state: s, paused: true, followsPointer: false) } }
+                .padding(10).background(Color(white: 0.9))
         }.padding(20).background(Color.black)
         let renderer = ImageRenderer(content: sheet)
         renderer.scale = 2
         if let img = renderer.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
-            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("orbs.png"))
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("mascot.png"))
         }
     }
 
-    /// The orb as brand art (`-AUTMBrandSnapshot <dir>`): transparent PNGs straight from the shader, a 1024 px
-    /// hero and every palette at 512 px. scripts/brand.py composes the app icon, logo and banner from them.
-    static func renderBrand(to dir: URL) async {
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? await BlobView.precompile()
-        func save(_ view: some View, _ name: String) {
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            renderer.isOpaque = false
-            if let img = renderer.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
-                try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
+    private static func row(_ size: CGFloat) -> some View {
+        HStack(spacing: 14) {
+            ForEach(BlobState.allCases) { s in
+                VStack(spacing: 4) {
+                    BlobView(size: size, state: s, paused: true, level: s == .listening ? 0.7 : 0, followsPointer: false)
+                    if size > 40 { Text(s.rawValue).font(.system(size: 10)).foregroundStyle(.white.opacity(0.6)) }
+                }
             }
-        }
-        save(BlobView(style: .default, size: 512, state: .happy, paused: true, followsPointer: false), "orb-hero")
-        for st in AgentStyle.all {
-            save(BlobView(style: st, size: 256, state: .idle, paused: true, followsPointer: false), "orb-\(st.name)")
         }
     }
 
@@ -170,7 +153,7 @@ enum HubSnapshot {
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
         }
 
-        await renderOrbs(to: dir)
+        await renderMascot(to: dir)
 
         await save("closed")
         // live notifications: a delivery and a ride in progress, plus an ordinary one

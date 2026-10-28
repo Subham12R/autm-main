@@ -66,7 +66,7 @@ struct SettingsView: View {
         var subtitle: String {
             switch self {
             case .general: "How Autm starts and runs"
-            case .appearance: "Glass, notch or island, tabs, accent and the orb"
+            case .appearance: "Glass, notch or island, tabs, accent and the mascot"
             case .shelf: "Keep files at hand, zip and convert them"
             case .sound: "Each app's own volume, and where sound plays"
             case .nowPlaying: "Spotify and Music, in the notch"
@@ -530,53 +530,6 @@ private struct WeatherPage: View {
     }
 }
 
-/// The live orb next to one swatch per palette. The choice is saved right away and
-/// every orb (notch included) follows it; the preview lights up when you pick a new one.
-struct MascotPicker: View {
-    @AppStorage(AgentStyle.storageKey) private var chosen = AgentStyle.default.name
-    @State private var cheer = 0                       // > 0 while the preview is happy
-
-    var body: some View {
-        HStack(spacing: 20) {
-            BlobView(size: 96, state: cheer > 0 ? .happy : .idle)
-                .frame(width: 112, height: 112)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.black.opacity(0.4)))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(.white.opacity(0.08), lineWidth: 1))
-            VStack(alignment: .leading, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Orb color")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .tracking(-0.2)
-                        .foregroundStyle(Glass.text)
-                    Text(AgentStyle.named(chosen).title)
-                        .font(.system(size: 11.5))
-                        .tracking(-0.05)
-                        .foregroundStyle(Glass.muted)
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 10), count: 4),
-                          alignment: .leading, spacing: 10) {
-                    ForEach(AgentStyle.all) { style in
-                        MascotSwatch(style: style, selected: style.name == chosen) { pick(style) }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-    }
-
-    private func pick(_ style: AgentStyle) {
-        guard style.name != chosen else { return }
-        chosen = style.name
-        cheer += 1
-        Task {
-            try? await Task.sleep(for: .seconds(1.6))
-            cheer -= 1
-        }
-    }
-}
-
 /// A settings row with the service's own logo.
 private struct BrandRow: View {
     let id: String
@@ -613,31 +566,6 @@ private struct UsagePage: View {
                 Toggle("", isOn: $hub.cloudUsage).toggleStyle(GlassToggleStyle())
             }
         }
-    }
-}
-
-/// One palette: the orb in it, ringed in its color when selected.
-private struct MascotSwatch: View {
-    let style: AgentStyle
-    let selected: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            BlobView(style: style, size: 40, paused: true)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(.white.opacity(hovering ? 0.12 : 0.05)))
-                .clipShape(Circle())
-                .overlay(Circle().strokeBorder(selected ? style.face : .white.opacity(0.1), lineWidth: selected ? 2.5 : 1))
-                .scaleEffect(hovering && !selected ? 1.06 : 1)
-                .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(style.title)
-        .accessibilityLabel("\(style.title) orb")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

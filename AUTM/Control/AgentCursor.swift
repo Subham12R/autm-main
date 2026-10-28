@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Autm's own cursor (item 11): a second pointer in the orb's colors that glides to wherever Autm is about
+/// Autm's own cursor (item 11): a second pointer in the cloud's colors that glides to wherever Autm is about
 /// to click, type or scroll, so you can see what it's doing. It's drawn in a tiny click-through window,
 /// so it never catches your clicks, and your own mouse stays yours:
 ///   - presses go through accessibility (no pointer involved at all),
@@ -83,32 +83,27 @@ final class CursorModel {
 /// The pointer itself: an arrow in the mascot's colors, a ripple on each action, a caret while typing.
 struct AgentCursorView: View {
     let model: CursorModel
-    var palette: String?                               // a fixed palette (UI audit); else the orb's
-    @AppStorage(AgentStyle.storageKey) private var orb = AgentStyle.default.name
-    @AppStorage(Mascot.storageKey) private var mascot = Mascot.robot
-    var robot = SavedRobotLook()                       // not private: the UI audit builds this view with its memberwise init
     @State private var ripple = false
 
     var body: some View {
-        let style = palette.map { AgentStyle.named($0) } ?? AgentStyle.current(mascot: mascot, orb: orb, robot: robot.value)
         ZStack(alignment: .topLeading) {
             Circle()
-                .stroke(style.rim, lineWidth: 2)
+                .stroke(Cloud.lavender, lineWidth: 2)
                 .frame(width: 26, height: 26)
                 .scaleEffect(ripple ? 1.6 : 0.4)
                 .opacity(ripple ? 0 : 0.9)
                 .offset(x: -7, y: -7)
             CursorArrow()
-                .fill(LinearGradient(colors: [style.core, style.rim], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .fill(LinearGradient(colors: Cloud.gradient, startPoint: .topLeading, endPoint: .bottomTrailing))
                 .overlay(CursorArrow().stroke(.white.opacity(0.95), lineWidth: 1.4))
                 .frame(width: 18, height: 24)
-                .shadow(color: style.deep.opacity(0.6), radius: 4, y: 2)
+                .shadow(color: Cloud.deep.opacity(0.6), radius: 4, y: 2)
             if model.kind == .type || model.kind == .key {
                 Image(systemName: model.kind == .type ? "character.cursor.ibeam" : "keyboard")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(3)
-                    .background(Circle().fill(style.rim))
+                    .background(Circle().fill(Cloud.lavender))
                     .offset(x: 16, y: 20)
                     .transition(.scale.combined(with: .opacity))
             }

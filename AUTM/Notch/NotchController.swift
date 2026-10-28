@@ -72,6 +72,8 @@ final class NotchController {
         }
 
         watchAppearance()
+        FullScreen.shared.start()
+        watchFullScreen()
 
         #if DEBUG
         if DemoTimeline.isEnabled {
@@ -114,6 +116,26 @@ final class NotchController {
                 controller?.placePanel()
                 controller?.watchAppearance()
             }
+        }
+    }
+
+    /// Out of full-screen spaces unless you're using it: talking, a task running, an approval or a question.
+    private func watchFullScreen() {
+        withObservationTracking { applyFullScreen() } onChange: { [weak self] in
+            let controller = self
+            Task { @MainActor in controller?.watchFullScreen() }
+        }
+    }
+
+    private func applyFullScreen() {
+        guard let panel else { return }
+        let inUse = state.isVoiceActive || state.voice == .processing || state.speaking || state.isWorking || state.hasPrompt
+        let away = FullScreen.shared.active && !inUse
+        panel.collectionBehavior = FullScreen.behavior(panel.collectionBehavior, needed: !away)
+        if away {
+            if panel.isVisible { panel.orderOut(nil) }
+        } else if !panel.isVisible {
+            panel.orderFrontRegardless()
         }
     }
 

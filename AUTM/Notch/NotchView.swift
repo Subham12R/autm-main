@@ -149,7 +149,7 @@ struct NotchView: View {
         .frame(width: state.collapsedSize.width, height: state.collapsedSize.height)
     }
 
-    /// The left wing: what's happening, when it has a face (a call, the song's art), else the orb.
+    /// The left wing: what's happening, when it has a face (a call, the song's art), else the cloud.
     @ViewBuilder private var leadingWing: some View {
         let live = hub.settings.liveActivities && !state.isVoiceActive && state.task == nil
         ZStack {

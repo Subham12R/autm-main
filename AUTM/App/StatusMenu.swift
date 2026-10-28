@@ -57,21 +57,31 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
-    /// The orb: a ring with a soft core and a highlight, like the agent in the notch. Template (adapts to
-    /// the menu bar) unless tinted; dimmed to a thin ring while paused.
+    /// The cloud, as in the notch: a filled silhouette with its two eyes cut out (template, so it adapts to the menu
+    /// bar) unless tinted; eyes shut while paused.
     private static func mascot(tint: NSColor?, sleepy: Bool = false) -> NSImage {
-        let size = NSSize(width: 18, height: 18)
-        let image = NSImage(size: size, flipped: false) { _ in
+        let size = NSSize(width: 20, height: 18)
+        let image = NSImage(size: size, flipped: true) { rect in
             let color = tint ?? .black
-            color.setStroke()
-            let ring = NSBezierPath(ovalIn: NSRect(x: 2.2, y: 2.2, width: 13.6, height: 13.6))
-            ring.lineWidth = sleepy ? 1.2 : 1.7
-            ring.stroke()
-            guard !sleepy else { return true }
-            color.withAlphaComponent(0.55).setFill()
-            NSBezierPath(ovalIn: NSRect(x: 5.2, y: 5.2, width: 7.6, height: 7.6)).fill()     // the core
-            color.setFill()
-            NSBezierPath(ovalIn: NSRect(x: 5.6, y: 9.4, width: 3.2, height: 3.2)).fill()     // the highlight
+            let half = 9.4, cx = rect.midX, cy = rect.midY + 0.6
+            func pt(_ x: Double, _ y: Double) -> NSPoint { NSPoint(x: cx + x * half, y: cy + y * half) }
+            let cloud = NSBezierPath()
+            for b in Cloud.puffs {
+                let o = pt(b.x, b.y)
+                cloud.appendOval(in: NSRect(x: o.x - b.r * half, y: o.y - b.r * half, width: 2 * b.r * half, height: 2 * b.r * half))
+            }
+            let body = pt(Cloud.body.x, Cloud.body.y)
+            cloud.appendRoundedRect(NSRect(x: body.x, y: body.y, width: Cloud.body.w * half, height: Cloud.body.h * half),
+                                    xRadius: Cloud.body.corner * half, yRadius: Cloud.body.corner * half)
+            cloud.windingRule = .nonZero
+            color.set()
+            cloud.fill()
+            guard !sleepy else { return true }                                  // eyes shut (the item is dimmed too)
+            NSGraphicsContext.current?.compositingOperation = .clear       // the eyes: holes the menu bar shows through
+            for e in Cloud.eyes {
+                let c = pt(e.x, e.y)
+                NSBezierPath(ovalIn: NSRect(x: c.x - 1.3, y: c.y - 1.7, width: 2.6, height: 3.4)).fill()
+            }
             return true
         }
         image.isTemplate = tint == nil

@@ -5,7 +5,6 @@ import SwiftUI
 struct AppearancePage: View {
     @State private var look = Appearance.shared
     @AppStorage(AgentCursor.enabledKey) private var agentCursor = true
-    @AppStorage(Mascot.storageKey) private var mascot = Mascot.robot
 
     var body: some View {
         GlassSection(title: "Autm's cursor",
@@ -80,14 +79,8 @@ struct AppearancePage: View {
             }
             .padding(.leading, 4)
         }
-        GlassSection(title: "The mascot", footer: mascot == .robot
-                     ? "The notch, Home, onboarding and Autm's cursor all use this robot. Its face and moves show what Autm is doing."
-                     : "The notch, the menu bar icon and onboarding all use this palette.") {
-            GlassRow(title: "Mascot", symbol: "face.smiling") {
-                GlassSegments(options: Mascot.allCases, title: \.title, selection: $mascot)
-            }
-            RowDivider()
-            if mascot == .robot { RobotPicker() } else { MascotPicker() }
+        GlassSection(title: "The mascot", footer: "Autm's cloud lives in the notch, Home, onboarding, the menu bar and its cursor. Its eyes follow your pointer; its face shows what Autm is doing.") {
+            MascotPreview()
         }
         GlassSection(title: "Closed notch") {
             GlassRow(title: "Banners", detail: "Charging, a drive, the VPN, Focus and AirDrop grow into two lines for a moment",
@@ -208,6 +201,43 @@ struct SoundPage: View {
         }
         GlassSection(title: "Play on", footer: "In Now Playing, the output button lists this Mac's outputs and, for Music, your AirPlay speakers with their own volume.") {
             GlassRow(title: "Outputs and AirPlay", detail: "Speakers, AirPods, displays, Apple TV, HomePod", symbol: "airplayaudio")
+        }
+    }
+}
+
+/// The cloud in each of its moods; click it and it cheers.
+struct MascotPreview: View {
+    @State private var cheer = 0                       // > 0 while the big one is happy
+    private let moods: [BlobState] = [.listening, .thinking, .speaking, .done, .alert, .sleep]
+
+    var body: some View {
+        HStack(spacing: 20) {
+            Button { celebrate() } label: {
+                BlobView(size: 96, state: cheer > 0 ? .happy : .idle)
+                    .frame(width: 112, height: 112)
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.black.opacity(0.4)))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help("Say hi")
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(52), spacing: 10), count: 3), alignment: .leading, spacing: 10) {
+                ForEach(moods) { s in
+                    VStack(spacing: 3) {
+                        BlobView(size: 40, state: s, level: s == .listening ? 0.5 : 0)
+                        Text(s.rawValue.capitalized).font(.system(size: 10)).foregroundStyle(Glass.muted)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+    }
+
+    private func celebrate() {
+        cheer += 1
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            cheer -= 1
         }
     }
 }

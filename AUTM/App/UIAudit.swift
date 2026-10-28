@@ -13,7 +13,6 @@ enum UIAudit {
 
     static func run(to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? await BlobView.precompile()
         var names: [String] = []
         let state = NotchState()
         state.revealed = true
@@ -193,15 +192,13 @@ enum UIAudit {
         await save("hub-shelf-drop")
         state.fileDrag = false
 
-        // Autm's own cursor: clicking and typing, in every orb palette
+        // Autm's own cursor: clicking and typing
         for (kind, label) in [(AgentCursor.Kind.click, "click"), (.type, "type")] {
             let row = HStack(spacing: 18) {
-                ForEach(AgentStyle.all) { st in
-                    AgentCursorView(model: Self.cursorModel(kind), palette: st.name)
-                }
+                AgentCursorView(model: Self.cursorModel(kind))
             }.padding(16).background(Color(white: 0.82))
             let host2 = NSHostingView(rootView: row)
-            host2.frame = CGRect(x: 0, y: 0, width: 90 * AgentStyle.all.count + 32, height: 100)
+            host2.frame = CGRect(x: 0, y: 0, width: 122, height: 100)
             window.setContentSize(host2.frame.size)
             window.contentView = host2
             try? await Task.sleep(for: .milliseconds(500))

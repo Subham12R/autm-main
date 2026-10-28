@@ -1,11 +1,8 @@
 #if DEBUG
 import SwiftUI
 
-/// Every state side by side, plus an A -> B morph check. Open the preview in Xcode. Without a `style` it shows
-/// the mascot chosen in Settings (the robot by default).
+/// Every state side by side, plus an A -> B morph check. Open the preview in Xcode.
 struct BlobDevBoard: View {
-    var style: AgentStyle?
-
     @State private var from: BlobState = .idle
     @State private var to: BlobState = .alert
     @State private var showingB = false
@@ -15,7 +12,7 @@ struct BlobDevBoard: View {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(96)), count: 4), spacing: 16) {
                 ForEach(BlobState.allCases) { s in
                     VStack(spacing: 6) {
-                        BlobView(style: style, size: 64, state: s)
+                        BlobView(size: 64, state: s)
                         Text(s.rawValue).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -31,8 +28,8 @@ struct BlobDevBoard: View {
             .frame(width: 380)
 
             HStack(spacing: 32) {
-                BlobView(style: style, size: 120, state: showingB ? to : from)
-                BlobView(style: style, size: 20, state: showingB ? to : from)   // notch size
+                BlobView(size: 120, state: showingB ? to : from)
+                BlobView(size: 20, state: showingB ? to : from)   // notch size
             }
         }
         .padding(24)

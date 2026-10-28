@@ -126,7 +126,7 @@ final class NotchState {
     var task: AgentTask?
     var backendConnected = false                         // false -> mascot sleeps
     var blobOverride: BlobState?                         // set by `ui_state`
-    var speaking = false                                  // Autm's own voice is talking (the orb pulses)
+    var speaking = false                                  // Autm's own voice is talking (the cloud pulses)
     var statusLabel: String?                             // `ui_state.label`, shown when there's no task
 
     // voice (push-to-talk)

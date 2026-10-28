@@ -14,7 +14,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private(set) var lastSpoke = Date.distantPast
     /// When something other than a quick "On it" was last said (answers and summaries go by this).
     private(set) var lastAnswer = Date.distantPast
-    /// true while a sentence is being said, false when it ends (the orb pulses with it).
+    /// true while a sentence is being said, false when it ends (the cloud pulses with it).
     var onSpeaking: ((Bool) -> Void)?
 
     init(settings: VoiceSettings) {
