@@ -27,7 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Autm (no hotkeys, media-key tap, notch panel or indicator) while the real one is running.
     private static var snapshotting: Bool {
         let d = UserDefaults.standard
-        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMOrbSnapshot", "AUTMBrandSnapshot", "AUTMActivitySnapshot", "AUTMUIAudit", "AUTMCursorDemo"].contains { d.string(forKey: $0) != nil }
+        return ["AUTMHubSnapshot", "AUTMSettingsSnapshot", "AUTMMascotSnapshot", "AUTMActivitySnapshot", "AUTMUIAudit", "AUTMCursorDemo"].contains { d.string(forKey: $0) != nil }
     }
 
     private static var uiOnlyDemo: Bool {
@@ -39,7 +39,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { try? await BlobView.precompile() }                      // the orb's shader, before its first frame
         NSApp.setActivationPolicy(.accessory)
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "AUTMNoticeTest") {   // -AUTMNoticeTest YES: check the parser, quit
@@ -286,20 +285,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         // -AUTMHubSnapshot <dir>: render every notch hub tab to PNGs, then quit
-        if let dir = UserDefaults.standard.string(forKey: "AUTMOrbSnapshot") {
+        if let dir = UserDefaults.standard.string(forKey: "AUTMMascotSnapshot") {
             Task {
-                await HubSnapshot.renderOrbs(to: URL(fileURLWithPath: dir))
+                await HubSnapshot.renderMascot(to: URL(fileURLWithPath: dir))
                 NSApp.terminate(nil)
             }
         }
         if let dir = UserDefaults.standard.string(forKey: "AUTMActivitySnapshot") {
             Task { await HubSnapshot.renderActivities(to: URL(fileURLWithPath: dir)) }
-        }
-        if let dir = UserDefaults.standard.string(forKey: "AUTMBrandSnapshot") {
-            Task {
-                await HubSnapshot.renderBrand(to: URL(fileURLWithPath: dir))
-                NSApp.terminate(nil)
-            }
         }
         if let dir = UserDefaults.standard.string(forKey: "AUTMHubSnapshot") {
             Task { await HubSnapshot.render(to: URL(fileURLWithPath: dir)) }

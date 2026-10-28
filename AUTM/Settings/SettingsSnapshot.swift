@@ -28,8 +28,8 @@ enum SettingsSnapshot {
             }
         }
         UserDefaults.standard.set(saved, forKey: "AUTMSettingsPage")
-        // the robot's customizer in full (it sits below the fold on Appearance)
-        let mascot = GlassSection(title: "The mascot") { RobotPicker() }
+        // the mascot's moods in full (they sit below the fold on Appearance)
+        let mascot = GlassSection(title: "The mascot") { MascotPreview() }
             .environment(\.settingsSnapshot, true)
             .environment(\.colorScheme, .dark)
             .padding(24)

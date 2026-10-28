@@ -24,8 +24,9 @@ final class DictationIndicator {
     private func update() {
         let s = DictationSettings.shared
         let live = DictationLive.shared
+        // "Always" means always outside full-screen apps; while you dictate it shows there too
         let wanted = s.enabled && (s.showsPreview || (s.style != .notch &&
-            (live.phase != .idle || s.visibility == .always)))
+            (live.phase != .idle || (s.visibility == .always && !FullScreen.shared.active))))
         _ = (s.display, s.position, s.style, s.theme, s.rightSide)       // re-place when these change
         guard wanted else {
             // play the exit, then take the window away (unless it was wanted again meanwhile)

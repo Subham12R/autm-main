@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/brand/banner.png" alt="Autm: Automate your workflow from your notch! The notch with the orb in its wing, and the orb in every palette rising below" width="100%" />
+  <img src="docs/brand/banner.png" alt="Autm: Automate your workflow from your notch! The notch with the cloud in its wing, and the cloud in each of its moods below" width="100%" />
 
   <br />
   <br />
@@ -16,12 +16,12 @@
   </p>
 </div>
 
-Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a living orb in the notch shows what it's doing: it swells as you talk, pulses as it speaks and leans toward your pointer.
+Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a little cloud in the notch shows what it's doing: it swells as you talk, pulses as it speaks, and its eyes follow your pointer. It stays out of the way of full-screen apps until you call it.
 
 Everything that thinks runs on your Mac: on-device speech recognition, a small decision model (**[Kev](https://github.com/jaredpalmer/kev)**, on Qwen3.5) that picks the tool, the button and the next step, and **Qwen3.5-4B** (4-bit) that writes when new words are needed and reads the screen when you ask about it. **No audio, screenshots or screen contents leave the machine.** Spoken questions about right now (exchange rates, crypto prices, news) send only the question's text to a public rates or search service; turn off **Live answers** in Settings to keep those on the Mac too.
 
 > [!NOTE]
-> Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the orb, the app icon and the logo.
+> Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the cloud, the app icon and the logo.
 
 ---
 
@@ -64,7 +64,7 @@ flowchart LR
 
     subgraph App["autm-main.app · Swift"]
         Voice["Voice<br/>SpeechAnalyzer · wake word"]:::swift
-        Notch["Notch UI<br/>orb · approvals · hub"]:::swift
+        Notch["Notch UI<br/>cloud · approvals · hub"]:::swift
         Bridge{"BackendBridge"}:::swift
         Gate["SafetyGate<br/>independent guardrail"]:::guard
         Control["ControlService<br/>AX tree · CGEvent · osascript"]:::swift
@@ -114,7 +114,7 @@ A request climbs a **routing ladder** (exact rules → app tools → one Kev cho
 | **<img src="https://api.iconify.design/lucide/activity.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Live activities** | The closed notch shows what's going on: charging, a timer, a meeting about to start, a call, the song, a delivery or ride on its way, drives, the VPN, Focus, AirDrop, a screen recording, volume and brightness. |
 | **<img src="https://api.iconify.design/lucide/inbox.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Shelf** | Drop files on the notch to keep them at hand, AirDrop them, zip them or convert them (JPEG, PNG, HEIC, PDF, MP4), with progress in the closed notch. |
 | **<img src="https://api.iconify.design/lucide/shield-check.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Safe by default** | Approvals for risky steps, a read-only terminal policy, redaction of secrets in logs, a dictation guard, and an independent safety gate on the Swift side. |
-| **<img src="https://api.iconify.design/lucide/orbit.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A living orb** | A Metal nebula sphere that breathes, listens, speaks, thinks, cheers, alerts and sleeps, and leans toward your pointer. Eight palettes in Settings › Appearance. |
+| **<img src="https://api.iconify.design/lucide/cloud.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A cloud with eyes** | Autm's mascot breathes, listens, speaks, thinks, cheers, winks, alerts and sleeps, and its eyes follow your pointer. It steps out of full-screen apps and comes back when you talk to it. |
 | **<img src="https://api.iconify.design/lucide/lock.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Private** | Models, speech and data stay on your Mac. Your data folder is readable only by you, and deleting it resets everything learned. |
 
 ---
@@ -153,8 +153,8 @@ A request climbs a **routing ladder** (exact rules → app tools → one Kev cho
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
 
-The **menu-bar orb** shows what Autm is doing: green while working, faded when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
-- the look of the notch (surface, notch or island, tabs, accent) and the orb's palette, launching at login, the wake word and the shortcuts;
+The **menu-bar cloud** shows what Autm is doing: green while working, faded when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
+- the look of the notch (surface, notch or island, tabs, accent), launching at login, the wake word and the shortcuts;
 - the notch hub's tabs and live activities, now playing, calendar, weather and usage;
 - the models on this Mac (Kev and Qwen) and their disk use, and removing old downloads;
 - connectors (your Composio key, Gmail, Outlook, Slack);
@@ -224,7 +224,7 @@ Reading Desktop, Documents or Downloads from a terminal command triggers macOS's
 | Technology | | Used for |
 | :--- | :---: | :--- |
 | **Swift · SwiftUI · AppKit** | <img src="https://api.iconify.design/simple-icons/swift.svg?color=%23F05138" width="28" /> | The app: notch panel, live activities, Settings, onboarding, the lock-screen player |
-| **Metal** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | The orb (`Orb.metal`) and the aurora gradient |
+| **Metal** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | The aurora gradient |
 | **Speech · Accessibility · CGEvent** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | On-device transcription, reading app UI, clicking and typing |
 | **Python 3.13** | <img src="https://api.iconify.design/simple-icons/python.svg?color=%233776AB" width="28" /> | The backend: agent loop, actor, tools, learning |
 | **MLX** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | Running Kev (mlx-lm) and Qwen3.5-4B (mlx-vlm) on Apple silicon |
@@ -286,10 +286,10 @@ Hardened Runtime is on for Release only. Xcode Debug builds load a separate `.de
 | `-AUTMVoiceFile <path>` / `-AUTMWakeFile <path>` | Feed an audio file through push-to-talk / the wake word |
 | `-AUTMWakeWord YES` | Wake word on for this launch |
 | `-AUTMDemo YES` | UI-only demo timeline (no backend) |
-| `-AUTMDevBoard YES` | Window with every orb state |
+| `-AUTMDevBoard YES` | Window with every mood of the cloud |
 | `-AUTMLockPreview YES` | Show the lock-screen player and notch for 20 s without locking |
 | `-AUTMActivitySnapshot <dir>` | Render the closed notch with each live activity and banner (notch and island) to PNGs, then quit |
-| `-AUTMOrbSnapshot <dir>` / `-AUTMBrandSnapshot <dir>` | Render the orb's states and palettes / the transparent orbs `scripts/brand.py` composes the icon from |
+| `-AUTMMascotSnapshot <dir>` | Render the cloud in every state at every size the app uses |
 | `-AUTMOpenSettings YES` | Open Settings once the backend is up |
 | `-AUTMSettingsSnapshot <dir>` | Render every Settings page to PNGs off-screen, then quit (design review) |
 | `-AUTMHubSnapshot <dir>` | Render the closed notch and every hub tab to PNGs off-screen, then quit |
@@ -308,7 +308,7 @@ Backend environment: `AUTM_DATA_DIR` (data folder), `AUTM_MODELS=0` (don't load 
 
 ```
 AUTM/                 Swift app
-├── Agents/           the orb: Metal shader, poses, palettes, pointer lean
+├── Agents/           the cloud: geometry, poses, drawing, pointer follow
 ├── Notch/            notch panel, task feed, approvals, and the hub (Hub/, widgets)
 ├── Widgets/          hub data stores: weather, calendar, timers, to-dos, now playing, usage…
 ├── Voice/            capture, SpeechAnalyzer, wake word, hotkeys
@@ -336,7 +336,7 @@ Your data is in `~/Library/Application Support/Autm/`, readable only by your use
 | :--- | :--- |
 | [**Architecture**](docs/ARCHITECTURE.md) | Process model, protocol, a task end to end, the two models, the actor, learning, file map |
 | [**Safety**](docs/SAFETY.md) | Guardrails: approvals, the terminal policy, redaction, untrusted text |
-| [**Brand**](docs/BRAND.md) | The orb, its palettes and states, the app icon, logo and banner |
+| [**Brand**](docs/BRAND.md) | The cloud and its moods, the app icon, logo and banner |
 
 ---
 
