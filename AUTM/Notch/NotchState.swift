@@ -32,9 +32,9 @@ final class NotchState {
             : stepRows > 0 ? CGSize(width: Theme.stepsWidth, height: Theme.expandedSize.height + CGFloat(stepRows) * Theme.stepRow + 14)
             : Theme.expandedSize
     }
-    /// Rows of Autopilot's checklist under the agent row (the last few steps).
+    /// Rows of a multi-step task's checklist under the agent row (the last few steps).
     var stepRows: Int {
-        guard !isVoiceActive, !learning, let steps = task?.steps else { return 0 }
+        guard !isVoiceActive, let steps = task?.steps else { return 0 }
         return min(steps.count, Theme.maxStepRows)
     }
     /// The hub's own height: the floating capsule sits below it, so the widget keeps the bar's room.
@@ -76,14 +76,12 @@ final class NotchState {
     /// up while its task finishes, with the answer on top.
     var showsHub: Bool {
         // a finished task's notice doesn't hold the hub back: hovering after it opens the widgets
-        !hasPrompt && !isVoiceActive && !learning && (task == nil || hubShown || !isWorking)
+        !hasPrompt && !isVoiceActive && (task == nil || hubShown || !isWorking)
     }
     /// Listening for a spoken reply to the prompt (no wake word, no key).
     var replyListening = false
     /// Requests waiting behind the running one, oldest first.
     var queued: [String] = []
-    /// "Learn this": the recorder is watching you (red dot, "Learning…").
-    var learning = false
     var collapsedSize = CGSize(width: 272, height: 32)   // set from the real notch at launch
 
     /// Volume or brightness just changed (the media keys): the closed notch widens to show it.

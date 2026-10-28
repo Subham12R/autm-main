@@ -1,5 +1,5 @@
 """Round 3 (v5 test session, 2026-10-06): browser tabs by site, video in a tab that isn't in front,
-YouTube requests kept away from Spotify, clock, trash, tiling, routines, quitting Dia."""
+YouTube requests kept away from Spotify, clock, trash, tiling, quitting Dia."""
 
 import pytest
 
@@ -8,7 +8,6 @@ from autm.agent.apps.notes import NOTES
 from autm.agent.apps.spotify import SPOTIFY
 from autm.agent.apps.system import SYSTEM
 from autm.agent.loop import _ADDRESSED
-from autm.learn import teach
 from autm.tools import select
 from autm.tools.domains import browser
 from tests.test_app_control import FakeControl, FakeSession, Tree, run_loop, scripts  # noqa: F401
@@ -73,28 +72,6 @@ def test_named_note_and_the_conversation_guard():
     assert m.group("text") == "computer programming"
 
 
-def test_spoken_routine_is_parsed():
-    said = rules.clean("create a workflow that when I say start dev, uh, you will open cursor, my terminal, "
-                       "and Spotify, and play music on Spotify")
-    assert teach.routine(said) == ("start dev", "open cursor, my terminal, and Spotify, and play music on Spotify")
-    assert teach.routine("when I say \"good night\" lock the screen and pause the music") == \
-        ("good night", "lock the screen and pause the music")
-    assert teach.routine("open spotify") is None
-
-
-async def test_routine_is_saved_and_runs_as_a_chain(scripts):
-    s = FakeSession()
-    loop = run_loop(s, FakeControl([Tree(app="com.apple.Safari", nodes=[])] * 8))
-    await loop.run("when I say good night, open spotify and set the volume to 20")
-    assert s.finished().ok and "good night" in s.finished().summary
-    wf = loop.skills.match("good night")[0]
-    assert [st.say for st in wf.steps] == ["open spotify", "set the volume to 20"]
-    s2 = FakeSession()
-    loop2 = run_loop(s2, FakeControl([Tree(app="com.apple.Safari", nodes=[])] * 8))
-    await loop2.run("good night")
-    assert s2.finished().ok, s2.finished().summary
-
-
 async def test_quitting_a_browser_that_refuses_the_apple_event(scripts, monkeypatch):
     """Dia answers an AppleScript quit with -128 "User cancelled"; a browser keeps its tabs, so it's ended."""
     killed = []
@@ -144,14 +121,15 @@ async def test_an_automation_refusal_says_what_to_allow(scripts, monkeypatch):
     assert not s.finished().ok and "Automation" in s.finished().summary
 
 
-async def test_without_an_api_model_an_unknown_request_says_so():
-    from autm.agent.loop import AgentLoop
+async def test_while_kev_loads_an_unknown_request_says_so():
     from autm.actor.log import NullLog
-    from autm.models.cloud import CloudDecider
+    from autm.agent.loop import AgentLoop
+    from autm.models.base import ModelWorker
+    from autm.models.kev import KevDecider
+    from autm.models.writer import NoWriter
     from tests.test_app_control import APPS
-    from tests.test_loop import FakeGemma
     s = FakeSession()
-    loop = AgentLoop(s, CloudDecider(), FakeGemma(), APPS, control=FakeControl([Tree(app="com.apple.Safari", nodes=[])]),
-                     decisions=NullLog())
+    loop = AgentLoop(s, KevDecider(ModelWorker(), model="kev-0.8b"), NoWriter(), APPS,
+                     control=FakeControl([Tree(app="com.apple.Safari", nodes=[])]), decisions=NullLog())
     await loop.run("make the thing do the stuff")
-    assert not s.finished().ok and "Settings › Models" in s.finished().summary
+    assert not s.finished().ok and "Kev is still loading" in s.finished().summary

@@ -104,11 +104,10 @@ final class BackendBridge {
         FileLog.write("bridge", "stop requested (all: \(all))")
         state.pendingConfirm?.resolve(false)
         state.pendingAsk?.resolve("", .text)
-        if !state.learning { stopped = true }
+        stopped = true
         if all { state.queued.removeAll() }
         client.send(.cancelTask(CancelTask(all: all ? true : nil)))
-        // while learning, ⌥Esc means "done": Python finishes the recording and reports
-        if state.isWorking && !state.learning { feed.finished(ok: false, summary: all ? "Stopped everything" : "Stopped") }
+        if state.isWorking { feed.finished(ok: false, summary: all ? "Stopped everything" : "Stopped") }
     }
 
     /// Show Approve / Deny in the notch; `completion` runs exactly once.
@@ -228,13 +227,6 @@ final class BackendBridge {
         case .getTree, .getScreenshot, .getScreenText:
             perform(env.message, replyTo: env.id)
 
-        case .recordStart:
-            state.learning = true
-            perform(env.message, replyTo: env.id)
-        case .recordStop:
-            state.learning = false
-            perform(env.message, replyTo: env.id)
-
         case .settingsInfo(let info):
             onSettingsInfo?(info)
         case .providerResult, .transcript, .audioClip, .polished:
@@ -256,7 +248,7 @@ final class BackendBridge {
             FileLog.write("bridge", "backend error \(e.code.rawValue): \(e.message)")
 
         case .hello, .providerConfig, .testProvider, .transcribe, .synthesize, .polish, .userTask, .voiceState, .tree, .screenshot, .actResult, .permissionStatus,
-             .confirmResult, .cancelTask, .askResult, .recording, .settingsAction, .widgetResult, .chat, .screenText, .unknown:
+             .confirmResult, .cancelTask, .askResult, .settingsAction, .widgetResult, .chat, .screenText, .unknown:
             log.warning("unexpected \(env.message.type, privacy: .public) from backend")
         }
     }

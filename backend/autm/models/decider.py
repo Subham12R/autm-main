@@ -1,27 +1,21 @@
-"""The brain: every decision Autm makes (which skill, which tool, which element, did it work), asked
-of the cloud model you picked in Settings › Models. Nothing loads on this Mac.
+"""The questions every decision comes down to (which skill, which tool, which element, did it work),
+on top of one `predict`: Kev on this Mac (models/kev.py).
 
-Same interface Clef had, so callers didn't change: `predict` takes a state and typed questions
-(`noul`: how likely a statement is true; `choice`: which of a set of options) and returns
-{"answers": {qid: ...}} with a probability per option. One short JSON request per decision; a fast,
-cheap model (Claude Haiku, Gemini Flash, GPT mini) answers in well under a second.
+`predict` takes a state and typed questions (`noul`: how likely a statement is true; `choice`: which
+of a set of options) and returns {"answers": {qid: ...}} with a probability per option.
 
-`embed` is a hashed bag of words and character trigrams (numpy, no model): enough to shortlist tools
-and boxes by their words, and to find similar past tasks in memory.
+`embed` is a hashed bag of words and character trigrams (numpy, no model): enough to rank on-screen
+elements by their words.
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from .. import guard, prompts
-from .providers import Provider, _Client, image_content
-from .writer import parse_json
+from .. import prompts
 
 log = logging.getLogger("autm.brain")
 
@@ -29,16 +23,7 @@ SKILL_QUESTIONS: dict[str, str] = prompts.DECIDER_ROUTE
 ROUTE_FLOOR = 0.25      # nothing above this -> ask the user what they mean
 NONE_OF_THESE = "none of these"
 ACTIONS = ["click", "type", "press a key", "scroll", "done", "stuck"]
-MAX_TOKENS = 600
 DIM = 384
-
-SYSTEM = """You are the decision step of a Mac assistant. You get the current state (the user's request, \
-the app in front, what was done so far, sometimes a screenshot) and a set of questions. Answer every \
-question with calibrated probabilities. Reply with one JSON object and nothing else:
-- a "noul" question (is this statement true?): {"<id>": {"p": <0..1>}}
-- a "choice" question (which option fits?): {"<id>": {"probabilities": {"<option key>": <0..1>, ...}}}, \
-probabilities over every option key, summing to 1; put the mass on "none" options when nothing fits.
-Judge only from what is given. Never invent options or keys."""
 
 
 @dataclass
@@ -71,7 +56,7 @@ def keyed(questions: dict) -> tuple[dict, dict[str, list[str]]]:
 
 
 def answers_from(reply: dict, questions: dict) -> dict:
-    """The model's JSON -> Clef-style answers, with every missing or broken value made safe."""
+    """The model's JSON -> Kev-shaped answers, with every missing or broken value made safe."""
     out: dict[str, Any] = {}
     for qid, q in questions.items():
         a = reply.get(qid) if isinstance(reply.get(qid), dict) else {}
@@ -129,8 +114,7 @@ def hashed_vectors(texts: list[str], dim: int = DIM):
 
 
 class Decider:
-    """The questions every decision comes down to, on top of one `predict` (Clef on this Mac, or the
-    cloud model picked in Settings › Models)."""
+    """The questions every decision comes down to, on top of one `predict`."""
     ready: asyncio.Event
 
     async def predict(self, state: dict | str, questions: dict, images: list | None = None) -> dict:
@@ -194,67 +178,3 @@ class Decider:
 
     async def embed(self, texts: list[str]):
         return hashed_vectors(texts)
-
-
-
-class CloudDecider(Decider):
-    def __init__(self) -> None:
-        self.provider: Provider | None = None
-        self.client: _Client | None = None
-        self.ready = asyncio.Event()          # set once an API model is picked
-        self.embedder = self                  # shortlists ask for `decider.embedder`
-        self.calls = 0
-
-    def configure(self, p: Provider | None) -> None:
-        """Use `p` for every decision; None (or a command line, too slow) leaves decisions to the rules."""
-        if p is None or not p.api:
-            self.provider = self.client = None
-            self.ready.clear()
-            return
-        self.provider, self.client = p, _Client(p)
-        self.ready.set()
-
-    @property
-    def label(self) -> str:
-        return self.provider.label() if self.provider else "none"
-
-    async def load(self) -> None:
-        pass
-
-    # MARK: decisions
-
-    async def predict(self, state: dict | str, questions: dict, images: list | None = None) -> dict:
-        if self.client is None:
-            raise RuntimeError("no model picked for decisions")
-        qs, lists = keyed(questions)
-        body = json.dumps({"state": state, "questions": qs}, ensure_ascii=False, default=str)
-        body = guard.redact(body)
-        image = next((i for i in images or [] if isinstance(i, str)), None)
-        content: Any = image_content(self.provider, image, body) if image else body
-        t = time.perf_counter()
-        raw = await self.client.text(SYSTEM, content, MAX_TOKENS)
-        try:
-            reply = parse_json(raw)
-        except ValueError:
-            log.info("decision reply wasn't JSON: %r", raw[:160])
-            reply = {}
-        self.calls += 1
-        log.info("%s decided %s in %.0fms", self.label, ",".join(qs)[:60], (time.perf_counter() - t) * 1000)
-        return {"answers": unkey(answers_from(reply, qs), lists)}
-
-def from_env():
-    """For the dev benchmarks: (decider, writer) on the model named by AUTM_PROVIDER (anthropic, openai,
-    gemini, groq) and AUTM_MODEL, with that provider's usual key variable (ANTHROPIC_API_KEY...)."""
-    import os
-
-    from .providers import RemoteWriter
-
-    kind = os.environ.get("AUTM_PROVIDER", "anthropic")
-    key = os.environ.get("AUTM_API_KEY") or os.environ.get(f"{kind.upper()}_API_KEY")
-    p = Provider(kind=kind, api_key=key, model=os.environ.get("AUTM_MODEL") or None)
-    guard.register_secret(key)
-    decider = CloudDecider()
-    decider.configure(p)
-    if not decider.ready.is_set():
-        raise SystemExit("Set AUTM_PROVIDER to anthropic, openai, gemini or groq, and its API key")
-    return decider, RemoteWriter(p)

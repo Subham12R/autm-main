@@ -3,7 +3,7 @@
 For every case, each planned step is ranked exactly as the actor ranks it. Reports:
   - top-1: the matcher alone
   - near-ties caught: wrong top-1s that the gap flagged for a double-check
-  - with double-check: top-1 after the near-tie check (Clef yes/no with --decider; otherwise an
+  - with double-check: top-1 after the near-tie check (Kev yes/no with --decider; otherwise an
     oracle that assumes the check succeeds whenever the right element is in the top 3)
   - latency per decision (match + decide), p50 / p95
   - Gemma calls (must be 0: none of these steps write text)
@@ -84,14 +84,14 @@ async def run(fixtures: list[Fixture], decider=None, verbose: bool = False) -> d
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--decider", action="store_true", help="the cloud model for the yes/no check (models/cloud.py from_env)")
+    ap.add_argument("--decider", action="store_true", help="Kev for the yes/no check (loaded on this Mac)")
     ap.add_argument("--verbose", "-v", action="store_true")
     args = ap.parse_args()
     fixtures = builtin() + load_dir(data_dir() / "fixtures")
     decider = None
     if args.decider:
-        from ..models.cloud import from_env
-        decider, _ = from_env()
+        from ..models.local import load_local
+        decider, _ = await load_local(writer=False)
     r = await run(fixtures, decider, args.verbose)
     print(f"\n{r['n']} steps over {len(fixtures)} fixtures ({r['mode']} double-check)")
     print(f"  top-1 (matcher alone)   {r['top1']:.0%}")

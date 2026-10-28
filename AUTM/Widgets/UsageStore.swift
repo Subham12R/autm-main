@@ -26,8 +26,8 @@ nonisolated struct ProviderUsage: Identifiable, Equatable, Sendable {
 
 /// AI coding usage, read on this Mac: Claude Code's and Codex's session logs (tokens per message,
 /// Codex's own plan limits). With Settings › AI Usage › "Plan limits from the cloud" on, also asks
-/// Anthropic and GitHub for plan limits using the sign-in their CLIs already saved. Nothing is sent
-/// anywhere else.
+/// Cursor and GitHub for plan limits using the sign-in their apps already saved. Nothing is sent
+/// anywhere else, and Autm never reads another app's keychain item.
 @Observable
 final class UsageStore {
     private(set) var providers: [ProviderUsage] = []
@@ -60,10 +60,6 @@ final class UsageStore {
             if let i = found.firstIndex(where: { $0.id == "cursor" }), let limit = await UsageScan.cursorCloud() {
                 found[i].limits = [limit]
                 found[i].note = nil
-            }
-            if let i = found.firstIndex(where: { $0.id == "claude" }), let limits = await UsageScan.claudeCloud() {
-                found[i].limits = limits.limits
-                found[i].plan = limits.plan ?? found[i].plan
             }
             if let copilot = await UsageScan.copilotCloud() {
                 if let i = found.firstIndex(where: { $0.id == "copilot" }) {
@@ -290,10 +286,6 @@ nonisolated enum UsageScan {
                              limits: limits, note: "Codex CLI on this Mac")
     }
 
-    // MARK: cloud (opt-in)
-
-    /// Claude plan limits (5-hour, weekly) with Claude Code's own sign-in from the keychain.
-    /// macOS asks you once to let Autm read it.
     // MARK: Cursor and Antigravity (VS Code forks: their state lives in a SQLite key-value table)
 
     private static func vscdb(_ app: String, _ key: String) -> String? {
@@ -352,30 +344,6 @@ nonisolated enum UsageScan {
         var u = ProviderUsage(id: "antigravity", name: "Antigravity")
         u.note = "Antigravity doesn't share its quota with other apps yet"
         return u
-    }
-
-    /// Plan limits with Claude Code's sign-in, held in Autm's own Keychain item (CloudCredential: Touch ID
-    /// once, silent after; asked again only when the token expires or is revoked).
-    static func claudeCloud(retried: Bool = false) async -> (limits: [UsageLimit], plan: String?)? {
-        guard let cred = await CloudCredential.token() else { return nil }
-        var req = URLRequest(url: URL(string: "https://api.anthropic.com/api/oauth/usage")!)
-        req.setValue("Bearer \(cred.accessToken)", forHTTPHeaderField: "Authorization")
-        req.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
-        req.timeoutInterval = 10
-        guard let (body, resp) = try? await URLSession.shared.data(for: req) else { return nil }
-        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 401 || status == 403 {              // revoked or signed out: forget it, ask once more
-            CloudCredential.revoked()
-            return retried ? nil : await claudeCloud(retried: true)
-        }
-        guard status == 200, let usage = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
-        let names = ["five_hour": "5-hour", "seven_day": "Weekly", "seven_day_opus": "Weekly Opus",
-                     "seven_day_sonnet": "Weekly Sonnet"]
-        let limits = names.compactMap { key, name -> UsageLimit? in
-            guard let w = usage[key] as? [String: Any], let u = (w["utilization"] as? Double) else { return nil }
-            return UsageLimit(name: name, used: u / 100, resets: date(w["resets_at"] as? String), asOf: .now)
-        }.sorted { $0.name < $1.name }
-        return (limits, cred.plan)
     }
 
     /// Copilot quotas with the GitHub CLI's sign-in (`gh auth token`).

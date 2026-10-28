@@ -123,16 +123,6 @@
       "payload": "ChatReply"
     },
     {
-      "type": "record_start",
-      "from": "python",
-      "payload": "RecordStart"
-    },
-    {
-      "type": "record_stop",
-      "from": "python",
-      "payload": "RecordStop"
-    },
-    {
       "type": "settings_info",
       "from": "python",
       "payload": "SettingsInfo"
@@ -191,11 +181,6 @@
       "type": "ask_result",
       "from": "swift",
       "payload": "AskResult"
-    },
-    {
-      "type": "recording",
-      "from": "swift",
-      "payload": "Recording"
     },
     {
       "type": "settings_action",
@@ -346,18 +331,9 @@
         "scroll",
         "launch_app",
         "menu",
-        "ax_action"
-      ]
-    },
-    "RecordedKind": {
-      "type": "string",
-      "enum": [
-        "click",
-        "type",
-        "key",
-        "menu",
-        "focus",
-        "window"
+        "ax_action",
+        "drag",
+        "hover"
       ]
     },
     "ConfirmRisk": {
@@ -906,86 +882,6 @@
         }
       }
     },
-    "RecordStart": {
-      "type": "object",
-      "description": "Start watching the user demonstrate a flow (\"learn this\"). Reply: act_result.",
-      "properties": {
-        "screenshots": {
-          "type": "boolean",
-          "description": "Also capture a screenshot per step (needs Screen Recording)"
-        }
-      }
-    },
-    "RecordStop": {
-      "type": "object",
-      "description": "Stop recording. Reply: recording.",
-      "properties": {
-        "discard": {
-          "type": "boolean",
-          "description": "Throw the recording away (cancelled)"
-        }
-      }
-    },
-    "RecordedStep": {
-      "type": "object",
-      "required": [
-        "kind",
-        "app",
-        "ts"
-      ],
-      "properties": {
-        "kind": {
-          "$ref": "#/$defs/RecordedKind"
-        },
-        "app": {
-          "type": "string",
-          "description": "Bundle id"
-        },
-        "ts": {
-          "type": "number"
-        },
-        "element": {
-          "$ref": "#/$defs/AXNode",
-          "description": "The exact element used (no children)"
-        },
-        "value": {
-          "type": "string",
-          "description": "Typed text / key combo / menu path; never from secure fields"
-        },
-        "before": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/AXNode"
-          },
-          "description": "Flat snapshot before the step"
-        },
-        "after": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/AXNode"
-          },
-          "description": "Flat snapshot after the step"
-        },
-        "screenshot": {
-          "type": "string",
-          "description": "Temp PNG, deleted once learning finishes"
-        }
-      }
-    },
-    "Recording": {
-      "type": "object",
-      "required": [
-        "steps"
-      ],
-      "properties": {
-        "steps": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/RecordedStep"
-          }
-        }
-      }
-    },
     "ChatTurn": {
       "type": "object",
       "required": [
@@ -1146,21 +1042,13 @@
       "type": "string",
       "enum": [
         "refresh",
-        "delete_skill",
-        "forget_learning",
         "clear_decisions",
-        "remove_gemma",
+        "remove_old_models",
         "set_decision_log",
-        "set_autopilot",
-        "set_autopilot_driver",
-        "install_skill",
-        "set_browser_tool",
-        "set_browser_cdp",
         "wipe_memory",
         "forget_memory",
         "set_memory",
         "set_live_answers",
-        "set_clef",
         "connect_app",
         "disconnect_app"
       ]
@@ -1177,33 +1065,11 @@
         },
         "name": {
           "type": "string",
-          "description": "delete_skill / install_skill: the skill's name (store id for install); set_autopilot_driver: autm | mcp; connect_app / disconnect_app: the app (gmail, outlook, slack)"
+          "description": "connect_app / disconnect_app: the app (gmail, outlook, slack); forget_memory: the entry's id"
         },
         "value": {
           "type": "boolean",
           "description": "set_decision_log: on/off"
-        }
-      }
-    },
-    "SkillInfo": {
-      "type": "object",
-      "required": [
-        "name",
-        "description",
-        "triggers"
-      ],
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "triggers": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
         }
       }
     },
@@ -1218,7 +1084,7 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "Clef / Encoder / Gemma"
+          "description": "Kev / Qwen / an old download"
         },
         "repo": {
           "type": "string",
@@ -1237,23 +1103,17 @@
       "type": "object",
       "description": "What the backend knows and stores, for the Settings window.",
       "required": [
-        "skills",
         "models",
         "decision_log",
         "data_dir"
       ],
       "properties": {
-        "skills": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SkillInfo"
-          }
-        },
         "models": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/ModelInfo"
-          }
+          },
+          "description": "The models on this Mac (Kev, Qwen, Whisper...), with their size on disk"
         },
         "decision_log": {
           "type": "boolean"
@@ -1268,32 +1128,6 @@
           "type": "string",
           "description": "Result of the last action, shown once"
         },
-        "store": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/StoreItem"
-          }
-        },
-        "autopilot": {
-          "type": "boolean",
-          "description": "Multi-step tasks on screen (book a cab, order on Amazon) run with Autopilot: vision + accessibility"
-        },
-        "autopilot_driver": {
-          "type": "string",
-          "description": "autm (Autm's own clicks, through SafetyGate) | mcp (computer-use-mcp)"
-        },
-        "autopilot_mcp": {
-          "type": "string",
-          "description": "computer-use-mcp status: ready, or what's missing"
-        },
-        "browser_tool": {
-          "type": "boolean",
-          "description": "web goals go through Playwright (text snapshot, act by ref)"
-        },
-        "browser_cdp": {
-          "type": "boolean",
-          "description": "attach to your running Chrome over CDP (off by default)"
-        },
         "memory": {
           "type": "array",
           "items": {
@@ -1306,10 +1140,6 @@
         "live_answers": {
           "type": "boolean",
           "description": "spoken questions about right now (exchange rates, crypto, news) are looked up online; off = answered on this Mac only"
-        },
-        "clef_on": {
-          "type": "boolean",
-          "description": "Clef decides on this Mac (about 7 GB in memory); off = the cloud model in Models decides"
         },
         "connectors": {
           "type": "array",
@@ -1340,7 +1170,6 @@
       "enum": [
         "local",
         "openai",
-        "anthropic",
         "groq",
         "elevenlabs",
         "gemini",
@@ -1352,16 +1181,13 @@
         "whisper",
         "whistle",
         "kokoro",
-        "piper",
-        "claude_cli",
-        "codex_cli",
-        "gemini_cli"
+        "piper"
       ],
-      "description": "Who runs it: local (on this Mac: Gemma, Parakeet, Whisper, Kokoro), apple (in the app), a cloud API, or a *_cli sign-in (the Claude Code, Codex or Gemini command line on this Mac, using your subscription)"
+      "description": "Who runs a voice: local (on this Mac: Whisper, Parakeet, Kokoro, Piper), apple (in the app), or a cloud API with your key"
     },
     "Provider": {
       "type": "object",
-      "description": "One model choice. The key is held in memory by the backend, never logged or saved.",
+      "description": "One voice engine choice. The key is held in memory by the backend, never logged or saved.",
       "required": [
         "kind"
       ],
@@ -1387,18 +1213,9 @@
     },
     "ProviderConfig": {
       "type": "object",
-      "description": "Which model writes (compose, chat, scripts, tool arguments) and which sees the screen. Clef always runs on this Mac.",
-      "required": [
-        "writer",
-        "eyes"
-      ],
+      "description": "Your dictionary and connector key. Every model that thinks runs on this Mac (Kev decides, Qwen writes and sees); only voices can be a cloud service, set per request.",
+      "required": [],
       "properties": {
-        "writer": {
-          "$ref": "#/$defs/Provider"
-        },
-        "eyes": {
-          "$ref": "#/$defs/Provider"
-        },
         "terms": {
           "type": "array",
           "items": {
@@ -1414,7 +1231,7 @@
     },
     "TestProvider": {
       "type": "object",
-      "description": "Settings › Test: reach the provider, list its models.",
+      "description": "Settings › Voice › Test: reach the voice provider, list its models.",
       "required": [
         "provider",
         "area"
@@ -1426,8 +1243,6 @@
         "area": {
           "type": "string",
           "enum": [
-            "writer",
-            "eyes",
             "hearing",
             "voice"
           ]
@@ -1638,60 +1453,6 @@
         "goal": {
           "type": "string",
           "description": "What it's working toward, short"
-        }
-      }
-    },
-    "StoreItem": {
-      "type": "object",
-      "description": "A ready-made workflow in the Skill Store.",
-      "required": [
-        "id",
-        "name",
-        "description",
-        "category",
-        "kind",
-        "triggers",
-        "installed"
-      ],
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "description": {
-          "type": "string"
-        },
-        "category": {
-          "type": "string"
-        },
-        "kind": {
-          "type": "string",
-          "description": "routine (spoken steps, run in order) | goal (Autopilot works toward it on screen)"
-        },
-        "triggers": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "apps": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Apps or sites it uses"
-        },
-        "symbol": {
-          "type": "string",
-          "description": "SF Symbol"
-        },
-        "author": {
-          "type": "string"
-        },
-        "installed": {
-          "type": "boolean"
         }
       }
     },

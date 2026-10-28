@@ -25,15 +25,6 @@ nonisolated enum ControlService {
                 return .actResult(ActResult(ok: false, error: "\(e.code.rawValue): \(e.message)"))
             }
             return reply
-        case .recordStart(let req):
-            return await run(timeout: 5) {
-                try await Recorder.shared.start(screenshots: req.screenshots ?? false)
-                return .actResult(ActResult(ok: true))
-            }
-        case .recordStop(let req):
-            return await run(timeout: 10) {
-                .recording(Recording(steps: await Recorder.shared.stop(discard: req.discard ?? false)))
-            }
         case .getScreenshot(let req):
             return await run(timeout: 10) {
                 .screenshot(try await ScreenCapture.capture(target: req.target, scale: req.scale))

@@ -370,20 +370,6 @@ async def test_after_open_discord_the_message_is_not_sent_on_whatsapp(scripts):
     assert not any("WhatsApp" in str(x) for x in scripts)
 
 
-@pytest.mark.parametrize("said, skill, runs", [
-    ("K and Smiley is the dude. Check what's the message", "Order food on Swiggy", False),
-    ("What's the dollar price today?", "Read my unread email", False),
-    ("it is open, you can see it on the screen", "Read my unread email", False),
-    ("check my mail", "Read my unread email", True),
-    ("get me some biryani from swiggy", "Order food on Swiggy", True),
-])
-def test_taught_skills_need_a_word_from_the_skill(said, skill, runs):
-    from autm.agent.loop import _shares_a_word
-    from autm.learn.workflow import Workflow
-    wf = Workflow(name=skill, description="", triggers=[skill.lower()], steps=[])
-    assert _shares_a_word(said, wf) == runs
-
-
 @pytest.mark.parametrize("answer, cancelled", [("No cancel", True), ("no, stop", True), ("never mind", True),
                                                ("cancel it", True), ("Paneer biryani", False), ("no onions", False)])
 def test_no_or_cancel_answers_cancel(answer, cancelled):

@@ -23,9 +23,6 @@ final class ShortcutCenter {
             state.hubShown = true
             hub.prompter.toggle()
         }
-        bind(.recordSkill) { [hub] in
-            hub.learning ? hub.finishLearning() : hub.startLearning(name: "")
-        }
         bind(.askAutm) { [state] in
             state.tab = .ask
             state.hubPinned = true

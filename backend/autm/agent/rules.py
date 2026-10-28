@@ -1,6 +1,6 @@
 """Zero-latency fast paths: common commands handled without any model.
 
-Order matters: rules first (~0 ms), then Clef (~0.5 s), then Gemma (only to write words).
+Order matters: rules first (~0 ms), then Kev (~0.5 s), then Gemma (only to write words).
 """
 
 from __future__ import annotations
@@ -302,7 +302,7 @@ def match(text: str, apps: AppIndex) -> RuleMatch | None:
 
 
 def hint(text: str) -> str | None:
-    """Deterministic skill from keywords; checked before Clef, which only sees what's left."""
+    """Deterministic skill from keywords; checked before Kev, which only sees what's left."""
     t = clean(text).lower()
     padded = f" {t} "
     if literal_command(clean(text)):

@@ -7,20 +7,25 @@ import pytest
 from autm import settings
 from autm.actor.log import DecisionLog
 from autm.actor.matcher import Element
-from autm.learn.workflow import Library, Workflow
 from autm.protocol import SettingsAction, SettingsActionKind as K
 
 
-class Loaded:
+class Kev:
+    model_name = "kev-0.8b"
+
     def __init__(self):
         self.ready = asyncio.Event()
         self.ready.set()
 
 
+class Qwen:
+    repo, loaded = "mlx-community/Qwen3.5-4B-MLX-4bit", False
+
+
 class Backend:
     def __init__(self, folder):
-        self.decider = self.clef = Loaded()
-        self.skills = Library(folder / "skills")
+        self.decider = self.kev = Kev()
+        self.qwen = Qwen()
         self.decisions = DecisionLog(folder / "decisions.jsonl")
 
 
@@ -28,31 +33,18 @@ class Backend:
 def backend(tmp_path, monkeypatch):
     monkeypatch.setenv("AUTM_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(settings, "_model_sizes", lambda repos: {repos[0]: 900_000_000})
-    b = Backend(tmp_path)
-    b.skills.save(Workflow(name="Send weekly report", description="Mail the report", triggers=["send the report"],
-                           steps=[]))
-    (tmp_path / "skills" / "send-weekly-report.examples.jsonl").write_text("{}\n")   # left by older versions
-    return b
+    return Backend(tmp_path)
 
 
 def act(kind, **kw):
     return SettingsAction(action=kind, **kw)
 
 
-async def test_snapshot_lists_skills_models_and_storage(backend, tmp_path):
+async def test_snapshot_lists_the_models_on_this_mac_and_storage(backend, tmp_path):
     info = await settings.info(backend)
-    assert [s.name for s in info.skills] == ["Send weekly report"]
-    assert info.skills[0].triggers == ["send the report"]
     assert [(m.name, m.size_bytes > 0, m.loaded) for m in info.models] == \
-        [("Clef", True, True)]                             # old downloads only while still on disk
+        [("Kev 0.8B", True, True), ("Qwen3.5-4B", False, False)]     # old downloads only while still on disk
     assert info.data_dir == str(tmp_path) and info.decision_log
-
-
-async def test_delete_skill_removes_workflow_and_its_training_data(backend, tmp_path):
-    msg = await settings.apply(backend, act(K.DELETE_SKILL, name="Send weekly report"))
-    assert msg.startswith("Deleted")
-    assert not list((tmp_path / "skills").iterdir())
-    assert (await settings.info(backend)).skills == []
 
 
 async def test_turning_the_decision_log_off_stops_writes_and_is_remembered(backend, tmp_path):
@@ -62,12 +54,6 @@ async def test_turning_the_decision_log_off_stops_writes_and_is_remembered(backe
     assert not (tmp_path / "decisions.jsonl").exists()
     assert settings.load_prefs() == {"decision_log": False}
     assert (tmp_path / "settings.json").stat().st_mode & 0o077 == 0
-
-
-async def test_forget_learning_drops_every_taught_skill(backend, tmp_path):
-    msg = await settings.apply(backend, act(K.FORGET_LEARNING))
-    assert "Forgot" in msg and not list((tmp_path / "skills").glob("*.yaml"))
-    assert (await settings.info(backend)).skills == []
 
 
 async def test_clear_decisions(backend, tmp_path):
@@ -80,8 +66,8 @@ async def test_clear_decisions(backend, tmp_path):
 async def test_remove_deletes_every_old_on_device_model(backend, monkeypatch):
     gone = []
     monkeypatch.setattr(settings, "_delete_download", lambda repo: gone.append(repo) or 1_300_000_000)
-    msg = await settings.apply(backend, act(K.REMOVE_GEMMA))
-    assert sorted(gone) == sorted(settings.OLD_MODELS.values()) and "2.6 GB" in msg   # Clef stays
+    msg = await settings.apply(backend, act(K.REMOVE_OLD_MODELS))
+    assert sorted(gone) == sorted(settings.OLD_MODELS.values()) and "3.9 GB" in msg   # Kev and Qwen stay
 
 
 async def test_memory_is_listed_forgotten_and_wiped_from_settings(backend, tmp_path):

@@ -1,5 +1,5 @@
-"""Latency benchmark for the cloud models: `python -m autm.bench` (AUTM_PROVIDER, AUTM_MODEL and
-the provider's key; models/cloud.py `from_env`).
+"""Latency benchmark for the models on this Mac: `python -m autm.bench` (Kev and Qwen3.5-4B;
+AUTM_KEV_MODEL / AUTM_BRAIN_MODEL pick others).
 
 Prints warm per-call latency (p50/p95) for the decisions the loop makes, and the writer's time per
 skill.
@@ -13,7 +13,7 @@ import time
 
 from . import prompts
 from .agent.rules import AppIndex, match
-from .models.cloud import from_env
+from .models.local import load_local
 
 LABELS = [f'button "{w}"' for w in (
     "Reply", "Reply All", "Forward", "Archive", "Delete", "Junk", "Flag", "Mute", "Move", "Print",
@@ -41,7 +41,7 @@ def row(name: str, xs: list[float]) -> None:
 
 
 async def main() -> None:
-    decider, gemma = from_env()
+    decider, gemma = await load_local()
     print("rules")
     apps = AppIndex()
     row("rule match (open Safari)", await timed(200, lambda: asyncio.sleep(0, match("open Safari", apps))))

@@ -2,7 +2,7 @@
 
 Every notch intent gets two sets of phrasings: TRAIN ones (the tools' own wordings, also checked
 against the exact-phrase rules) and HELDOUT ones, the ways nobody wrote a rule for, which measure
-whether Clef picks the intent or just matched the words (learn/benchmark.py). Negatives are the near
+whether Kev picks the intent or just matched the words (learn/benchmark.py). Negatives are the near
 misses that really happen: widget words in a request for something else ("message mom that the
 weather is nice", "open the calendar app", "click join meeting").
 """

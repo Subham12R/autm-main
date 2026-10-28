@@ -87,7 +87,6 @@ struct HubView: View {
         switch state.tab {
         case .home: HomeCanvas(state: state, hub: hub)
         case .ask: AskWidget(state: state, hub: hub)
-        case .skills: SkillsWidget(hub: hub)
         case .prompter:
             PrompterWidget(store: hub.prompter, write: { hub.writeScript(about: $0, minutes: $1) },
                            canWrite: hub.canSendTasks)

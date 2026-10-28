@@ -1,7 +1,7 @@
 """Ranked elements -> the one to use.
 
 - Clear winner (gap >= GAP): act on it directly (~0 ms beyond the ranking).
-- Near-tie: Clef answers one yes/no per top candidate, batched: "Using <element in context>
+- Near-tie: Kev answers one yes/no per top candidate, batched: "Using <element in context>
   does: <step>". The best answer wins if it's >= YES and clearly ahead of the runner-up.
 - Still unclear: ask the user "which one?" with the top options as chips (voice or click).
   Their answer goes to the decision log. Gemma never re-ranks clicks.
@@ -18,7 +18,7 @@ from .matcher import Element, Ranking
 from .. import prompts
 
 GAP = 0.15             # score gap that counts as a clear winner
-YES = 0.60             # Clef yes/no needed to accept a near-tie candidate
+YES = 0.60             # Kev yes/no needed to accept a near-tie candidate
 YES_MARGIN = 0.10      # ...and this far ahead of the next one
 EVIDENCE = 0.20        # the top element must share words with the step (or stand out to the encoder)
 TOP_N = 3

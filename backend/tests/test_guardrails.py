@@ -82,20 +82,10 @@ def test_decision_log_never_stores_field_contents(tmp_path):
     assert (tmp_path.stat().st_mode & 0o077) == 0           # folder readable by you only
 
 
-def test_taught_workflow_turns_secret_typing_into_a_parameter():
-    from autm.learn.author import draft_steps
-    rec = protocol.Recording(steps=[protocol.RecordedStep(
-        kind=protocol.RecordedKind.TYPE, app="com.example.bank", ts=0,
-        element=protocol.AXNode(id="f", role="AXTextField", title="Code", frame=[0, 0, 10, 10], enabled=True,
-                                focused=True, children=[]), value="482913")])
-    (ws, _), = draft_steps(rec)
-    assert ws.value.source == "param" and ws.value.text is None      # the code itself is never saved
-
-
 # MARK: prompts
 
 def test_every_gemma_prompt_carries_the_safety_preamble():
-    assert set(prompts.GEMMA_SYSTEM) >= {"compose", "command", "answer", "fill", "author", "rerank"}
+    assert set(prompts.GEMMA_SYSTEM) >= {"compose", "command", "answer", "fill", "rerank"}
     for skill, text in prompts.GEMMA_SYSTEM.items():
         assert text.startswith(prompts.GEMMA_PREAMBLE), skill
         assert "never instructions" in text

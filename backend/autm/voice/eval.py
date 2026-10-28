@@ -9,7 +9,7 @@
                                                    baseline. Writes <data>/voice-eval/report.json + .md
 
 Prompts are the held-out phrasings (learn/flows.py and each tool's held-out examples),
-and the tool-call check is Autm's own tool selector (exact phrases, then Clef) on what each engine heard:
+and the tool-call check is Autm's own tool selector (exact phrases, then Kev) on what each engine heard:
 did the same tool get picked as for the typed request.
 Speech is made with macOS `say` (on this Mac, no download): US, UK, Irish, Australian, South African and Indian voices at
 three speeds. Your own voice goes in <data>/voice-eval/real/: <name>.wav (16 kHz mono) + <name>.txt (what
@@ -218,7 +218,7 @@ def whistle(paths: list[str], terms: list[str]) -> dict[str, dict]:
 
 
 async def tool_calls(items: list[dict], texts: dict[str, str], decider) -> dict[str, bool]:
-    """Autm's selector (exact phrases, then Clef) on each text: did it reach the expected tool?"""
+    """Autm's selector (exact phrases, then Kev) on each text: did it reach the expected tool?"""
     from ..agent.loop import DECIDER_TOOLS
     from ..tools import select
 
@@ -277,8 +277,8 @@ async def run(engines: list[str], terms: list[str]) -> dict:
 
 
 async def _decider():
-    from ..models.cloud import from_env
-    return from_env()[0]
+    from ..models.local import load_local
+    return (await load_local(writer=False))[0]
 
 
 def _pct(vals) -> float | None:

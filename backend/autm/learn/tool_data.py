@@ -1,4 +1,4 @@
-"""Phrasings for the tools Clef may pick (the widgets, the Mac, timers, calendar, clipboard, files,
+"""Phrasings for the tools Kev may pick (the widgets, the Mac, timers, calendar, clipboard, files,
 the teleprompter...): what learn/benchmark.py and voice/eval.py ask it.
 
 Each tool brings its own phrasings (`Tool.examples`: train and held-out; the widget tools keep

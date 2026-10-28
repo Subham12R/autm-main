@@ -241,7 +241,7 @@ async def test_only_connected_apps_claim(fake):
     fake.connected.add("slack")
     assert await connect.claims("message kustav on slack saying hi") == "slack.send"
     fake.connected.clear()
-    assert await connect.claims("check my mail") is None                          # Apple Mail: a taught skill may win
+    assert await connect.claims("check my mail") is None                          # Apple Mail: the rules after it decide
 
 
 class Writer:
@@ -300,11 +300,10 @@ async def test_reply_goes_to_the_email_just_read(fake, inbox):
                                                        "body": "Thanks Kustav, I'll deploy them at 6."})
 
 
-async def test_connected_gmail_beats_a_taught_skill(fake, inbox):
+async def test_connected_gmail_reads_mail_first(fake, inbox):
     import asyncio
     from tests.test_loop import FakeControl, FakeDecider, FakeGemma, FakeSession, loop, tree
     agent = loop(FakeSession(), FakeDecider(), FakeGemma(), FakeControl([tree()]))
-    agent.skills.match = lambda task: pytest.fail("the taught skill ran instead of Gmail")
     agent.task = rules.clean("Can you check my emails and tell if there are backlogs to deploy")
     agent.advice = __import__("autm.memory", fromlist=["Advice"]).Advice()
     skill, args = await agent._route(asyncio.get_running_loop().create_future())

@@ -6,7 +6,7 @@ agent ran, in order, with those arguments.
 
     python -m autm.learn.flows labels      write clause-level labels (<data>/labels/flows.jsonl)
     python -m autm.learn.flows bench       run every held-out phrasing through the whole agent loop
-                                           (real Clef and Gemma, a simulated Mac and browser) and score it;
+                                           (real Kev and Gemma, a simulated Mac and browser) and score it;
                                            every run's trajectory goes to <data>/flows/trajectories.jsonl
 """
 
@@ -276,11 +276,11 @@ def _check(f: Flow, trace: dict) -> tuple[bool, str]:
 async def bench() -> dict:
     from ..actor.log import data_dir
     from ..agent import osa
-    from ..models.cloud import from_env
+    from ..models.local import load_local
     from ..tools import registry
     from ..tools.domains import google, web
 
-    decider, gemma = from_env()
+    decider, gemma = await load_local()
     MODEL_ID = decider.label
 
     world = _World()

@@ -57,7 +57,7 @@ struct KeyCombo: Equatable, Codable {
 
 /// What each shortcut does. Talk is held (press to listen, release to send); the rest fire on press.
 enum ShortcutAction: String, CaseIterable, Identifiable {
-    case talk, dictate, stop, stopAll, openNotch, teleprompter, recordSkill, askAutm
+    case talk, dictate, stop, stopAll, openNotch, teleprompter, askAutm
 
     var id: String { rawValue }
 
@@ -69,7 +69,6 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .stopAll: "Stop everything"
         case .openNotch: "Open or close the notch"
         case .teleprompter: "Teleprompter: start / pause"
-        case .recordSkill: "Record a skill / Done"
         case .askAutm: "Ask Autm (type)"
         }
     }
@@ -82,7 +81,6 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .stopAll: "Also clears waiting tasks"
         case .openNotch: "Show the widgets without hovering"
         case .teleprompter: "Rolls the script you loaded"
-        case .recordSkill: "Starts recording; press again to learn it"
         case .askAutm: "Opens the notch on Ask Autm, ready to type"
         }
     }
@@ -94,7 +92,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .stop: KeyCombo(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey))
         case .stopAll: KeyCombo(keyCode: UInt32(kVK_Escape), modifiers: UInt32(optionKey | shiftKey))
         case .openNotch: KeyCombo(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey | shiftKey))
-        case .teleprompter, .recordSkill, .askAutm: nil
+        case .teleprompter, .askAutm: nil
         }
     }
 }

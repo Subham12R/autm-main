@@ -18,7 +18,7 @@
 
 Say **"Hey Autm, …"** or hold **⌥Space** and speak (or type), and Autm works inside your apps for you. It clicks, types, fills forms, runs safe terminal commands, and controls Spotify and other apps, while a living orb in the notch shows what it's doing: it swells as you talk, pulses as it speaks and leans toward your pointer.
 
-Everything runs on your Mac: Apple's on-device speech recognition, a 9B zero-shot decision model (**Clef-flash**, 4-bit) and a small sentence encoder that drive the mouse and keyboard, and a small language model (**Gemma 4 E2B**) used only when new words have to be written. **No audio, screenshots or screen contents leave the machine.** Spoken questions about right now (exchange rates, crypto prices, news) send only the question's text to a public rates or search service; turn off **Live answers** in Settings to keep those on the Mac too.
+Everything that thinks runs on your Mac: on-device speech recognition, a small decision model (**[Kev](https://github.com/jaredpalmer/kev)**, on Qwen3.5) that picks the tool, the button and the next step, and **Qwen3.5-4B** (4-bit) that writes when new words are needed and reads the screen when you ask about it. **No audio, screenshots or screen contents leave the machine.** Spoken questions about right now (exchange rates, crypto prices, news) send only the question's text to a public rates or search service; turn off **Live answers** in Settings to keep those on the Mac too.
 
 > [!NOTE]
 > Working prototype. See [Architecture](docs/ARCHITECTURE.md) for how it fits together, [Safety](docs/SAFETY.md) for the guardrails and [Brand](docs/BRAND.md) for the orb, the app icon and the logo.
@@ -29,15 +29,15 @@ Everything runs on your Mac: Apple's on-device speech recognition, a 9B zero-sho
 
 Computer-use agents usually send your screen to a big model in the cloud and let it drive. Autm takes the opposite approach: **small models, each doing one job, entirely on your Mac**, with you in the loop for anything that matters.
 
-### 1️⃣ Clef decides *(the hands)*
-Clef-flash, a 9B decision model (4-bit), zero-shot: nothing is fine-tuned. It reads the app's Accessibility tree (and a screenshot when one helps) and answers short, fixed questions with calibrated probabilities: which tool, which route, which element, did it work, which field gets which value. A small sentence encoder (all-MiniLM-L6-v2) shortlists the closest tools and recalls past tasks.
+### 1️⃣ Kev decides *(the hands)*
+Kev (Apache-2.0) is a decision model: a small adapter and a pointer head on a Qwen3.5 base. It reads the request and the app's Accessibility tree and gives a calibrated probability to every option of a short, fixed question, in one forward pass: which tool (over the whole catalog at once), which route, which element, did it work, which field gets which value. It never writes text. Kev-0.8B on Macs under 24 GB, Kev-4B above.
 
-> ~0.6 s for a 12-tool choice · always loaded (~7 GB peak) · never writes text, never sees free text it would have to obey
+> ~0.15 s (0.8B) to ~0.7 s (4B) for five questions on an M5 · always loaded · nothing is fine-tuned on your data
 
-### 2️⃣ Gemma writes *(the words)*
-A 2B instruction-tuned model (4-bit) that only writes: a message, a shell command, a one-line answer. **Gemma never clicks.** Its output is typed into a field Clef chose, shown to you, or checked by the terminal policy.
+### 2️⃣ Qwen writes and sees *(the words)*
+Qwen3.5-4B (4-bit, natively multimodal) only writes: a message, a shell command, a one-line answer, the arguments a tool needs. It also answers questions about a screenshot of the window in front. **Qwen never clicks.** Every argument it fills must come from what you said, the recent chat or the screen (`tools/grounding.py`); anything else is asked for, never guessed.
 
-> Loads when needed · unloads after 5 idle minutes · untrusted text arrives wrapped in tags, as data
+> Loads at start · rests after 20 idle minutes · untrusted text arrives wrapped in tags, as data
 
 ### 3️⃣ You approve *(the guardrails)*
 Risky steps (Send, Delete, Buy, Submit…, ⌘↩, typing into password fields) always stop for **Approve / Deny** in the notch. Click, or just say "approve" or "no". A separate Swift `SafetyGate` checks every action again, independently of the backend.
@@ -73,9 +73,9 @@ flowchart LR
     subgraph Backend["python -m autm · MLX"]
         Queue["TaskQueue<br/>one at a time · 5 waiting"]:::py
         Loop{"AgentLoop<br/>routing ladder"}:::py
-        Clef[["Clef-flash · 9B<br/>decides and clicks"]]:::model
-        Gemma[["Gemma 4 E2B<br/>writes text"]]:::model
-        Learn["learn/<br/>teach · benchmark"]:::py
+        Kev[["Kev · Qwen3.5<br/>decides"]]:::model
+        Qwen[["Qwen3.5-4B<br/>writes · sees"]]:::model
+        Learn["learn/<br/>benchmark · review"]:::py
     end
 
     Apps[("Your apps<br/>Spotify · WhatsApp · Safari · …")]:::apps
@@ -84,8 +84,8 @@ flowchart LR
     You -.-> Notch
     Bridge <-->|"ws://127.0.0.1 · token"| Queue
     Queue --> Loop
-    Loop --> Clef
-    Loop --> Gemma
+    Loop --> Kev
+    Loop --> Qwen
     Loop --> Learn
     Loop -->|act| Bridge
     Bridge --> Gate --> Control --> Apps
@@ -96,7 +96,7 @@ flowchart LR
     style Backend fill:#0c0c0f,stroke:#3b82f6,stroke-width:1px,color:#fafafa
 ```
 
-A request climbs a **routing ladder** (exact rules → app tools → taught skills → Clef), so most requests never touch a language model. The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+A request climbs a **routing ladder** (exact rules → app tools → one Kev choice over every tool → the writer, with the chat and the screen), so most requests never generate a word. The details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -105,10 +105,9 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 | Feature | Description |
 | :--- | :--- |
 | **<img src="https://api.iconify.design/lucide/mic.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Voice first** | Push-to-talk on ⌥Space or an opt-in "Hey Autm" wake word, transcribed on device. Other audio dims while you talk. |
-| **<img src="https://api.iconify.design/lucide/mouse-pointer-click.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Works inside apps** | Clef clicks through any app's Accessibility tree and checks that each step worked. Spotify, Music, Safari, Notes and WhatsApp also have their own scripted adapters. |
-| **<img src="https://api.iconify.design/lucide/graduation-cap.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Learns by watching** | Say "learn this", do it once, say "done". Autm writes the flow down as a skill; saying its trigger phrase runs it. |
-| **<img src="https://api.iconify.design/lucide/navigation.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Autopilot** | Long tasks on screen ("book an Uber to the airport", "order a phone case on Amazon"): it looks at the screen with numbered boxes on everything usable, reads the accessibility tree, and Clef picks one step at a time on your Mac (no fine-tuning: new sites and apps work as they are), with a checklist in the notch. Paying, ordering and booking wait for your OK. Optional [computer-use-mcp](https://github.com/domdomegg/computer-use-mcp) driver. |
-| **<img src="https://api.iconify.design/lucide/store.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Skill Store** | Ready-made workflows you add in one click: rides, shopping, food, YouTube, email, and routines like "start my workday". |
+| **<img src="https://api.iconify.design/lucide/mouse-pointer-click.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Works inside apps** | Kev picks through any app's Accessibility tree and checks that each step worked; click, type, keys, menus, scroll, drag and hover all pass Autm's own safety gate. Spotify, Music, Safari, Notes and WhatsApp also have their own scripted adapters. |
+| **<img src="https://api.iconify.design/lucide/badge-check.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Grounded** | A name, address, number or time a model filled in must have been said or shown; otherwise Autm asks. Anything a model picked that sends or deletes shows you the exact message first. |
+| **<img src="https://api.iconify.design/lucide/plug.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Your apps, connected** | Gmail, Outlook and Slack through your own Composio key (Autm is open source), plus Apple Mail. |
 | **<img src="https://api.iconify.design/lucide/lock.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Lock screen** | What's playing (art, progress, back / play / next) and a running timer, while your Mac is locked. |
 | **<img src="https://api.iconify.design/lucide/layout-dashboard.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> A notch hub** | Hover the notch for an editable Home of cards, weather, calendar, to-dos, timers and pomodoros, now playing with synced lyrics and Up Next, AI coding progress and usage, a teleprompter, screen time and batteries. Black, Dynamic Glass or Glass; the notch itself or a floating island. |
 | **<img src="https://api.iconify.design/lucide/activity.svg?color=%2371717a" width="20" height="20" align="absmiddle" /> Live activities** | The closed notch shows what's going on: charging, a timer, a meeting about to start, a call, the song, a delivery or ride on its way, drives, the VPN, Focus, AirDrop, a screen recording, volume and brightness. |
@@ -129,15 +128,14 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 | "Search for RG" … "message him I'm outside" | Opens that chat, then writes to whoever's chat is open |
 | "Play Rakh Lo Tum Chupake by Arpit Bala" | Spotify search, then plays the best-matching song and checks it's the one playing |
 | "Bit more", "again", "play it" | Follow-ups to your previous request (within 3 minutes) |
-| "Search for RG in Telegram and send him hi" | Apps with no adapter: Gemma plans the steps from the screen, Clef does each one; Return after a message asks first |
+| "Search for RG in Telegram and send him hi" | Apps with no adapter: Qwen plans the steps from the screen, Kev does each one; Return after a message asks first |
 | "Run git status in Ghostty" | Typed into a terminal you can see; otherwise runs quietly and shows `$ command → output` |
 | "Play my liked songs on Spotify", "what's playing?", "set volume to 30" | The app's own scripting (AppleScript or deep links), with no clicking |
-| "Archive the email from Sam", "make the text bold", "turn on dark mode" | **Clef** reads the app's Accessibility tree, picks the element, clicks, and checks it worked |
-| "Book an Uber to the airport", "order a USB-C hub on Amazon", "autopilot: find a hotel in Goa under 3000" | **Autopilot** works through the site step by step (vision + accessibility); the final Book / Place order waits for you |
+| "Archive the email from Sam", "make the text bold", "turn on dark mode" | **Kev** reads the app's Accessibility tree, picks the element, clicks, and checks it worked |
 | "Fill in my name Ada Lovelace and ada@example.com" | Typed form fill: values come from your words, not from a language model |
-| "Write a reply saying I'll be late" | Clef clicks Reply; **Gemma** writes only the text |
-| "How big is my Downloads folder?" | Gemma writes a shell command; read-only ones run, anything else asks you first |
-| "Learn this" … *(you demonstrate)* … "done" | Autm records the flow and writes it down as a skill you run by its trigger phrase |
+| "Write a reply saying I'll be late" | Kev clicks Reply; **Qwen** writes only the text |
+| "How big is my Downloads folder?" | Qwen writes a shell command; read-only ones run, anything else asks you first |
+| "What's this error on my screen?" | Qwen reads a screenshot of the window in front, on your Mac |
 
 ---
 
@@ -151,16 +149,15 @@ A request climbs a **routing ladder** (exact rules → app tools → taught skil
 | **⌥⇧Esc** | Stop everything and clear the queue |
 | "stop", "stop everything" | The same, by voice |
 | "approve", "yes, do it" / "deny", "no" | Answer an approval prompt by voice |
-| "learn this", "watch me" … "done" | Teach a skill |
 
 New requests made while a task runs are **queued** (up to 5), never dropped or merged into the running task.
 
-The **menu-bar orb** shows what Autm is doing: green while working, red while learning, faded when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
+The **menu-bar orb** shows what Autm is doing: green while working, faded when paused. Its menu has Stop, Pause Listening, Settings…, Open Data Folder and Quit. **Settings** covers:
 - the look of the notch (surface, notch or island, tabs, accent) and the orb's palette, launching at login, the wake word and the shortcuts;
 - the notch hub's tabs and live activities, now playing, calendar, weather and usage;
-- models and their disk use, and removing Gemma's download;
-- your taught skills, Autopilot (on or off, and its driver) and the Skill Store;
-- privacy: the decision log, and forgetting everything learned.
+- the models on this Mac (Kev and Qwen) and their disk use, and removing old downloads;
+- connectors (your Composio key, Gmail, Outlook, Slack);
+- privacy: the decision log and memory.
 
 ---
 
@@ -183,7 +180,7 @@ The app embeds its own Python, so you don't need `uv` or this repo to run it. Th
 - An Apple silicon Mac running **macOS 14.6 or later**. The best speech path (`SpeechAnalyzer`) needs macOS 26 or later; older versions fall back to on-device `SFSpeechRecognizer`.
 - **Xcode 26+** with the Metal toolchain: `xcodebuild -downloadComponent MetalToolchain`.
 - **[uv](https://docs.astral.sh/uv/)** and Python 3.12+.
-- About 8 GB of disk for the models (`mlx-community/clef-flash-4bit`, `mlx-community/all-MiniLM-L6-v2-4bit` and `mlx-community/gemma-4-e2b-it-4bit`), downloaded from Hugging Face on first use, and 16 GB of memory or more. Clef and the encoder stay loaded; Gemma loads when needed and unloads after 5 idle minutes.
+- Disk for the models, downloaded from Hugging Face on first use: Kev's adapter and its Qwen3.5 base (`jaredpalmer/kev-0.8b` with Qwen3.5-0.8B-Base, ~2 GB; or `jaredpalmer/kev-4b` with Qwen3.5-4B-Base, ~9 GB, on Macs with 24 GB or more) and `mlx-community/Qwen3.5-4B-MLX-4bit` (~3 GB). 16 GB of memory or more. Kev stays loaded; Qwen rests after 20 idle minutes.
 
 ### Getting started
 
@@ -212,7 +209,7 @@ An ad-hoc ("Sign to Run Locally") build works, but macOS forgets its permissions
 | Permission | Why | Needed for |
 | :--- | :--- | :--- |
 | Accessibility | Read app UI and click/type | Anything inside apps |
-| Screen Recording | Seeing the screen (optional) | Autopilot, screen questions, screenshots while teaching |
+| Screen Recording | Seeing the screen (optional) | Screen questions, reading a window whose app structure isn't enough |
 | Microphone | Voice | Push-to-talk, wake word, spoken approvals |
 | Speech Recognition | Only on macOS 14–25 | Voice on older macOS |
 | Automation (per app) | Spotify, Music, Safari… scripting | App adapters, asked once per app |
@@ -229,8 +226,8 @@ Reading Desktop, Documents or Downloads from a terminal command triggers macOS's
 | **Metal** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | The orb (`Orb.metal`) and the aurora gradient |
 | **Speech · Accessibility · CGEvent** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | On-device transcription, reading app UI, clicking and typing |
 | **Python 3.13** | <img src="https://api.iconify.design/simple-icons/python.svg?color=%233776AB" width="28" /> | The backend: agent loop, actor, tools, learning |
-| **MLX** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | Running Clef, the encoder and Gemma on Apple silicon |
-| **Hugging Face** | <img src="https://api.iconify.design/simple-icons/huggingface.svg?color=%23FFD21E" width="28" /> | Model downloads (`clef-flash-4bit`, `all-MiniLM-L6-v2-4bit`, `gemma-4-e2b-it-4bit`) |
+| **MLX** | <img src="https://api.iconify.design/simple-icons/apple.svg?color=%2371717a" width="28" /> | Running Kev (mlx-lm) and Qwen3.5-4B (mlx-vlm) on Apple silicon |
+| **Hugging Face** | <img src="https://api.iconify.design/simple-icons/huggingface.svg?color=%23FFD21E" width="28" /> | Model downloads (`jaredpalmer/kev-*`, Qwen3.5 bases, `Qwen3.5-4B-MLX-4bit`) |
 | **uv** | <img src="https://api.iconify.design/lucide/package.svg?color=%2371717a" width="28" /> | Dependencies, the embedded Python build |
 | **GitHub Actions** | <img src="https://api.iconify.design/simple-icons/githubactions.svg?color=%232088FF" width="28" /> | Tests and a Debug build on pull requests, signed release builds on `main` |
 
@@ -244,8 +241,8 @@ scripts/dev.sh gen        # regenerate Swift + Python protocol types from protoc
 scripts/dev.sh logs       # stream the app's logs (bridge, backend, voice, speech)
 scripts/dev.sh bench      # actor benchmark over snapshot fixtures (--decider for the real model)
 scripts/dev.sh backend    # run the backend in a terminal on port 8765 (see flags below)
-scripts/dev.sh benchmark  # tool picking: rules, Clef, Gemma, the whole loop, your labeled sessions
-cd backend && uv run python -m autm.bench    # model latency benchmark (Clef + Gemma)
+scripts/dev.sh benchmark  # tool picking: rules, Kev, the writer, the whole loop, your labeled sessions
+cd backend && uv run python -m autm.bench    # model latency benchmark (Kev + Qwen)
 uv run --with pillow --with numpy python scripts/brand.py   # regenerate the logo, icon and banner
 ```
 
@@ -314,22 +311,21 @@ AUTM/                 Swift app
 ├── Notch/            notch panel, task feed, approvals, and the hub (Hub/, widgets)
 ├── Widgets/          hub data stores: weather, calendar, timers, to-dos, now playing, usage…
 ├── Voice/            capture, SpeechAnalyzer, wake word, hotkeys
-├── Control/          AX tree, actions, SafetyGate, recorder, permissions
+├── Control/          AX tree, actions, SafetyGate, permissions
 ├── Bridge/           backend process, WebSocket client, generated Protocol.swift
 └── Settings/         the Settings window
 backend/autm/         Python backend
-├── agent/            routing ladder, Autopilot, queue, policies, terminal, app adapters, MCP client
-├── actor/            Clef-first clicking: intent, matcher, forms
-├── tools/            tool catalog and selection (weather, timers, calendar…)
-├── store/            the Skill Store's ready-made workflows (catalog.yaml)
-├── models/           Clef, the sentence encoder and Gemma workers
-└── learn/            teach, author, benchmarks
+├── agent/            routing ladder, queue, policies, terminal, app adapters, the assistant
+├── actor/            Kev-first clicking: intent, matcher, forms
+├── tools/            tool catalog, selection and grounding (weather, timers, calendar…)
+├── models/           Kev (decides), Qwen (writes and sees), voice providers
+└── learn/            benchmarks and test-session review
 protocol/             messages.schema.json (source of truth) + gen.py
 scripts/              dev.sh, package / bundle / sign, brand.py
 docs/                 ARCHITECTURE.md, SAFETY.md, BRAND.md, brand/
 ```
 
-Your data is in `~/Library/Application Support/Autm/`, readable only by your user. It holds `decisions.jsonl` (the decision log), `skills/*.yaml` (taught workflows) and `memory.db` (what worked and what didn't). Delete the folder to reset everything Autm has learned.
+Your data is in `~/Library/Application Support/Autm/`, readable only by your user. It holds `decisions.jsonl` (the decision log) and `memory.db` (what worked and what didn't). Delete the folder to reset everything Autm has learned.
 
 ---
 

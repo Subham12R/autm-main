@@ -1,5 +1,5 @@
-"""Item 8: persistent memory - recall before routing, reflections after failures, shortcuts after repeat
-success, capped growth, inspect and wipe; and a failure on run 1 changing what run 2 does."""
+"""Item 8: persistent memory - recall before routing, reflections after failures, no replays, capped
+growth, inspect and wipe; and a failure on run 1 changing what run 2 does."""
 
 import time
 
@@ -11,7 +11,12 @@ from autm.actor.log import NullLog
 from autm.memory import FLOOR, Memory
 from autm.tools import registry
 from autm.tools.domains.common import WidgetFailure
-from tests.test_teach import Control, Session, StubDecider
+from autm.protocol import Tree
+from tests.test_loop import FakeControl, FakeDecider as StubDecider, FakeSession as Session
+
+
+def Control():
+    return FakeControl([Tree(app="com.apple.finder", nodes=[])])
 
 
 @pytest.fixture
@@ -38,12 +43,11 @@ async def test_saying_no_is_not_the_agents_failure(mem):
     assert "reflection" not in mem.stats()
 
 
-async def test_repeat_success_becomes_a_shortcut_and_success_clears_old_reflections(mem):
+async def test_repeat_success_never_replays_and_success_clears_old_reflections(mem):
     await mem.remember("start my focus timer", False, route="tool", tool="timer.pause")
     for _ in range(3):
         await mem.remember("start my focus timer", True, route="tool", tool="notch.start_timer", args={"seconds": 1500})
-    a = await mem.advice("start my focus timer")
-    assert a.shortcut and a.shortcut.tool == "notch.start_timer" and a.shortcut.args == {"seconds": 1500}
+    assert "shortcut" not in mem.stats()                  # every request is routed afresh
     await mem.remember("start my focus timer", True, route="tool", tool="timer.pause")
     assert "timer.pause" not in (await mem.advice("start my focus timer")).avoid_tools
 

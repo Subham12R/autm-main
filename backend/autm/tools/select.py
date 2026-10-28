@@ -1,14 +1,13 @@
-"""Which tool a request is for: exact phrase, else Clef over a shortlist, then policy.
+"""Which tool a request is for: exact phrase, else Kev over every tool, then policy.
 
 1. Rule      anchored trigger phrases of the widget and new tools ("set a timer for 5 minutes").
              App tools (Spotify, WhatsApp...) keep the loop's app-aware matching (named app, the
              app in front, apps that claim the request) and are converted to tools there.
-2. Shortlist the small sentence encoder ranks every tool's description and examples against the
-             request and keeps the closest SHORTLIST, so one Clef call stays small (~0.6 s) as the
-             catalog grows.
-3. Clef      ONE choice over the shortlist plus "none" (measured better than a yes/no per tool):
+2. Kev       ONE choice over every tool plus "none", in one prefill (no shortlist: the hashed-word
+             shortlist kept the right tool for only 45% of held-out phrasings, 69% at best widened):
              the pick must clear YES_FLOOR and lead the runner-up by MARGIN; "none" leaves it alone.
-4. Policy    the pick has to fit the request: the verb a change needs, no change from a question,
+             Unsure but close: the writer chooses among Kev's top few with a checked tool call.
+3. Policy    the pick has to fit the request: the verb a change needs, no change from a question,
              nothing a tool never does (send, buy, delete) for the quiet tools.
 """
 
@@ -25,11 +24,11 @@ from .spec import Tool
 
 log = logging.getLogger("autm.tools")
 
-YES_FLOOR = 0.45        # a calibrated softmax over ~13 options: the pick must hold this much of it
+YES_FLOOR = 0.45        # Kev's calibrated softmax over every tool: the pick must hold this much of it
 MARGIN = 0.15           # and lead the runner-up ("none" included) by this much
-SHORTLIST = 12          # tools Clef chooses between (0: all of them, ~4 s)
+SHORTLIST = 14          # without Kev (still loading): the hashed-word shortlist the writer chooses from
 NONE = "none"
-ASK_GEMMA_FLOOR = 0.12  # Clef unsure but something plausible: let Gemma choose among its top few
+ASK_GEMMA_FLOOR = 0.12  # Kev unsure but something plausible: the writer chooses among its top few
 ASK_GEMMA_TOP = 5
 
 # what a quiet tool never does, when the request leads with it ("send the notes to Priya"); the
@@ -48,17 +47,14 @@ GATE_WORDS = re.compile(
     r"agents?|sessions?|airpods|headphones|mouse|keyboard|trackpad|earbuds|bluetooth)\b", re.I)
 
 
-_NUMBERISH = re.compile(r"\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty|"
-                        r"fifty|sixty|hundred|half|quarter|an? (?:hour|minute|second))\b", re.I)
-
 
 @dataclass
 class Pick:
     tool: Tool
     match: re.Match | None
-    how: str                                  # "rule" | "decider" | "gemma" | "memory"
+    how: str                                  # "rule" | "decider" | "gemma" | "assistant"
     confidence: float
-    options: list[str] = field(default_factory=list)   # what Clef chose between (decision log)
+    options: list[str] = field(default_factory=list)   # what Kev chose between (decision log)
     args: dict[str, Any] = field(default_factory=dict)
 
 
@@ -76,14 +72,16 @@ def by_rule(task: str, tools: list[Tool] | None = None) -> Pick | None:
     return None
 
 
-def allowed(t: Tool, task: str) -> str | None:
-    """Why a Clef pick can't be acted on, or None if policy allows it."""
+def allowed(t: Tool, task: str, context: str = "", carded: bool = False) -> str | None:
+    """Why a model's pick can't be acted on, or None if policy allows it. `context` (the recent conversation)
+    may supply the verb a tool needs; so may a confirm card (`carded`) that shows you exactly what will
+    happen before it does ("just ask them about the MOU": the email is on the card, you say yes or no)."""
     if t.risk == "never":
         return None                                   # the refusal tool explains itself
     m = FORBIDDEN.search(task)
     if m and t.domain in QUIET_DOMAINS and not (t.needs and re.search(t.needs, m.group(0), re.I)):   # its own verb is fine
         return "the request asks for something this tool doesn't do"
-    if t.needs and not re.search(t.needs, task, re.I):
+    if t.needs and not carded and not re.search(t.needs, task, re.I) and not (context and re.search(t.needs, context, re.I)):
         return f"“{t.description}” needs the request to say so"
     if t.risk == "read" and t.domain in QUIET_DOMAINS and SHOW_ONLY.search(task):
         return "the request asks for a change, not a look"
@@ -93,7 +91,7 @@ def allowed(t: Tool, task: str) -> str | None:
 
 
 async def shortlist(decider: Any, task: str, tools: list[Tool], k: int | None = None) -> list[Tool]:
-    """The `k` tools closest to the request by the sentence encoder (all of them without one)."""
+    """The `k` tools closest to the request by hashed words: only while Kev isn't ready (`rank` is better)."""
     k = SHORTLIST if k is None else k
     if not k or len(tools) <= k or not hasattr(decider, "embed"):
         return tools
@@ -111,28 +109,41 @@ async def shortlist(decider: Any, task: str, tools: list[Tool], k: int | None = 
     return [tools[i] for i in order]
 
 
+def ready(decider: Any) -> bool:
+    return bool(getattr(decider, "ready", None) and decider.ready.is_set() and hasattr(decider, "predict"))
+
+
+async def rank(decider: Any, task: str, tools: list[Tool]) -> dict[str, float]:
+    """Kev's probability for every tool (and "none"), one call."""
+    criteria = {t.name: t.description for t in tools} | {NONE: prompts.DECIDER_NO_TOOL}
+    r = await decider.predict({"request": task},
+                              {"tool": {"type": "choice", "instructions": prompts.DECIDER_WHICH_TOOL, "criteria": criteria}})
+    return {k: float(p) for k, p in r["answers"]["tool"]["probabilities"].items() if k in criteria}
+
+
 async def by_decider(decider: Any, task: str, tools: list[Tool] | None = None, need_gate_words: bool = False,
-                     gemma: Any = None) -> Pick | None:
-    if not getattr(decider, "ready", None) or not decider.ready.is_set() or not hasattr(decider, "predict"):
+                     gemma: Any = None, ranked: dict[str, float] | None = None) -> Pick | None:
+    """Kev over every tool. `ranked` gets Kev's probabilities, for the assistant to start from."""
+    if not ready(decider):
         return None
     if need_gate_words and not GATE_WORDS.search(task):
         return None
-    pool = await shortlist(decider, task, tools or registry.TOOLS)
+    pool = list(tools or registry.TOOLS)
     by_name = {t.name: t for t in pool}
-    criteria = {t.name: t.description for t in pool} | {NONE: prompts.DECIDER_NO_TOOL}
-    r = await decider.predict({"request": task},
-                              {"tool": {"type": "choice", "instructions": prompts.DECIDER_WHICH_TOOL, "criteria": criteria}})
-    probs = {k: float(p) for k, p in r["answers"]["tool"]["probabilities"].items() if k in criteria}
-    ranked = sorted(probs, key=probs.get, reverse=True)
-    top = ranked[0]
+    probs = await rank(decider, task, pool)
+    if ranked is not None:
+        ranked.clear()
+        ranked.update(probs)
+    order = sorted(probs, key=probs.get, reverse=True)
+    top = order[0]
     best = probs[top]
-    second = probs[ranked[1]] if len(ranked) > 1 else 0.0
-    log.info("tool decider: %s (%.2f, next %s %.2f)", top, best, ranked[1] if len(ranked) > 1 else "-", second)
-    options = [x.description for x in pool]
+    second = probs[order[1]] if len(order) > 1 else 0.0
+    log.info("tool decider: %s (%.2f, next %s %.2f)", top, best, order[1] if len(order) > 1 else "-", second)
+    options = [by_name[n].description for n in order[:12] if n in by_name]
     if top == NONE or best < YES_FLOOR or best - second < MARGIN:
         if top == NONE and best >= YES_FLOOR:                 # sure it's none of them: leave it alone
             return None
-        cands = [n for n in ranked if n != NONE]
+        cands = [n for n in order if n != NONE]
         if gemma is None or not cands or probs[cands[0]] < ASK_GEMMA_FLOOR:
             return None
         return await by_gemma(gemma, task, [by_name[n] for n in cands[:ASK_GEMMA_TOP] if probs[n] >= ASK_GEMMA_FLOOR / 2],
@@ -146,8 +157,10 @@ async def by_decider(decider: Any, task: str, tools: list[Tool] | None = None, n
 
 async def by_gemma(gemma: Any, task: str, candidates: list[Tool], options: list[str],
                    decider_probs: dict[str, float]) -> Pick | None:
-    """Clef narrowed it down but wasn't sure: Gemma 4 chooses with a native tool call over those
-    candidates (or none), and fills the arguments in the same call. Policy still has the last word."""
+    """Kev narrowed it down but wasn't sure: the writer chooses with a checked tool call over those
+    candidates (or none), and fills the arguments in the same call. Only grounded arguments are kept
+    (a call still invalid after its retry keeps its valid part, never runs on nothing); policy has
+    the last word."""
     if not candidates or not hasattr(gemma, "tool_calls"):
         return None
     from .calls import checked_call
@@ -161,9 +174,10 @@ async def by_gemma(gemma: Any, task: str, candidates: list[Tool], options: list[
     if why := allowed(t, task):
         log.info("gemma pick %s refused by policy: %s", t.name, why)
         return None
-    args = got.args if not got.error else {}           # still invalid after the retry: the tool asks for what it needs
-    if not _NUMBERISH.search(task):                    # "decrease the brightness" has no level in it
-        args = {k: v for k, v in args.items() if not isinstance(v, (int, float)) or isinstance(v, bool)}
+    from .grounding import settle
+    args, _missing, dropped = settle(t, got.raw or got.args, task)
+    if dropped:
+        log.info("gemma args dropped for %s: %s", t.name, dropped)
     return Pick(t, None, "gemma", decider_probs.get(t.name, 0.0), options=options, args=args)
 
 

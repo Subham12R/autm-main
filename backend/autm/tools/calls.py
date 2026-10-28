@@ -27,6 +27,7 @@ class Checked:
     tool: Tool | None = None
     args: dict[str, Any] = field(default_factory=dict)
     error: str | None = None                 # what was still wrong after the retry
+    raw: dict[str, Any] = field(default_factory=dict)   # the arguments as the model gave them (for grounding.settle)
     tries: int = 0
 
     @property
@@ -46,9 +47,9 @@ def check(calls: list[tuple[str, dict]], tools: list[Tool], require: bool) -> Ch
     if not isinstance(args, dict):
         return Checked(t, error="the arguments must be an object")
     try:
-        return Checked(t, t.validate(args, require=require))
+        return Checked(t, t.validate(args, require=require), raw=dict(args))
     except ArgError as e:
-        return Checked(t, error=str(e))
+        return Checked(t, error=str(e), raw=dict(args))
 
 
 async def checked_call(model: Any, task: str, tools: list[Tool], context: str = "", require: bool = False) -> Checked:
